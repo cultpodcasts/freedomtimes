@@ -39,7 +39,7 @@ $workerDeploy = if ($TerraformMode -eq "apply") { "true" } else { "false" }
 
 if ($TerraformMode -eq "apply") {
     Write-Host "Warning: CI never applies a plan that re-uploads the Worker script. While the holding_page drift exists (after every local wrangler deploy), this run stops at 'Guard Worker Script Upload Plan' before anything is applied, migrated or deployed. Deploy with: pwsh ./scripts/deploy-production-local.ps1 (NON_TERRAFORM_RESOURCES.md#terraform-holding-page-drift)." -ForegroundColor Yellow
-    Write-Host "Reminder: this dispatch sets production_worker_deploy=true. CI creates a Turso rollback branch (metadata artifact + job summary), then emdash migrate (requires secret EMDASH_TARGET_FINGERPRINT_PRODUCTION) → wrangler → emdash migrate --check. Push to main and -TerraformMode plan do not mutate EmDash/SQL/wrangler." -ForegroundColor Yellow
+    Write-Host "Reminder: this dispatch sets production_worker_deploy=true. CI creates a Turso rollback branch (metadata artifact + job summary), then emdash migrate (requires secret EMDASH_TARGET_FINGERPRINT_PRODUCTION) → wrangler → emdash migrate --check. Push to main and -TerraformMode plan do not mutate EmDash/SQL/wrangler (Terraform plan + plan guards only; no EmDash migrate --check — that stays on deploy-worker.yml, or on this workflow when production_worker_deploy=true)." -ForegroundColor Yellow
     Write-Host "Reminder: terraform-production.yml builds web/ from committed main without the deploy-time version stamp (/api/version.json version: unknown; commitSha is still set). Do not bump or commit web/package.json for a release (#168, web/docs/DEPLOY.md#build-version-stamped-at-deploy-time)." -ForegroundColor Yellow
 }
 

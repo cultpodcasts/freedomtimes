@@ -419,7 +419,7 @@ Freedom Times deploys from the operator machine with `scripts/deploy-staging-loc
 
 #### Staging: pull requests and pushes (plan-only)
 
-Pull requests to `main` and pushes to `feat/11-editorial-api-cosmos` that touch `infra/terraform/**`, `functions/editorial-api/**`, `web/**` or the workflow file run `terraform-staging.yml` **plan-only**. Pull requests also get the plan posted as a comment.
+Pull requests to `main` and pushes to `feat/11-editorial-api-cosmos` that touch `infra/terraform/**`, `functions/editorial-api/**`, `web/**` or the workflow file run `terraform-staging.yml` **plan-only**: Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`, or on this workflow when `staging_worker_deploy=true`). Pull requests also get the plan posted as a comment.
 
 #### Staging: manual dispatch
 

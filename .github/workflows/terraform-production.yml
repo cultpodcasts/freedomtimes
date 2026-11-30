@@ -16,7 +16,7 @@ on:
         default: false
         type: boolean
       production_worker_deploy:
-        description: "Mutate production (EmDash backup/apply, tips/subscriptions/scheduler SQL, wrangler). Push is EmDash --check only; no SQL/wrangler."
+        description: "Mutate production (EmDash backup/apply, tips/subscriptions/scheduler SQL, wrangler, then EmDash migrate --check). Plan-only/push leave EmDash migrate + --check to deploy-worker.yml."
         required: false
         default: false
         type: boolean

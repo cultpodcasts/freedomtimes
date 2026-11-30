@@ -23,7 +23,7 @@ on:
         default: false
         type: boolean
       staging_worker_deploy:
-        description: "Mutate staging (EmDash backup/apply, tips/subscriptions/scheduler SQL, wrangler). PRs are EmDash --check only; no SQL/wrangler."
+        description: "Mutate staging (EmDash backup/apply, tips/subscriptions/scheduler SQL, wrangler, then EmDash migrate --check). Plan-only/PR leave EmDash migrate + --check to deploy-worker.yml."
         required: false
         default: false
         type: boolean
