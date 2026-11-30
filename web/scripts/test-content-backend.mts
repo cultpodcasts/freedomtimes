@@ -55,6 +55,16 @@ describe('readWranglerContentBackend', () => {
 			assert.match(readWranglerContentBackend(text, env), /^(d1|turso)$/);
 		}
 	});
+	it('wrangler.jsonc: FT_CONTENT_BACKEND=turso on production and staging (swap-back ship state)', () => {
+		const text = readFileSync(fileURLToPath(new URL('../wrangler.jsonc', import.meta.url)), 'utf8');
+		for (const env of ['staging', 'production'] as const) {
+			assert.equal(
+				readWranglerContentBackend(text, env),
+				'turso',
+				`env.${env}.vars.FT_CONTENT_BACKEND must stay turso after the 30 Nov 2026 swap-back`,
+			);
+		}
+	});
 });
 
 describe('resolveContentBackendDecision', () => {

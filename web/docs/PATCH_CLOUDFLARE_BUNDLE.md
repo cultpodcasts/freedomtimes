@@ -26,7 +26,7 @@ Every patch has a `status`:
 There is no silent skip any more: a missing target or an unverified upgrade is a build failure, not a
 `patched 0 file(s)` line.
 
-### Current registry (emdash 1.5.0, `@astrojs/cloudflare` 14.4.8; obsolete emdash entries re-checked against 1.5.0 and verified `>=1.3.1 <1.6`)
+### Current registry (emdash 1.6.0, `@astrojs/cloudflare` 14.4.8; obsolete emdash entries re-checked against 1.6.0 and verified `>=1.3.1 <1.7`)
 
 | ID | Status | Why |
 |---|---|---|

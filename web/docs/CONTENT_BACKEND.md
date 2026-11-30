@@ -3,6 +3,11 @@
 Temporary fallback added 23 November 2026 after the Turso starter account hit its
 syncs quota and blocked reads on both production and staging EmDash databases.
 
+**Swap-back completed 30 November 2026:** `FT_CONTENT_BACKEND` is `turso` again on
+staging and production. Live D1 (admin export) and EmDash Turso were byte-compared for the
+22 Nov weekly (`…-22-november-2026`): Portable Text body and metadata matched; no D1→Turso
+restore was required. The unused `EMDASH` D1 bindings remain as a safety net.
+
 ## How the switch works
 
 The Worker is **not** switched at request time only. EmDash's official D1 adapter
@@ -13,20 +18,22 @@ is selected at **Astro build time** by `FT_CONTENT_BACKEND`:
 | `turso` (default) | Existing request-scoped libsql shim | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` secrets |
 | `d1` | `d1({ binding: "EMDASH", session: "disabled" })` from `@emdash-cms/cloudflare` | wrangler `d1_databases` binding named `EMDASH` |
 
-Set the same value in:
+**Default today (after 30 Nov 2026):** `FT_CONTENT_BACKEND=turso` in
+`web/wrangler.jsonc` for staging and production. Set the same value in:
 
-1. The build environment (`FT_CONTENT_BACKEND=d1` when running the staging/production deploy script).
+1. The build environment (exported from wrangler by `resolve-content-backend.mjs` before `npm run build`).
 2. `web/wrangler.jsonc` `env.<name>.vars.FT_CONTENT_BACKEND` so the deployed Worker records which backend it was built for.
 
-Media stays on R2 (`MEDIA`). The scheduler / subscriptions Workers stay on Turso
-and must not be pointed at these D1 databases.
+Only flip to `d1` again if Turso is blocked (see contingency below). Media stays on R2 (`MEDIA`). The scheduler / subscriptions Workers stay on Turso and must not be pointed at the D1 fallback databases.
 
-## Current fallback databases (23 Nov 2026)
+## D1 fallback databases (kept unused after 30 Nov 2026 swap-back)
+
+Historical inventory from the 23 Nov 2026 outage. These databases and the unused `EMDASH` wrangler bindings remain as a safety net; they are **not** the live content path.
 
 - Staging D1: `freedomtimes-emdash-staging-fallback-20261123` (`ba03720b-f6f8-4ab1-b3cf-c2809b4bb0bf`, WEUR), hydrated from `emdash-staging-20261122-192351.db`.
-- Production D1: `freedomtimes-emdash-production-fallback-20261123` (`ece69b46-eacd-4ce5-9923-68185cfcfb48`, WEUR), hydrated from `emdash-production-20261122-192325.db`. Production Worker deploy of this binding is a separate, explicit step.
+- Production D1: `freedomtimes-emdash-production-fallback-20261123` (`ece69b46-eacd-4ce5-9923-68185cfcfb48`, WEUR), hydrated from `emdash-production-20261122-192325.db`.
 
-Hydrate with bound parameters (do **not** `wrangler d1 execute --file` a raw `sqlite3 .dump` — statements over 100 KB will fail):
+If you must re-hydrate (contingency only), use bound parameters (do **not** `wrangler d1 execute --file` a raw `sqlite3 .dump` — statements over 100 KB will fail):
 
 ```
 node web/scripts/hydrate-d1-from-sqlite.mjs --sqlite .release/backups/<file>.db --database-id <uuid>
@@ -70,10 +77,11 @@ flowchart LR
   S -->|false| T[Turso backup → migrate → deploy → check]
 ```
 
-## Staging and production deploys while Turso is blocked
+## If Turso is blocked again (D1 contingency)
 
-No special flags: the wrangler backend (`d1`) already bypasses the Turso steps, locally and in CI
-(`deploy-worker.yml` staging on every PR push, production on merge to `main`).
+**Not current ops.** Live deploys use `FT_CONTENT_BACKEND=turso` and run the full Turso backup → migrate → deploy path. Use this section only if Turso reads fail again and you intentionally flip wrangler to `d1`.
+
+With wrangler set to `d1`, no special flags are needed: that backend already bypasses the Turso steps, locally and in CI (`deploy-worker.yml` staging on every PR push, production on merge to `main`).
 
 ```
 pwsh ./scripts/deploy-staging-local.ps1 -WorkerOnly
@@ -85,7 +93,8 @@ pwsh ./scripts/deploy-production-local.ps1 -WorkerOnly -AllowProduction
 D1 databases can be adopted into Terraform state (below).
 
 The web Worker deploy covers only the web Worker. Leave the scheduler / subscriptions Workers
-on Turso (do not retarget them at D1). Rollback: `npx wrangler rollback 6926c482-02f8-4cdb-a379-e8de04f5c6c1 --env production --config wrangler.jsonc`.
+on Turso (do not retarget them at D1). Historical production rollback from the 23 Nov window:
+`npx wrangler rollback 6926c482-02f8-4cdb-a379-e8de04f5c6c1 --env production --config wrangler.jsonc`.
 
 
 
@@ -100,23 +109,26 @@ Tests: `scripts/test-d1-query-client.mts` (fake D1, synthetic rows).
 
 ## Swap back to Turso
 
+**Done 30 Nov 2026** (config + GitHub deploy). Historical steps kept for a future outage:
+
 1. Confirm Turso reads are unblocked (quota reset or plan change). Do not change billing from this runbook.
-2. Set `FT_CONTENT_BACKEND` to `turso` in `web/wrangler.jsonc` `env.<name>.vars` (or remove the var so the default applies). That one change turns every Turso step back on (backup, migrate, provenance); unset the `FT_SKIP_TURSO` repo variable if it was set.
-3. Rebuild and deploy the same Worker. The `EMDASH` D1 binding can stay unused.
+2. Byte-compare any D1-only writes against Turso (admin `/admin/content-export` vs `turso db shell` / libsql). If they differ, restore the export into a **new empty** Turso DB before flipping the Worker; if they match, a restore is unnecessary.
+3. Set `FT_CONTENT_BACKEND` to `turso` in `web/wrangler.jsonc` `env.<name>.vars` (or remove the var so the default applies). That one change turns every Turso step back on (backup, migrate, provenance); unset the `FT_SKIP_TURSO` repo variable if it was set.
+4. Rebuild and deploy the same Worker. The `EMDASH` D1 binding can stay unused.
    - Reader notifications: once the **subscriptions** DB (also Turso) is readable again, set
-     `NOTIFICATIONS_ENABLED` to `on` in `web/wrangler.jsonc` `env.<name>.vars` (target: 1 Dec 2026)
+     `NOTIFICATIONS_ENABLED` to `on` in `web/wrangler.jsonc` `env.<name>.vars`
      and ship it through the normal GitHub deploy (staging on the PR, production on merge). If an
      admin set an override at `/admin/feature-switches`, press **Clear override** there too, or it
      keeps winning over the config. The health check turns notifications off again by itself if the
      subscriptions DB still fails. See `web/docs/FEATURE_SWITCHES.md`.
-4. Or, without a new build, roll back the Worker:
+5. Or, without a new build, roll back the Worker (loses any D1-only writes unless step 2 copied them):
    - Staging previous version: `cb64d297-b665-4bce-8d30-bacd0d87b596` (created 22 Nov 2026, 20:00 UTC / 20:00 Europe/London).
      `npx wrangler rollback cb64d297-b665-4bce-8d30-bacd0d87b596 --env staging --config wrangler.jsonc`
    - Production previous version: `6926c482-02f8-4cdb-a379-e8de04f5c6c1` (created 16 Nov 2026, 08:38 UTC / 08:38 Europe/London).
      `npx wrangler rollback 6926c482-02f8-4cdb-a379-e8de04f5c6c1 --env production --config wrangler.jsonc`
 
-Content written only to D1 during the outage will not be on Turso after swap-back.
-Treat the D1 window as read-mostly. Leave the scheduler on Turso.
+Content written only to D1 during an outage will not be on Turso after swap-back unless copied.
+Treat a D1 window as read-mostly. Leave the scheduler on Turso.
 
 ## D1 databases in Terraform
 
@@ -151,7 +163,7 @@ raw `sqlite3 .dump` (100 KB statement limit).
 
 ## Writes on D1 and swap-back
 
-EmDash 1.5.0 has no site-wide read-only mode (the official `d1()` adapter
+EmDash (through 1.6.0) has no site-wide read-only mode (the official `d1()` adapter
 only configures `binding`, `session`, `bookmarkCookie`, and `coalesce`.
 "Read-only" in EmDash refers to per-entry edit locks, individual GET APIs,
 or the CLI opening a SQLite file with `readOnly: true`). This fallback
@@ -166,8 +178,8 @@ or accept losing those changes.
 ## Admin SQLite export
 
 `/admin/content-export` (admin role only; tile "Content database export" on `/admin`) downloads the
-**content database the running Worker is using**: D1 `EMDASH` on production and staging today, Turso
-after the swap back. Each environment exports its own database, because the route uses the Worker's
+**content database the running Worker is using**: Turso after the 30 Nov 2026 swap-back (D1 `EMDASH`
+only while an outage fallback is active). Each environment exports its own database, because the route uses the Worker's
 own `getDb()`. The API is `GET /api/admin/content-export`; it checks the admin role before it opens the
 database.
 

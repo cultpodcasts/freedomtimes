@@ -68,8 +68,8 @@ describe('cloudflare bundle patches', () => {
 	});
 
 	it('FAILS when installed package is outside the range an obsolete patch was verified for', () => {
-		const r = applyBundlePatches(bundle(), { emdash: '1.6.0', '@astrojs/cloudflare': '14.4.3' });
-		assert.match(r.errors.join('\n'), /verified for emdash >=1\.3\.1 <1\.6 but 1\.6\.0 is installed/);
+		const r = applyBundlePatches(bundle(), { emdash: '1.7.0', '@astrojs/cloudflare': '14.4.3' });
+		assert.match(r.errors.join('\n'), /verified for emdash >=1\.3\.1 <1\.7 but 1\.7\.0 is installed/);
 		const r2 = applyBundlePatches(bundle(), { emdash: '1.4.0' });
 		assert.match(r2.errors.join('\n'), /@astrojs\/cloudflare is not installed/);
 	});
@@ -92,8 +92,9 @@ describe('cloudflare bundle patches', () => {
 	});
 });
 
-// EmDash 1.5.0 release notes: keep emdash and @emdash-cms/cloudflare on the same version and
+// EmDash release notes: keep emdash and @emdash-cms/cloudflare on the same version and
 // update them together (the adapter peer-pins emdash exactly). Both are exact pins in package.json.
+// @cloudflare/kumo must match the adapter's peerDependencies pin (exact).
 describe('emdash / @emdash-cms/cloudflare version lockstep', () => {
 	const readJson = (path: string | URL) => JSON.parse(readFileSync(path, 'utf8'));
 
@@ -109,5 +110,20 @@ describe('emdash / @emdash-cms/cloudflare version lockstep', () => {
 		const core = readJson(new URL('../node_modules/emdash/package.json', import.meta.url)).version;
 		const adapter = readJson(new URL('../node_modules/@emdash-cms/cloudflare/package.json', import.meta.url)).version;
 		assert.equal(adapter, core);
+	});
+
+	it('package.json @cloudflare/kumo equals the adapter peerDependencies pin', () => {
+		const pkg = readJson(new URL('../package.json', import.meta.url));
+		const adapterPkg = readJson(new URL('../node_modules/@emdash-cms/cloudflare/package.json', import.meta.url));
+		const pinned = pkg.dependencies?.['@cloudflare/kumo'];
+		const peer = adapterPkg.peerDependencies?.['@cloudflare/kumo'];
+		assert.match(pinned ?? '', /^\d+\.\d+\.\d+$/, '@cloudflare/kumo must be an exact version pin');
+		assert.equal(pinned, peer, '@cloudflare/kumo must match @emdash-cms/cloudflare peerDependencies');
+	});
+
+	it('installed @cloudflare/kumo matches the package.json pin', () => {
+		const pkg = readJson(new URL('../package.json', import.meta.url));
+		const installed = readJson(new URL('../node_modules/@cloudflare/kumo/package.json', import.meta.url)).version;
+		assert.equal(installed, pkg.dependencies?.['@cloudflare/kumo']);
 	});
 });

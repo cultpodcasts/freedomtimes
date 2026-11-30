@@ -248,6 +248,7 @@ Dot-sourced by `deploy-staging-local.ps1` and `deploy-production-local.ps1` only
 ## Table of contents
 
 - [EmDash 1.5.0 upgrade (migrations 092–097)](#emdash-150-upgrade-migrations-092097)
+- [EmDash 1.6.0 upgrade (migration 098 + media repair-usage)](#emdash-160-upgrade-migration-098--media-repair-usage)
 - [For AI agents](#for-ai-agents)
 - [Local deploy scripts](#local-deploy-scripts)
 - [When NOT to use these scripts](#when-not-to-use-these-scripts) *(in Local deploy scripts section)*
@@ -304,6 +305,45 @@ Against production this is SELECT-only and runs only when Jon asks for it; he ch
 5. Smoke-test the site and the editor, then end the window.
 
 Staging follows the same rule: its counts are 0, so its normal PR deploy (backup branch, migrate, deploy) is fine.
+
+---
+
+## EmDash 1.6.0 upgrade (migration 098 + media repair-usage)
+
+EmDash 1.6.0 ([PR #201](https://github.com/cultpodcasts/freedomtimes/pull/201)) adds core migration `098_user_last_login` and a one-time media usage repair step. Keep `emdash`, `@emdash-cms/cloudflare`, and the `@cloudflare/kumo` peer on the versions pinned in `web/package.json` (lockstep tests in `web/scripts/test-cloudflare-bundle-patches.mts`).
+
+### Migration 098 (`users.last_login_at`)
+
+Source: `node_modules/emdash/src/database/migrations/098_user_last_login.ts`.
+
+- Adds nullable text column `users.last_login_at` when it is missing (`columnExists` guard → idempotent `ADD COLUMN`).
+- No data rewrite, no index rebuild, no plugin storage moves.
+- Safe for the standard backup → `emdash migrate` → `wrangler deploy` order ([§ Standard path](#standard-path-github-actions-deploy-workeryml)). No maintenance window.
+
+### Staging evidence (PR #201)
+
+Staging Deploy Worker run on `94ff9b7` (30 Nov 2026, job [46403966437](https://github.com/cultpodcasts/freedomtimes/actions/runs/46403966437)):
+
+- `FT_CONTENT_BACKEND (staging): turso; Turso steps enabled`
+- Migrate applied `098_user_last_login`, then `Pending: none` / `Unknown applied: none`
+- Post-deploy `emdash migrate --check` also reported `Pending: none` through `098_user_last_login`
+
+Production will run the same migrate on merge after Jon approves **Review deployments**.
+
+### One-time post-production: media usage repair
+
+After production is on 1.6.0, run **once**:
+
+```bash
+cd web
+npx emdash media repair-usage --all
+```
+
+Or MCP `media_usage_repair` with scope all (same EmDash path). CLI source: `node_modules/emdash/src/cli/commands/media.ts` (`repair-usage`).
+
+**Quiet-writes caveat:** the CLI treats `partial` / `stale` as exit 0 and warns when another writer, repair, or stale marker won the race. Prefer a quiet editorial window; automation should pass `--json` and parse `status`. Rerun when writes are quiet if the summary reports `stale` or `partial`.
+
+Do not skip this after the first production 1.6.0 deploy — the checklist lives here so it survives after the PR description is archived.
 
 ---
 ## EmDash MCP failure (AI agents)

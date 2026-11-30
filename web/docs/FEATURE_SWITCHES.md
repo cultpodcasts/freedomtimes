@@ -37,8 +37,9 @@ to `ft-feature-switch-audit:v1:<name>` (newest first, last 50 kept) and logs
 
 ## Switch: `notifications` (`NOTIFICATIONS_ENABLED`)
 
-Currently **off** on production and staging (23 Nov 2026) because the subscriptions DB is on Turso.
-When off:
+**On** again on production and staging (30 Nov 2026) with Turso EmDash + subscriptions after the
+D1 content-backend fallback. Worker config: `"NOTIFICATIONS_ENABLED": "on"` in
+`web/wrangler.jsonc`. When off:
 
 - the reader callout ("Get notified…") is not rendered;
 - the web and native (Capacitor) bridges ask `GET /api/notifications-status` first and do not
@@ -52,7 +53,7 @@ check (2 s timeout, result cached 5 min per isolate). Page renders skip the heal
 override only) so a render never waits on Turso; the APIs, the status endpoint and the admin page run
 it, and only when the switch is otherwise on, so an "off" switch costs no Turso reads.
 
-### Turning notifications back on (planned 1 Dec 2026)
+### Turning notifications back on (done 30 Nov 2026)
 
 1. Confirm the subscriptions DB is readable again (Turso quota reset).
 2. Set `"NOTIFICATIONS_ENABLED": "on"` for each env in `web/wrangler.jsonc` and ship it through the

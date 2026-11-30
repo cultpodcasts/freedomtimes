@@ -169,10 +169,12 @@ describe('homepage light query: EmDash loader drift tripwire', () => {
 	// the light query does no byline hydration). Re-diffed against 1.5.0: the byline fold gained a
 	// fieldsVersion key, taxonomy filters use a JSON IN list past SQL_BATCH_SIZE, id-filtered queries
 	// add a unary + index pin, and single-entry reads fold titleField; the plain collection query
-	// (deleted_at IS NULL, status, locale, ORDER BY) is unchanged. Widening this range is a
+	// (deleted_at IS NULL, status, locale, ORDER BY) is unchanged. Re-diffed against 1.6.0: plain
+	// collection query still WHERE deleted_at IS NULL + status + locale + orderBy (loader.ts ~2072);
+	// 1.6 work is cache/admin/scheduler/search scores, not that WHERE/ORDER BY. Widening this range is a
 	// deliberate act: re-diff `emdash` loader.ts against homepage-entries.ts first.
-	const SUPPORTED = { min: [1, 4, 0], belowMinor: [1, 6] } as const;
-	it('installed emdash is within the range the mirror was verified against (>=1.4.0 <1.6.0)', () => {
+	const SUPPORTED = { min: [1, 4, 0], belowMinor: [1, 7] } as const;
+	it('installed emdash is within the range the mirror was verified against (>=1.4.0 <1.7.0)', () => {
 		const pkg = JSON.parse(
 			readFileSync(fileURLToPath(new URL('../node_modules/emdash/package.json', import.meta.url)), 'utf8'),
 		) as { version: string };
@@ -183,7 +185,7 @@ describe('homepage light query: EmDash loader drift tripwire', () => {
 			(minor > SUPPORTED.min[1] || (minor === SUPPORTED.min[1] && patch >= SUPPORTED.min[2]));
 		assert.ok(
 			ok,
-			`emdash ${pkg.version} is outside >=1.4.0 <1.6.0. Re-diff node_modules/emdash loader (collection query: locale, status, deleted_at, ORDER BY, byline hydration) against src/lib/content/homepage-entries.ts, then update this range.`,
+			`emdash ${pkg.version} is outside >=1.4.0 <1.7.0. Re-diff node_modules/emdash loader (collection query: locale, status, deleted_at, ORDER BY, byline hydration) against src/lib/content/homepage-entries.ts, then update this range.`,
 		);
 	});
 });
