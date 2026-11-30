@@ -71,11 +71,12 @@ A successful body looks like `{ "ok": true, "data": { "collection": "posts", "in
 
 Then search the site for a word you know is only in an excerpt or a subject chip, and confirm a published post comes back. A draft must not.
 
-## 4. Turso at swap-back (1 December 2026)
+## 4. Turso at swap-back (done 30 November 2026)
 
 Anything written only to D1 is not on Turso. That includes these `searchable` flags and the rebuilt `_emdash_fts_posts` table.
 
-- If the D1 database is copied onto Turso in full before the Worker is pointed back, the flags and the index come with it. Do not rebuild again.
+- The 30 Nov 2026 swap-back found EmDash Turso already matched live D1 (including FTS row counts); no copy and no search rebuild were required.
+- If a future D1 database is copied onto Turso in full before the Worker is pointed back, the flags and the index come with it. Do not rebuild again.
 - If Turso is the pre-change database (a rollback branch, or swap-back without that copy), repeat sections 1–3 against the Turso-backed Worker after the Turso backup. Until then, title and body search still work; excerpt, lede, and subject-only words do not.
 
 Swap-back itself is [CONTENT_BACKEND.md](./CONTENT_BACKEND.md). This page does not change `FT_CONTENT_BACKEND`.

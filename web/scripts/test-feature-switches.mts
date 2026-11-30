@@ -126,10 +126,10 @@ describe('notifications auto-off', () => {
 });
 
 describe('wiring (source checks)', () => {
-	it('wrangler.jsonc: NOTIFICATIONS_ENABLED=off on production and staging', () => {
+	it('wrangler.jsonc: NOTIFICATIONS_ENABLED=on on production and staging', () => {
 		const cfg = parseJsonc(read('../wrangler.jsonc')) as { env: Record<string, { vars: Record<string, string> }> };
-		assert.equal(cfg.env.production.vars.NOTIFICATIONS_ENABLED, 'off');
-		assert.equal(cfg.env.staging.vars.NOTIFICATIONS_ENABLED, 'off');
+		assert.equal(cfg.env.production.vars.NOTIFICATIONS_ENABLED, 'on');
+		assert.equal(cfg.env.staging.vars.NOTIFICATIONS_ENABLED, 'on');
 	});
 	it('push / test-push / diagnostics APIs return 503 before any Turso access', () => {
 		for (const [file, turso] of [
