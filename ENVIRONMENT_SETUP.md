@@ -411,7 +411,7 @@ If this returns `401 Unauthorized`, local credentials are stale. Re-run the cred
 
 ### What these workflows are for
 
-Freedom Times deploys from the operator machine with `scripts/deploy-staging-local.ps1` and `scripts/deploy-production-local.ps1` ([web/docs/DEPLOY.md](web/docs/DEPLOY.md#local-deploy-scripts)). `terraform-staging.yml` and `terraform-production.yml` are mainly a **plan check**. Pull requests (staging) and pushes run `terraform plan`, the plan guards and `emdash migrate --check`, and change nothing.
+Freedom Times deploys from the operator machine with `scripts/deploy-staging-local.ps1` and `scripts/deploy-production-local.ps1` ([web/docs/DEPLOY.md](web/docs/DEPLOY.md#local-deploy-scripts)). `terraform-staging.yml` and `terraform-production.yml` are mainly a **plan check**. Pull requests (staging) and pushes run `terraform plan` and the plan guards, and change nothing. EmDash migrate + `--check` are owned by [`deploy-worker.yml`](web/docs/DEPLOY.md#standard-path-github-actions-deploy-workeryml) on the standard path (or by these workflows only when `*_worker_deploy=true`).
 
 **A CI apply never re-uploads the Worker script.** Every plan after a local `wrangler deploy` shows the `holding_page` drift (`1 to change`, see [NON_TERRAFORM_RESOURCES.md](NON_TERRAFORM_RESOURCES.md#terraform-holding-page-drift)). Applying that in CI would leave the live Worker on Terraform's single-module upload until a later step deploys with wrangler, and the workflows have no recovery or placement check for that gap ([#116](https://github.com/cultpodcasts/freedomtimes/issues/116)). So `Guard Worker Script Upload Plan` refuses any apply dispatch whose plan touches `cloudflare_workers_script.holding_page`, even when the worker-deploy input is also set. The run stops at the guard, before anything is applied, migrated or deployed. While that drift exists, which is after every local deploy, **an apply dispatch is expected to fail by design**. Apply Terraform changes that touch the Worker with `deploy-*-local.ps1`.
 
@@ -419,7 +419,7 @@ Freedom Times deploys from the operator machine with `scripts/deploy-staging-loc
 
 #### Staging: pull requests and pushes (plan-only)
 
-Pull requests to `main` and pushes to `feat/11-editorial-api-cosmos` that touch `infra/terraform/**`, `functions/editorial-api/**`, `web/**` or the workflow file run `terraform-staging.yml` **plan-only**. Pull requests also get the plan posted as a comment.
+Pull requests to `main` and pushes to `feat/11-editorial-api-cosmos` that touch `infra/terraform/**`, `functions/editorial-api/**`, `web/**` or the workflow file run `terraform-staging.yml` **plan-only**: Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`, or on this workflow when `staging_worker_deploy=true`). Pull requests also get the plan posted as a comment.
 
 #### Staging: manual dispatch
 
@@ -435,7 +435,7 @@ For a real staging deploy, including any Terraform change that touches the Worke
 
 #### Production: push to `main` (plan-only)
 
-A push to `main` runs `terraform-production.yml` **plan-only**: Terraform plan, the plan guards and `emdash migrate --check`. Nothing is applied or deployed.
+A push to `main` runs `terraform-production.yml` **plan-only**: Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`).
 
 #### Production: manual dispatch
 
@@ -463,8 +463,8 @@ For a real production deploy, including any Terraform change that touches the Wo
 10. **Terraform Apply**: Only on manual dispatch with `production_terraform_apply=true`, and only if the guard passed
 11. **Capture Outputs**: Retrieve Terraform outputs (Auth0 client ID, Turso URLs/tokens). The production EmDash token comes only from the `TURSO_PRODUCTION_EMDASH_DB_TOKEN` secret (AGENTS.md CA-21); the step fails if that secret is missing. Terraform no longer mints it ([#137](https://github.com/cultpodcasts/freedomtimes/issues/137)).
 12. **Fetch Auth0 App Secret**: Query Auth0 Management API for client secret
-13. **Build Worker + EmDash `--check`**: Always (read-only)
-14. **Mutating steps** (Turso SQL, EmDash migrate, wrangler deploy, Worker secrets): Only on manual dispatch with `production_worker_deploy=true`
+13. **Build Worker**: Always (read-only build; plan-only does not run EmDash migrate `--check`)
+14. **Mutating steps** (Turso SQL, EmDash migrate, wrangler deploy, Worker secrets, then EmDash migrate `--check`): Only on manual dispatch with `production_worker_deploy=true`
 15. **Cleanup**: Unlock TF Cloud workspace
 
 ### Retired: 2-pass API CNAME proxying

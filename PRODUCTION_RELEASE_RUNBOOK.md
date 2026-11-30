@@ -12,7 +12,7 @@ This runbook is the single path for promoting all production-facing changes:
 
 | Change type | Deployment path | Notes |
 |---|---|---|
-| Layout/UI changes (`web/src/**`) | PR → `deploy-worker.yml` staging job; operator merges → `deploy-worker.yml` production job (backup, then deploy) ([§2a](#2a-standard-github-actions-deploy-workeryml)). Local fallback: [§2b](#2b-local-production-deploy-fallback) | `terraform-production.yml` on push stays plan + EmDash `--check` only. The Worker deploy on merge is `deploy-worker.yml`. CI never syncs Worker secrets. |
+| Layout/UI changes (`web/src/**`) | PR → `deploy-worker.yml` staging job; operator merges → `deploy-worker.yml` production job (backup, then deploy) ([§2a](#2a-standard-github-actions-deploy-workeryml)). Local fallback: [§2b](#2b-local-production-deploy-fallback) | `terraform-production.yml` on push stays plan-only (no EmDash migrate `--check`; that stays on `deploy-worker.yml`). The Worker deploy on merge is `deploy-worker.yml`. CI never syncs Worker secrets. |
 | EmDash runtime updates (`web` dependencies/config) | Same as layout/UI: `deploy-worker.yml` ([§2a](#2a-standard-github-actions-deploy-workeryml)), local fallback [§2b](#2b-local-production-deploy-fallback) | Check the staging job and staging site before merging; the merge deploys production. |
 | Terraform/IaC changes (`infra/terraform/**`) | `terraform-production.yml` plans on push. Apply with `deploy-production-local.ps1`; a CI apply dispatch is for non-Worker changes only and is refused while the `holding_page` drift exists | Applies managed infrastructure and captures outputs |
 | EmDash **core** schema (`emdash migrate` / `.emdash/migrations.json`) | Deploy pipeline: `deploy-worker.yml` ([§2a](#2a-standard-github-actions-deploy-workeryml)) or local `deploy-*-local.ps1` ([§2b](#2b-local-production-deploy-fallback)). Legacy `production-release.ps1` (`production_worker_deploy=true`) is refused while the `holding_page` drift exists (see §2) | Backup first, then apply, wrangler, `--check`. Runtime stays `check` (no first-request auto-migrate). |
@@ -113,14 +113,14 @@ What this does:
 
 1. Dispatches `.github/workflows/terraform-production.yml`.
 2. Requests Terraform apply (`production_terraform_apply=true`) and Worker mutate (`production_worker_deploy=true`).
-3. The workflow creates a recoverable Turso rollback branch (metadata artifact + job summary), applies tips/subscriptions/scheduler SQL, builds `web/` (writes `.emdash/migrations.json`), runs `npx emdash migrate` with `EMDASH_TARGET_FINGERPRINT_PRODUCTION`, deploys that same Worker build, then `npx emdash migrate --check`. Staging/production EmDash runtime stays on `check` (no first-request auto-migrate). A push to `main` or `-TerraformMode plan` does **not** mutate EmDash, SQL, or wrangler (Terraform plan + `emdash migrate --check` only).
+3. The workflow creates a recoverable Turso rollback branch (metadata artifact + job summary), applies tips/subscriptions/scheduler SQL, builds `web/` (writes `.emdash/migrations.json`), runs `npx emdash migrate` with `EMDASH_TARGET_FINGERPRINT_PRODUCTION`, deploys that same Worker build, then `npx emdash migrate --check`. Staging/production EmDash runtime stays on `check` (no first-request auto-migrate). A push to `main` or `-TerraformMode plan` does **not** mutate EmDash, SQL, or wrangler (Terraform plan + plan guards only; no EmDash migrate `--check` — that stays on `deploy-worker.yml`, or on this workflow when `production_worker_deploy=true`).
 4. Watches run completion and exits non-zero on failure.
 
 **Refused while the Worker script drift exists.** Every plan after a local `wrangler deploy` shows the `holding_page` drift (`1 to change`, [NON_TERRAFORM_RESOURCES.md](NON_TERRAFORM_RESOURCES.md#terraform-holding-page-drift)). The workflow's `Guard Worker Script Upload Plan` refuses any CI apply that would re-upload the Worker script, so this dispatch fails at the guard before anything is applied, migrated or deployed. The workflow has no recovery or placement check for the gap before wrangler ([#116](https://github.com/cultpodcasts/freedomtimes/issues/116)). In practice, deploy with §2a (or the §2b fallback).
 
 **Web version:** this legacy dispatch builds committed `main` without the deploy-time stamp, so `/api/version.json` reports `version: "unknown"` for its build (commit provenance is unchanged). The standard path stamps the version: [DEPLOY.md § Build version](web/docs/DEPLOY.md#build-version-stamped-at-deploy-time). Do not bump or commit `web/package.json` for a release.
 
-Plan-only dry path (Terraform plan + `emdash migrate --check` only — **no** Turso rollback branch, SQL `*:db:deploy`, EmDash apply, or wrangler):
+Plan-only dry path (Terraform plan + plan guards only — **no** Turso rollback branch, SQL `*:db:deploy`, EmDash apply/check, or wrangler):
 
 ```powershell
 .\scripts\production-release.ps1 -TerraformMode plan -Watch -AllowProduction
