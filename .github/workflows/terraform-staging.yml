@@ -550,7 +550,7 @@ jobs:
           set -euo pipefail
           deploy="${DEPLOY}"
           echo "deploy_worker=$deploy" >> "$GITHUB_OUTPUT"
-          echo "Staging mutate (EmDash backup/apply, SQL db:deploy, wrangler): $deploy (PRs: EmDash --check only)"
+          echo "Staging mutate (EmDash backup/apply, SQL db:deploy, wrangler): $deploy (plan-only/PR: leave migrate to deploy-worker.yml)"
 
       - name: Apply Scheduler Database Migration and Seed
         if: steps.emdash_mutate.outputs.deploy_worker == 'true' && steps.tf_outputs.outputs.scheduler_turso_database_url != '' && steps.tf_outputs.outputs.scheduler_turso_database_url != 'null' && steps.content_backend.outputs.force_skip_turso != 'true'
@@ -701,7 +701,8 @@ jobs:
             --var API_UPSTREAM_MODE:$API_UPSTREAM_MODE
 
       - name: Check EmDash core migrations
-        if: steps.content_backend.outputs.skip_turso != 'true'
+        # Only after this workflow applies migrate. Plan-only/PR must not race deploy-worker.yml.
+        if: steps.emdash_mutate.outputs.deploy_worker == 'true' && steps.content_backend.outputs.skip_turso != 'true'
         working-directory: web
         env:
           TURSO_DATABASE_URL: ${{ steps.tf_outputs.outputs.turso_database_url }}
