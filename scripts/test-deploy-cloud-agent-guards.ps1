@@ -969,13 +969,23 @@ finally {
 }
 
 $backupScriptText = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "backup-production-emdash.ps1")
-$preBackupIdx = $backupScriptText.IndexOf("Assert-DeployLiveWorkerTursoHostMatchesBackup -Phase PreBackup -ExpectedTursoHost `$workerHost")
-$caveatIdx = $backupScriptText.IndexOf("Write-DeployBackupSourceCaveats -LiveProvenance")
-$preflightIdx = $backupScriptText.IndexOf("Test-TursoSourceDatabase -")
-$dryRunIdx = $backupScriptText.IndexOf("if (`$DryRun)")
-$branchIdx = $backupScriptText.IndexOf("db create")
+Assert-True ($backupScriptText -match 'Test-DeployShouldUseWslTurso') "backup-production-emdash.ps1 uses Test-DeployShouldUseWslTurso so Linux defaults to native turso (no -UseNativeTurso required)"
+Assert-True ($backupScriptText -notmatch '(?m)\$UseWslTurso = -not \$UseNativeTurso\s*$') "backup-production-emdash.ps1 no longer treats WSL as the default on Linux"
+Assert-True ($backupScriptText -match 'Get-FtContentBackendDecision -EnvName "production"' -and $backupScriptText -match 'Get-FtContentBackendDecision -EnvName "staging"') "backup-production-emdash.ps1 reads wrangler/env content backend for production and staging"
+Assert-True ($backupScriptText -match 'Invoke-FtProductionD1Backup' -and $backupScriptText -match 'wrangler d1 export' -and $backupScriptText -match '--remote') "backup-production-emdash.ps1 exports D1 with wrangler d1 export --remote when production is d1"
+$wrapperText = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "promote-post-with-backup-gate.ps1")
+Assert-True ($wrapperText -match 'if \(-not \$IsWindows\)' -and $wrapperText -match '-UseNativeTurso') "promote-post-with-backup-gate.ps1 passes -UseNativeTurso on non-Windows"
+$tursoMarker = "Resolving production Worker Turso database"
+$tursoIdx = $backupScriptText.IndexOf($tursoMarker)
+Assert-True ($tursoIdx -gt 0) "backup-production-emdash.ps1 still has the Turso resolve path"
+$tursoPathText = $backupScriptText.Substring($tursoIdx)
+$preBackupIdx = $tursoPathText.IndexOf("Assert-DeployLiveWorkerTursoHostMatchesBackup -Phase PreBackup -ExpectedTursoHost `$workerHost")
+$caveatIdx = $tursoPathText.IndexOf("Write-DeployBackupSourceCaveats -LiveProvenance")
+$preflightIdx = $tursoPathText.IndexOf("Test-TursoSourceDatabase -")
+$dryRunIdx = $tursoPathText.IndexOf("if (`$DryRun)")
+$branchIdx = $tursoPathText.IndexOf("db create")
 Assert-True ($preBackupIdx -gt 0 -and $preBackupIdx -lt $caveatIdx -and $caveatIdx -lt $preflightIdx -and $preflightIdx -lt $branchIdx -and $preBackupIdx -lt $dryRunIdx) "backup-production-emdash.ps1 proves the live Worker host before caveats, preflight, -DryRun and any branch"
-$stagingCheckIdx = $backupScriptText.IndexOf('"--check-staging-auth"')
+$stagingCheckIdx = $tursoPathText.IndexOf('"--check-staging-auth"')
 Assert-True ($stagingCheckIdx -gt $preflightIdx -and $stagingCheckIdx -lt $dryRunIdx -and $stagingCheckIdx -lt $branchIdx) "backup-production-emdash.ps1 checks the staging token (#161) before -DryRun and any branch"
 Assert-True ($backupScriptText -match 'if \(\$SkipStagingCompare\) \{' -and $backupScriptText -match 'if \(-not \$SkipStagingCompare\) \{\s*\$verifyArgs\.Add\("--compare-staging"\)') "backup-production-emdash.ps1 keeps the staging compare on unless -SkipStagingCompare (#161)"
 Assert-True ($backupScriptText -notmatch '\$verification = \$null') "backup-production-emdash.ps1 never writes a null verification (#161)"
@@ -983,7 +993,7 @@ Assert-True ($backupScriptText -notmatch [regex]::Escape('throw "PRODUCTION BACK
 Assert-True ($backupScriptText -notmatch '(?m)^\s*Write-Warning \$w\s*$' -and $backupScriptText -notmatch 'Write-Warning "Source is the named production DB') "backup-production-emdash.ps1 has no unconditional resolver-caveat warnings left"
 Assert-True ($backupScriptText -match 'SkipLiveProvenanceCheck -and \$env:GITHUB_ACTIONS -eq "true"\)\s*\{\s*throw') "backup-production-emdash.ps1 refuses -SkipLiveProvenanceCheck on GitHub Actions"
 Assert-True ($backupScriptText -match 'liveProvenanceCheck\s*=\s*\$liveProvenance') "backup metadata records liveProvenanceCheck"
-$agentsLogPayloadText = [regex]::Match($backupScriptText, '(?s)\$logPayload\s*=\s*\[ordered\]@\{.*?\n\s{8}\}').Value
+$agentsLogPayloadText = [regex]::Match($tursoPathText, '(?s)\$logPayload\s*=\s*\[ordered\]@\{.*?\n\s{8}\}').Value
 Assert-True ($agentsLogPayloadText -match 'liveProvenanceCheck\s*=\s*\$liveProvenance') "agents backup log payload records liveProvenanceCheck (#154)"
 Assert-True ($agentsLogPayloadText -match 'resolveSource\s*=\s*\[string\]\$resolved\.source') "agents backup log payload records resolveSource (#154)"
 Assert-True ($backupScriptText -match 'only writing the freedomtimes-agents log failed') "agents log writer failure says the branch and metadata already exist (#154)"

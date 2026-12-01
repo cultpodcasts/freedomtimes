@@ -63,6 +63,26 @@ export function readWranglerContentBackend(wranglerText, envName) {
  * callers also bypass the other Turso databases (scheduler / subscriptions / tips SQL deploys).
  * @returns {{ envName: string, backend: 'd1' | 'turso', skipTurso: boolean, forced: boolean, reasons: string[] }}
  */
+/**
+ * EMDASH D1 binding from wrangler.jsonc for `envName`, or null when that env has none.
+ * The name and id are public (they are in the committed wrangler file). Never called
+ * against a live database; callers use this to decide *how* to back up.
+ * @param {string} wranglerText raw wrangler.jsonc
+ * @param {string} envName e.g. `staging` | `production`
+ * @returns {{ binding: string, database_name: string | null, database_id: string | null } | null}
+ */
+export function readWranglerD1Binding(wranglerText, envName, binding = 'EMDASH') {
+	const config = parseJsonc(wranglerText);
+	const envBlock = config?.env?.[envName];
+	if (!envBlock) throw new Error(`web/wrangler.jsonc has no env.${envName} block.`);
+	const rows = Array.isArray(envBlock.d1_databases) ? envBlock.d1_databases : [];
+	const row = rows.find((/** @type {{ binding?: string }} */ db) => db?.binding === binding);
+	if (!row) return null;
+	const database_name = typeof row.database_name === 'string' && row.database_name.trim() ? row.database_name.trim() : null;
+	const database_id = typeof row.database_id === 'string' && row.database_id.trim() ? row.database_id.trim() : null;
+	return { binding, database_name, database_id };
+}
+
 export function resolveContentBackendDecision({ envName, wranglerBackend, env }) {
 	const explicit = normalizeContentBackend(env.FT_CONTENT_BACKEND);
 	if (explicit && explicit !== wranglerBackend) {

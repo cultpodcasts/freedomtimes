@@ -33,14 +33,21 @@
  *   pwsh ./scripts/promote-post-with-backup-gate.ps1 -Collection posts -Slug <slug> -AllowProduction
  * Emergency only: --skip-backup-verify
  *
- * Requires ~/.config/emdash/auth.json with accessToken for both URLs.
+ * Credentials (env first; ~/.config/emdash/auth.json only if that file exists):
+ *   production: EMDASH_PRODUCTION_PAT, EMDASH_PRODUCTION_TOKEN, or
+ *               FREEDOMTIMES_PRODUCTION_EMDASH_PAT
+ *   staging:    EMDASH_STAGING_PAT or EMDASH_STAGING_TOKEN
+ * Missing auth.json is not an error when the env PATs are set. If neither source
+ * has a token, the script exits with a clear error naming the variables and
+ * `npx emdash login`. See freedomtimes-agents COMMANDS.md §11.
  */
+
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { emdashMcpContentGet, emdashMcpToolsCall } from "./emdash-mcp-client.mjs";
+import { resolveEmDashBearer } from "./lib/emdash-mcp-auth.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -49,31 +56,6 @@ const PROD_DEFAULT = "https://freedomtimes.news";
 const PRODUCTION_FLAG = "--i-understand-production";
 const SKIP_BACKUP_VERIFY_FLAG = "--skip-backup-verify";
 const DRAFT_ONLY_FLAG = "--draft-only";
-
-function loadAuth() {
-	const p = join(homedir(), ".config", "emdash", "auth.json");
-	const j = JSON.parse(readFileSync(p, "utf8"));
-	return j;
-}
-
-function tokenFor(auth, baseUrl) {
-	const isStaging = /staging\./i.test(baseUrl);
-	const envToken = (
-		isStaging
-			? process.env.EMDASH_STAGING_PAT ?? process.env.EMDASH_STAGING_TOKEN
-			: process.env.EMDASH_PRODUCTION_PAT
-				?? process.env.EMDASH_PRODUCTION_TOKEN
-				?? process.env.FREEDOMTIMES_PRODUCTION_EMDASH_PAT
-	)?.trim();
-	if (envToken) return envToken;
-	const t = auth[baseUrl]?.accessToken;
-	if (!t) {
-		throw new Error(
-			`No token for ${baseUrl}. Set EMDASH_${isStaging ? "STAGING" : "PRODUCTION"}_PAT or run emdash login.`,
-		);
-	}
-	return t;
-}
 
 function apiUrl(base, path) {
 	return `${base.replace(/\/$/, "")}/_emdash/api${path}`;
@@ -354,9 +336,11 @@ async function main() {
 
 	const stagingUrl = process.env.EMDASH_STAGING_URL || STAGING_DEFAULT;
 	const prodUrl = process.env.EMDASH_PRODUCTION_URL || PROD_DEFAULT;
-	const auth = loadAuth();
-	const stagingToken = tokenFor(auth, stagingUrl);
-	const prodToken = tokenFor(auth, prodUrl);
+	const stagingAuth = resolveEmDashBearer(stagingUrl);
+	const prodAuth = resolveEmDashBearer(prodUrl);
+	const stagingToken = stagingAuth.token;
+	const prodToken = prodAuth.token;
+	console.log(`Staging token from ${stagingAuth.source}; production token from ${prodAuth.source}.`);
 
 	const repoRoot = join(__dirname, "..", "..");
 	const webDir = join(repoRoot, "web");

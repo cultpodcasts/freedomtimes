@@ -8,6 +8,13 @@ staging and production. Live D1 (admin export) and EmDash Turso were byte-compar
 22 Nov weekly (`…-22-november-2026`): Portable Text body and metadata matched; no D1→Turso
 restore was required. The unused `EMDASH` D1 bindings remain as a safety net.
 
+`scripts/backup-production-emdash.ps1` detects the backend from that same wrangler
+config for **staging and production** (default `turso`). When production is `d1`, it
+runs `wrangler d1 export --remote` of the EMDASH binding and writes a local `.sql`
+plus the usual `.release/rollback-branches` metadata; it does not create a Turso
+`prod-rollback-*` branch. Cloudflare D1 Time Travel remains the cloud snapshot.
+When production is `turso`, the existing Turso backup path is used.
+
 ## How the switch works
 
 The Worker is **not** switched at request time only. EmDash's official D1 adapter

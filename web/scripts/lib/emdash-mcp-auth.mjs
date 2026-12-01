@@ -1,6 +1,7 @@
 /**
  * Shared EmDash MCP bearer resolution for operator shell scripts.
- * Matches `emdash-mcp-cursor-bridge.mjs`: PAT env → TOKEN env → auth.json.
+ * Matches `emdash-mcp-cursor-bridge.mjs`: PAT env → TOKEN env → auth.json (only if that file exists).
+ * Missing auth.json is not an error when a documented env PAT is set.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
@@ -64,6 +65,7 @@ export function resolveEmDashBearer(baseUrl) {
 			? [
 					['EMDASH_PRODUCTION_PAT', envOrUser('EMDASH_PRODUCTION_PAT')],
 					['EMDASH_PRODUCTION_TOKEN', envOrUser('EMDASH_PRODUCTION_TOKEN')],
+					['FREEDOMTIMES_PRODUCTION_EMDASH_PAT', envOrUser('FREEDOMTIMES_PRODUCTION_EMDASH_PAT')],
 				]
 			: []),
 	];
@@ -79,7 +81,7 @@ export function resolveEmDashBearer(baseUrl) {
 
 	const hints = [];
 	if (isStaging) hints.push('EMDASH_STAGING_PAT', 'EMDASH_STAGING_TOKEN');
-	if (isProd) hints.push('EMDASH_PRODUCTION_PAT', 'EMDASH_PRODUCTION_TOKEN');
+	if (isProd) hints.push('EMDASH_PRODUCTION_PAT', 'EMDASH_PRODUCTION_TOKEN', 'FREEDOMTIMES_PRODUCTION_EMDASH_PAT');
 	hints.push('EMDASH_MCP_TOKEN', `npx emdash login --url ${u}`);
 	if (fromAuth?.expired) {
 		throw new Error(
