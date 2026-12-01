@@ -4,8 +4,10 @@
 
 .DESCRIPTION
   If no .release/rollback-branches metadata with verification.pass=true (24h) exists,
-  creates one via backup-production-emdash.ps1 (Turso prod-rollback-YYYYMMDD-HHMMSS +
-  local emdash-production-<stamp>.db + agents log prod-emdash-<stamp>.json).
+  creates one via backup-production-emdash.ps1. On Linux this no longer needs an
+  explicit -UseNativeTurso (the backup script defaults to native turso). The backup
+  follows wrangler FT_CONTENT_BACKEND (default turso): a Turso prod-rollback branch +
+  local .db, or a wrangler d1 export --remote .sql when production is on D1.
   Then runs promote-post-staging-to-production.mjs.
 
 .EXAMPLE
@@ -42,7 +44,13 @@ try {
             throw "No fresh verified production backup, and -SkipBackupRefresh was set. Run backup-production-emdash.ps1 first."
         }
         Write-Host "No fresh verified backup — creating Worker-resolved production checkpoint…" -ForegroundColor Cyan
-        & (Join-Path $PSScriptRoot "backup-production-emdash.ps1") -AllowProduction -Notes "pre-promote backup gate"
+        # Linux: backup-production-emdash.ps1 now defaults to native turso; still pass
+        # -UseNativeTurso when WSL is not the Turso CLI (same rule as deploy).
+        $backupArgs = @("-AllowProduction", "-Notes", "pre-promote backup gate")
+        if (-not $IsWindows) {
+            $backupArgs += "-UseNativeTurso"
+        }
+        & (Join-Path $PSScriptRoot "backup-production-emdash.ps1") @backupArgs
         if ($LASTEXITCODE -ne 0) {
             throw "backup-production-emdash.ps1 failed (exit $LASTEXITCODE). Promote refused."
         }

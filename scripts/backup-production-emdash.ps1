@@ -54,6 +54,21 @@
   Tokens are never invalidated here: invalidation rotates keys for the whole Turso group,
   which would break the live production token.
 
+  Content backend (never hard-coded): the script reads live wrangler config for both
+  production and staging via web/scripts/resolve-content-backend.mjs
+  (web/wrangler.jsonc env.<name>.vars.FT_CONTENT_BACKEND, default turso; an explicit
+  FT_CONTENT_BACKEND env value must agree). If production is d1, it exports the EMDASH
+  D1 database with `wrangler d1 export --remote` to
+  .release/backups/emdash-production-YYYYMMDD-HHMMSS.sql and writes the same metadata
+  gate the promote wrapper checks. It does not create a Turso rollback branch for a D1
+  backup (Cloudflare D1 Time Travel remains the cloud snapshot). If production is turso
+  (the default, and the current ship state), the Turso path below is used unchanged.
+
+  Linux / Cloud Agent box: native `turso` is the default. -UseNativeTurso is still
+  accepted but is not required. On Windows, WSL remains the default unless
+  -UseNativeTurso is passed. promote-post-with-backup-gate.ps1 does not need the flag
+  on Linux.
+
 .EXAMPLE
   pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction
 #>
@@ -244,23 +259,205 @@ function Invoke-TursoCapture {
     return @($lines | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -ne "" })
 }
 
-$repoRoot = Split-Path $PSScriptRoot -Parent
-Push-Location $repoRoot
-try {
-    $UseWslTurso = -not $UseNativeTurso
-    $script:UseWslTursoForCapture = $UseWslTurso
-    if ($UseWslTurso) {
+function Get-FtContentBackendDecision {
+    <#
+    .SYNOPSIS
+      Read wrangler/env content-backend decision for staging or production.
+      Default is turso. Never assumes d1 or turso without the resolver.
+    #>
+    param([Parameter(Mandatory = $true)][ValidateSet("staging", "production")][string]$EnvName)
+    $cli = Join-Path $repoRoot "web/scripts/resolve-content-backend.mjs"
+    $raw = & node $cli --env $EnvName --json
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to resolve content backend for $EnvName (exit $LASTEXITCODE). Expected d1 or turso from web/wrangler.jsonc env.$EnvName.vars.FT_CONTENT_BACKEND (default turso)."
+    }
+    $text = (($raw | ForEach-Object { [string]$_ }) -join "`n").Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        throw "resolve-content-backend.mjs --env $EnvName --json wrote no JSON."
+    }
+    return $text | ConvertFrom-Json
+}
+
+function Initialize-FtTursoCliForBackup {
+    # Linux (and macOS): native turso is the default. Windows: WSL unless -UseNativeTurso.
+    # Test-DeployShouldUseWslTurso (Deploy-EnvironmentCommon.ps1) is false on Linux.
+    $script:UseWslTurso = -not $UseNativeTurso -and (Test-DeployShouldUseWslTurso)
+    $script:UseWslTursoForCapture = $script:UseWslTurso
+    if ($script:UseWslTurso) {
         if (-not (Test-CommandAvailable -CommandName "wsl")) {
-            throw "wsl is required for Turso on Windows. See docs/CLI_PATHS_WINDOWS.md (or pass -UseNativeTurso on Linux)."
+            throw "wsl is required for Turso on Windows. See docs/CLI_PATHS_WINDOWS.md. On Linux, native turso is used by default (you can still pass -UseNativeTurso)."
         }
     }
     else {
         # $env:PATH, never $env:Path: Linux env names are case-sensitive (#114).
         $null = Initialize-NativeTursoCli -MissingMessage "Turso CLI not on PATH and `$HOME/.turso/turso is missing. See docs/CLI_PATHS_WINDOWS.md"
     }
+}
 
+function Invoke-FtProductionD1Backup {
+    param(
+        [Parameter(Mandatory = $true)]$ProductionDecision,
+        [string]$NotesText,
+        [string[]]$FilledFromEnvDev
+    )
+    if ($SkipFileExport) {
+        throw "D1 production backups need a local export file. -SkipFileExport is a Turso CI option (the Turso branch is the backup). For D1, omit -SkipFileExport, or rely on Cloudflare D1 Time Travel and say so explicitly."
+    }
+
+    $binding = $ProductionDecision.d1Binding
+    if ($null -eq $binding) {
+        throw "web/wrangler.jsonc env.production sets FT_CONTENT_BACKEND=d1 but has no EMDASH d1_databases binding. Cannot export."
+    }
+    $d1Name = [string]$binding.database_name
+    $d1Id = [string]$binding.database_id
+    $d1Target = if (-not [string]::IsNullOrWhiteSpace($d1Name)) { $d1Name.Trim() } else { $d1Id.Trim() }
+    if ([string]::IsNullOrWhiteSpace($d1Target)) {
+        throw "The production EMDASH D1 binding has no database_name or database_id."
+    }
+
+    $d1EnvKeys = @("CLOUDFLARE_API_TOKEN", "TF_VAR_CLOUDFLARE_API_TOKEN")
+    $envDevPath = Join-Path $repoRoot ".env.dev"
+    if (Test-Path -LiteralPath $envDevPath -PathType Leaf) {
+        $cfFilled = Import-EnvFileFillMissing -Path $envDevPath -Keys $d1EnvKeys
+        if ($cfFilled.Count -gt 0) {
+            $FilledFromEnvDev = [string[]]($FilledFromEnvDev + $cfFilled)
+            Write-Host "Filled from .env.dev for D1 export (names only): $($cfFilled -join ', ')" -ForegroundColor DarkGray
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN) -and -not [string]::IsNullOrWhiteSpace($env:TF_VAR_CLOUDFLARE_API_TOKEN)) {
+        $env:CLOUDFLARE_API_TOKEN = $env:TF_VAR_CLOUDFLARE_API_TOKEN
+    }
+
+    $timestampUtc = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmss")
+    $backupFileRel = ".release/backups/emdash-production-$timestampUtc.sql"
+    $backupFilePath = Join-Path $repoRoot $backupFileRel
+    $metaDir = Join-Path $repoRoot ".release/rollback-branches"
+    $backupDir = Join-Path $repoRoot ".release/backups"
+    New-Item -ItemType Directory -Path $metaDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+
+    $wranglerJs = Join-Path $repoRoot "web/node_modules/wrangler/bin/wrangler.js"
+    $wranglerArgs = @(
+        $wranglerJs,
+        "d1", "export", $d1Target,
+        "--remote",
+        "--env", "production",
+        "--config", (Join-Path $repoRoot "web/wrangler.jsonc"),
+        "--output", $backupFilePath
+    )
+    Write-Host "Production content backend is D1 (from wrangler/env; default would have been turso)." -ForegroundColor Cyan
+    Write-Host "D1 EMDASH database: $d1Target" -ForegroundColor Green
+    if ($DryRun) {
+        Write-Host "[dry-run] node $($wranglerArgs -join ' ')" -ForegroundColor Yellow
+        Write-Host "[dry-run] would write $backupFileRel and .release/rollback-branches metadata. No D1 export was run." -ForegroundColor Yellow
+        return
+    }
+    if (-not (Test-Path -LiteralPath $wranglerJs)) {
+        throw "wrangler is not installed at web/node_modules/wrangler (needed for D1 export). From web/: npm ci. No export was run."
+    }
+    if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
+        throw "D1 export needs CLOUDFLARE_API_TOKEN (or TF_VAR_CLOUDFLARE_API_TOKEN in .env.dev / the process env). Set it and re-run. No export was run."
+    }
+
+    Write-Host "Exporting production D1 with wrangler d1 export --remote…" -ForegroundColor Cyan
+    $export = Invoke-External -FilePath "node" -Arguments $wranglerArgs -CaptureOutput
+    if (-not (Test-Path -LiteralPath $backupFilePath)) {
+        throw "wrangler d1 export reported success but $backupFileRel was not created."
+    }
+    $bytes = [int64](Get-Item -LiteralPath $backupFilePath).Length
+    if ($bytes -le 0) {
+        throw "D1 export $backupFileRel is empty ($bytes bytes). Refusing to treat this as a backup."
+    }
+    $sqlHead = Get-Content -LiteralPath $backupFilePath -TotalCount 40 -ErrorAction SilentlyContinue
+    $sqlText = if ($sqlHead) { $sqlHead -join "`n" } else { "" }
+    if ($sqlText -notmatch '(?i)CREATE TABLE|INSERT INTO|PRAGMA') {
+        throw "D1 export $backupFileRel ($bytes bytes) does not look like a SQL dump. Refusing to treat this as a backup."
+    }
+
+    $verifyReportPath = Join-Path $backupDir "_tmp-d1-verify-$timestampUtc.json"
+    $verifyPass = $true
+    $verification = [pscustomobject][ordered]@{
+        pass           = $true
+        backend        = "d1"
+        mode           = "d1-export"
+        backupFile     = $backupFileRel
+        bytes          = $bytes
+        databaseName   = $d1Name
+        databaseId     = $d1Id
+        message        = "Local wrangler d1 export --remote of the production EMDASH D1 database. Cloudflare D1 Time Travel remains the cloud snapshot. Turso verify --from-worker was not run."
+    }
+    $verification | ConvertTo-Json -Depth 6 | Set-Content -Path $verifyReportPath -Encoding UTF8
+
+    $metadataFileName = "$timestampUtc-emdash-production-d1.json"
+    $metadataFilePath = Join-Path $metaDir $metadataFileName
+    $metadata = [ordered]@{
+        createdAtUtc        = [DateTime]::UtcNow.ToString("o")
+        kind                = "production-emdash-content-backup"
+        contentBackend      = "d1"
+        sourceDatabase      = $d1Target
+        backupDatabase      = $null
+        rollbackDatabase    = $null
+        backupFile          = $backupFileRel
+        d1DatabaseName      = $d1Name
+        d1DatabaseId        = $d1Id
+        workerTursoHost     = $null
+        resolveSource       = "wrangler.jsonc env.production FT_CONTENT_BACKEND=d1"
+        liveProvenanceCheck = "not-applicable-d1"
+        postCount           = $null
+        weeklySlugsSample   = @()
+        notes               = $NotesText
+        verification        = $verification
+        verificationPass    = $verifyPass
+    }
+    $metadata | ConvertTo-Json -Depth 12 | Set-Content -Path $metadataFilePath -Encoding UTF8
+    Write-Host "Backup metadata: $metadataFilePath" -ForegroundColor Green
+    Write-Host "File: $backupFileRel ($bytes bytes)" -ForegroundColor Cyan
+
+    if (-not $SkipAgentsLog) {
+        if ([string]::IsNullOrWhiteSpace($AgentsRepo)) {
+            if ($env:FREEDOMTIMES_AGENTS_DIR) {
+                $AgentsRepo = $env:FREEDOMTIMES_AGENTS_DIR
+            }
+            else {
+                $AgentsRepo = Join-Path (Split-Path $repoRoot -Parent) "freedomtimes-agents"
+            }
+        }
+        $logPayloadPath = Join-Path $backupDir "_tmp-backup-log-$timestampUtc.json"
+        $logPayload = [ordered]@{
+            createdAtUtc         = $metadata.createdAtUtc
+            environment          = "production"
+            contentBackend       = "d1"
+            sourceDatabase       = $d1Target
+            destination          = [ordered]@{
+                tursoBranch = $null
+                localFile   = $backupFileRel
+            }
+            backupNaming         = "D1 backup is a local wrangler d1 export --remote; no prod-rollback Turso branch is created. D1 Time Travel is the cloud snapshot."
+            verificationPass     = $verifyPass
+            freedomtimesMetadata = (".release/rollback-branches/" + $metadataFileName)
+            notes                = $NotesText
+        }
+        $logPayload | ConvertTo-Json -Depth 12 | Set-Content -Path $logPayloadPath -Encoding UTF8
+        if (Test-Path -LiteralPath $AgentsRepo) {
+            $writeLog = Join-Path $repoRoot "web/scripts/write-emdash-backup-log.mjs"
+            $null = Invoke-External -FilePath "node" -Arguments @($writeLog, "--from-json", $logPayloadPath, "--stamp", $timestampUtc, "--agents-dir", $AgentsRepo)
+            Write-Host "Agents backup log: $AgentsRepo/data/backups/prod-emdash-$timestampUtc.json" -ForegroundColor Green
+        }
+        else {
+            Write-Warning "Agents repo not found at $AgentsRepo; D1 backup file and metadata were still written. Skip or pass -AgentsRepo."
+        }
+    }
+
+    Write-Host "PASS: production EmDash D1 backup written (file + metadata)." -ForegroundColor Green
+    Write-Host "Metadata: .release/rollback-branches/$metadataFileName" -ForegroundColor Cyan
+    Write-Host "File: $backupFileRel" -ForegroundColor Cyan
+}
+
+$repoRoot = Split-Path $PSScriptRoot -Parent
+Push-Location $repoRoot
+try {
     if (-not (Test-CommandAvailable -CommandName "node")) {
-        throw "node is required to resolve/verify Worker Turso."
+        throw "node is required to resolve the content backend and to resolve/verify Worker Turso."
     }
 
     # Node only reads process env, and a deploy child does not load .env.dev unless this
@@ -277,6 +474,21 @@ try {
     else {
         Write-Host "No $envDev; using process env only." -ForegroundColor DarkGray
     }
+
+    # Live wrangler/env config for both environments (default turso). Never hard-code the backend.
+    $productionBackend = Get-FtContentBackendDecision -EnvName "production"
+    $stagingBackend = Get-FtContentBackendDecision -EnvName "staging"
+    Write-Host ("Content backend (wrangler/env, default turso): production={0}; staging={1}" -f $productionBackend.backend, $stagingBackend.backend) -ForegroundColor Cyan
+    if ($productionBackend.backend -eq "d1") {
+        Invoke-FtProductionD1Backup -ProductionDecision $productionBackend -NotesText $Notes -FilledFromEnvDev $filledKeys
+        return
+    }
+    if ($stagingBackend.backend -eq "d1") {
+        Write-Host "Staging content backend is D1; the production backup is still Turso. Staging compare uses the EmDash HTTP API (backend-agnostic)." -ForegroundColor DarkGray
+    }
+
+    Initialize-FtTursoCliForBackup
+    $UseWslTurso = $script:UseWslTurso
 
     $timestampUtc = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmss")
     $branchName = "prod-rollback-$timestampUtc"

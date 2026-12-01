@@ -60,6 +60,13 @@ Canonical command (Windows WSL Turso / Linux native):
 pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction
 ```
 
+On Linux / a Cloud Agent box, native `turso` is the default; `-UseNativeTurso` is optional.
+The script first reads `web/wrangler.jsonc` `env.production` and `env.staging`
+`FT_CONTENT_BACKEND` (default `turso`, never hard-coded). If production is `d1`, it
+exports the EMDASH D1 database with `wrangler d1 export --remote` to
+`.release/backups/emdash-production-<stamp>.sql` instead of creating a Turso
+`prod-rollback-*` branch. The list below is the Turso path (current ship state).
+
 That script:
 
 1. Fills a fixed allowlist of keys from `.env.dev`, only where the process value is empty (exported values always win): `TURSO_PRODUCTION_EMDASH_DB_URL`, `TURSO_PRODUCTION_EMDASH_DB_TOKEN`, `TURSO_PRODUCTION_EMDASH_DB_NAME`, `TF_VAR_TURSO_ORGANIZATION`, `TURSO_ORGANIZATION`, `TF_VAR_TURSO_DATABASE_GROUP_PRODUCTION`. It never loads the generic `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` pair (that would let a failed Worker resolve fall back to a static, possibly stale DB) or any other key. A missing `.env.dev` is not an error; the resolver reports missing values. Only key names are printed.
@@ -211,7 +218,7 @@ This step also requires that a production rollback branch already exists. Never 
 
 Release rule: if a PR contains code or content promotion that depends on EmDash schema, do not close the PR and do not allow the `main` deployment until this parity check passes or the missing schema has been applied to production.
 
-From the **repo root**, verify the collection exists and inspect it in both environments using **EmDash MCP** (not `npx emdash schema …` — see **`AGENTS.md`**). `cd web` first; token comes from `~/.config/emdash/auth.json` or `EMDASH_*_TOKEN` env vars.
+From the **repo root**, verify the collection exists and inspect it in both environments using **EmDash MCP** (not `npx emdash schema …` — see **`AGENTS.md`**). `cd web` first; token comes from the documented env PATs (`EMDASH_STAGING_PAT` / `EMDASH_PRODUCTION_PAT`, or `EMDASH_*_TOKEN` / `FREEDOMTIMES_PRODUCTION_EMDASH_PAT`) first, and from `~/.config/emdash/auth.json` only if that file exists. Missing `auth.json` is not an error when an env PAT is set.
 
 ```powershell
 cd web

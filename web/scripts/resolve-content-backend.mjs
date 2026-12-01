@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import {
 	buildTursoBypassWarning,
 	readWranglerContentBackend,
+	readWranglerD1Binding,
 	resolveContentBackendDecision,
 } from './lib/content-backend.mjs';
 
@@ -34,9 +35,11 @@ if (envName !== 'staging' && envName !== 'production') {
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
 	const wranglerText = fs.readFileSync(path.join(webDir, 'wrangler.jsonc'), 'utf8');
+	const wranglerBackend = readWranglerContentBackend(wranglerText, envName);
+	const d1Binding = readWranglerD1Binding(wranglerText, envName);
 	const decision = resolveContentBackendDecision({
 		envName,
-		wranglerBackend: readWranglerContentBackend(wranglerText, envName),
+		wranglerBackend,
 		env: process.env,
 	});
 	const onActions = process.env.GITHUB_ACTIONS === 'true';
@@ -63,10 +66,13 @@ try {
 		);
 	}
 	if (json) {
-		const payload = { ...decision, warningTitle: warning?.title ?? null, warningLine: warning?.line ?? null };
+		const payload = { ...decision, d1Binding, warningTitle: warning?.title ?? null, warningLine: warning?.line ?? null };
 		process.stdout.write(`${JSON.stringify(payload)}\n`);
 	} else {
-		console.log(`FT_CONTENT_BACKEND (${envName}): ${decision.backend}; Turso steps ${decision.skipTurso ? 'BYPASSED' : 'enabled'}`);
+		const d1Note = d1Binding
+			? `; D1 EMDASH=${d1Binding.database_name ?? d1Binding.database_id ?? 'bound'}`
+			: '';
+		console.log(`FT_CONTENT_BACKEND (${envName}): ${decision.backend}; Turso steps ${decision.skipTurso ? 'BYPASSED' : 'enabled'}${d1Note}`);
 	}
 } catch (error) {
 	const message = error instanceof Error ? error.message : String(error);

@@ -11,6 +11,7 @@ import {
 	isTruthyFlag,
 	normalizeContentBackend,
 	readWranglerContentBackend,
+	readWranglerD1Binding,
 	resolveContentBackendDecision,
 } from './lib/content-backend.mjs';
 
@@ -63,6 +64,33 @@ describe('readWranglerContentBackend', () => {
 				'turso',
 				`env.${env}.vars.FT_CONTENT_BACKEND must stay turso after the 30 Nov 2026 swap-back`,
 			);
+		}
+	});
+});
+
+describe('readWranglerD1Binding', () => {
+	it('returns null when the env has no EMDASH D1 binding', () => {
+		assert.equal(readWranglerD1Binding(wrangler({ vars: {} }), 'staging'), null);
+	});
+	it('reads the committed name and id for the EMDASH binding', () => {
+		const text = wrangler({
+			...D1_BINDING,
+			d1_databases: [{ binding: 'EMDASH', database_name: 'fallback-db', database_id: 'abc-id' }],
+		});
+		assert.deepEqual(readWranglerD1Binding(text, 'staging'), {
+			binding: 'EMDASH',
+			database_name: 'fallback-db',
+			database_id: 'abc-id',
+		});
+	});
+	it('the committed wrangler.jsonc has an EMDASH D1 fallback binding on both envs', () => {
+		const text = readFileSync(fileURLToPath(new URL('../wrangler.jsonc', import.meta.url)), 'utf8');
+		for (const env of ['staging', 'production'] as const) {
+			const binding = readWranglerD1Binding(text, env);
+			assert.ok(binding, `env.${env} should keep the unused D1 EMDASH fallback binding`);
+			assert.equal(binding.binding, 'EMDASH');
+			assert.ok(binding.database_name);
+			assert.ok(binding.database_id);
 		}
 	});
 });
