@@ -9,7 +9,7 @@
     "dev": "node scripts/patch-emdash-turso-search-sql.mjs && astro dev",
     "check": "astro check",
     "build": "node scripts/patch-emdash-turso-search-sql.mjs && astro check && node scripts/patch-emdash-windows-createrequire.mjs && tsx scripts/build-service-worker.ts && tsx scripts/build-native-shell-bridge.ts && astro build && npm run test && tsx scripts/patch-cloudflare-bundle.ts",
-    "test": "tsx --test scripts/test-emdash-oauth-metadata.mts scripts/test-emdash-oauth-routes.mts scripts/test-auth-session-lifetime.mts scripts/test-auth-roles.mts scripts/test-homepage-host-redirect.mts scripts/test-root-routes.mts scripts/test-emdash-outer-middleware.mts scripts/test-service-worker-navigation.mts scripts/test-robots-txt.mts scripts/test-article-seo.mts scripts/test-sitemap-resilience.mts scripts/test-site-sitemap.mts scripts/test-subjects.mts scripts/test-post-search.mts scripts/test-emdash-turso-search-patch.mts scripts/test-weekly-list.mts scripts/test-video-caption-tracks.mts scripts/test-video-poster.mts scripts/test-embed-video-url-transform.mts scripts/test-inline-pdf-media.mts scripts/test-lite-youtube-poster-styles.mts scripts/test-homepage-entries-map.mts scripts/test-page-cache-policy.mts scripts/test-page-cache-handler.mts scripts/test-cloudflare-bundle-patches.mts scripts/test-worker-placement-check.mts scripts/test-image-endpoint-guard.mts scripts/test-wrangler-binding-drift.mts scripts/test-not-found-routes.mts scripts/test-content-store-guard.mts scripts/test-hero-image-alt.mts scripts/test-social-image.mts scripts/test-render-lookup.mts scripts/test-no-self-fetch.mts scripts/test-deploy-provenance.mts scripts/test-emdash-backup-log.mts scripts/test-archive-pdf.mts scripts/test-archive-withdrawn.mts scripts/test-social-share.mts scripts/test-x-auto-post.mts scripts/test-content-backend.mts scripts/test-content-export.mts scripts/test-outage-alert.mts scripts/test-page-view-analytics.mts scripts/test-feature-switches.mts scripts/test-d1-query-client.mts",
+    "test": "tsx --test scripts/test-emdash-oauth-metadata.mts scripts/test-emdash-oauth-routes.mts scripts/test-auth-session-lifetime.mts scripts/test-auth-roles.mts scripts/test-homepage-host-redirect.mts scripts/test-root-routes.mts scripts/test-emdash-outer-middleware.mts scripts/test-service-worker-navigation.mts scripts/test-robots-txt.mts scripts/test-article-seo.mts scripts/test-sitemap-resilience.mts scripts/test-site-sitemap.mts scripts/test-subjects.mts scripts/test-post-search.mts scripts/test-emdash-turso-search-patch.mts scripts/test-weekly-list.mts scripts/test-video-caption-tracks.mts scripts/test-video-poster.mts scripts/test-embed-video-url-transform.mts scripts/test-inline-pdf-media.mts scripts/test-lite-youtube-poster-styles.mts scripts/test-homepage-entries-map.mts scripts/test-page-cache-policy.mts scripts/test-page-cache-handler.mts scripts/test-cloudflare-bundle-patches.mts scripts/test-worker-placement-check.mts scripts/test-image-endpoint-guard.mts scripts/test-wrangler-binding-drift.mts scripts/test-not-found-routes.mts scripts/test-content-store-guard.mts scripts/test-hero-image-alt.mts scripts/test-social-image.mts scripts/test-og-card.mts scripts/test-og-images.mts scripts/test-promote-content-helpers.mts scripts/test-unknown-field-error.mts scripts/test-render-lookup.mts scripts/test-no-self-fetch.mts scripts/test-deploy-provenance.mts scripts/test-emdash-backup-log.mts scripts/test-archive-pdf.mts scripts/test-archive-withdrawn.mts scripts/test-social-share.mts scripts/test-x-auto-post.mts scripts/test-content-backend.mts scripts/test-content-export.mts scripts/test-outage-alert.mts scripts/test-page-view-analytics.mts scripts/test-feature-switches.mts scripts/test-d1-query-client.mts",
     "test:oauth-discovery": "tsx --test scripts/test-emdash-oauth-metadata.mts",
     "test:oauth-discovery:routes": "tsx --test scripts/test-emdash-oauth-routes.mts",
     "test:auth-session": "tsx --test scripts/test-auth-session-lifetime.mts",
@@ -29,6 +29,7 @@
     "test:social-share": "tsx --test scripts/test-social-share.mts",
     "test:x-auto": "tsx --test scripts/test-x-auto-post.mts",
     "test:social-image": "tsx --test scripts/test-social-image.mts",
+    "test:og-card": "tsx --test scripts/test-og-card.mts scripts/test-og-images.mts",
     "test:render-lookup": "tsx --test scripts/test-render-lookup.mts",
     "test:no-self-fetch": "tsx --test scripts/test-no-self-fetch.mts",
     "test:lite-youtube-poster": "tsx --test scripts/test-lite-youtube-poster-styles.mts",
@@ -92,17 +93,17 @@
     "@capacitor/ios": "^8.6.2",
     "@capacitor/push-notifications": "^8.1.3",
     "@cloudflare/kumo": "2.19.0",
-    "@emdash-cms/cloudflare": "1.6.0",
-    "@emdash-cms/plugin-embeds": "0.1.60",
+    "@emdash-cms/cloudflare": "1.7.0",
+    "@emdash-cms/plugin-embeds": "0.1.61",
     "@libsql/client": "^0.18.0",
     "@libsql/kysely-libsql": "^0.4.1",
     "astro": "^7.4.12",
     "drizzle-orm": "^0.45.4",
-    "emdash": "1.6.0",
+    "emdash": "1.7.0",
     "jose": "^6.2.17",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "sharp": "^0.34.5"
+    "sharp": "^0.35.6"
   },
   "overrides": {
     "yaml": "^2.9.0",
@@ -111,20 +112,20 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@capacitor/cli": "^8.6.2",
-    "@napi-rs/canvas": "^0.1.80",
+    "@napi-rs/canvas": "^1.2.1",
     "@resvg/resvg-js": "^2.6.2",
     "esbuild": "^0.28.2",
     "mcp-remote": "^0.15.2",
     "pdf-parse": "^1.1.1",
-    "pdfjs-dist": "^5.4.296",
-    "satori": "^0.26.0",
+    "pdfjs-dist": "^6.5.438",
+    "satori": "^0.64.3",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "webpush-webcrypto": "^1.0.5"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
-    "sharp@0.34.5": true,
-    "workerd@1.20261110.1": true
+    "sharp@0.35.6": true,
+    "workerd@1.20261201.1": true
   }
 }

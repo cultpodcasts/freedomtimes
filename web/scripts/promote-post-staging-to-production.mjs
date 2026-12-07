@@ -48,6 +48,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emdashMcpContentGet, emdashMcpToolsCall } from "./emdash-mcp-client.mjs";
 import { resolveEmDashBearer } from "./lib/emdash-mcp-auth.mjs";
+import {
+	planSquareCardPromotion,
+	remapSeoImageSquare,
+	SEO_IMAGE_SQUARE_FIELD,
+	storageKeyFromMediaPath,
+} from "./lib/promote-content-helpers.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -186,14 +192,6 @@ function stagingDocFromMcpItem(collection, item) {
 
 function isPortableTextShape(content) {
 	return content === null || content === undefined || Array.isArray(content);
-}
-
-const MEDIA_FILE_PATH_RE = /\/_emdash\/api\/media\/file\/([^/?#]+)/;
-
-function storageKeyFromMediaPath(value) {
-	if (typeof value !== "string") return null;
-	const m = value.trim().match(MEDIA_FILE_PATH_RE);
-	return m ? decodeURIComponent(m[1]) : null;
 }
 
 function mediaFilePath(storageKey) {
@@ -387,6 +385,13 @@ async function main() {
 
 	const mediaCache = new Map();
 
+	// 1b) Preflight (read-only MCP) BEFORE any media upload or write: does production have the square-card field?
+	const squarePlan = await planSquareCardPromotion(payloadData, () =>
+		emdashMcpToolsCall(prodUrl, prodToken, "schema_get_collection", { slug: collection }),
+	);
+	const dropSquareCard = squarePlan.action === "drop";
+	if (squarePlan.warning) console.warn(`WARNING: ${squarePlan.warning}`);
+
 	// 2) Remap featured_image to production media *before* create/update (staging ids are not valid in prod)
 	const fi0 = payloadData.featured_image;
 	if (fi0 && typeof fi0 === "object" && fi0.id) {
@@ -437,8 +442,18 @@ async function main() {
 	// 2e) Inline Portable Text images (staging /file/ paths → production uploads)
 	await remapPortableTextMedia(stagingUrl, prodUrl, prodToken, payloadData.content, mediaCache);
 
-	// 2f) seo.image as admin file path string (not MediaReference object)
+	// 2f) seo.image (wide card) as admin file path string (not MediaReference object)
 	await remapSeoImageString(stagingUrl, prodUrl, prodToken, payloadSeo, mediaCache);
+
+	// 2g) Companion square SEO card (`data.seo_image_square`). EmDash seo.image is a single string.
+	// Production only has the field once its schema migration is applied; the preflight ran before any upload.
+	if (dropSquareCard) {
+		delete payloadData[SEO_IMAGE_SQUARE_FIELD];
+	} else {
+		await remapSeoImageSquare(payloadData, (storageKey, filename) =>
+			ensureProdMediaFile(stagingUrl, prodUrl, prodToken, storageKey, filename, "", mediaCache),
+		);
+	}
 
 	writeFileSync(dataPath, JSON.stringify(payloadData), "utf8");
 

@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { emdashMcpContentGet, emdashMcpToolsCall } from "./emdash-mcp-client.mjs";
+import { resolvePublishRev } from "./lib/promote-content-helpers.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const webDir = join(__dirname, "..");
@@ -113,13 +114,21 @@ async function main() {
 	const tmpFile = join(tmpDir, `merge-push-${collection}-${slug}-data.json`);
 	writeFileSync(tmpFile, JSON.stringify(mergedData), "utf8");
 
-	await emdashMcpToolsCall(baseUrl, token, "content_update", {
+	const updated = await emdashMcpToolsCall(baseUrl, token, "content_update", {
 		collection,
 		id: slug,
 		data: mergedData,
 		_rev: String(rev),
 	});
-	await emdashMcpToolsCall(baseUrl, token, "content_publish", { collection, id: slug });
+	// content_publish requires the _rev content_update returned; fall back to a fresh content_get.
+	const publishRev = await resolvePublishRev(updated, () =>
+		emdashMcpContentGet(baseUrl, token, { collection, id: slug }),
+	);
+	await emdashMcpToolsCall(baseUrl, token, "content_publish", {
+		collection,
+		id: slug,
+		_rev: publishRev,
+	});
 
 	console.log(JSON.stringify({ ok: true, baseUrl, collection, slug, patchPath }, null, 2));
 }

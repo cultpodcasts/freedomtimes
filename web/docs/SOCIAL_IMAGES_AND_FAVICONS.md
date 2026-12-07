@@ -11,7 +11,10 @@ This document defines how Freedom Times generates social share images and favico
 
 ## Current image standards
 
-- **Post social images:** `1200x675` PNG (generator script).
+- **Post social images:** two official cards from the generator script:
+  - **Wide:** `1200x675` PNG, stored as **`seo.image`**. This is `twitter:image` and the first `og:image` (X and Bluesky).
+  - **Square:** `1200x1200` PNG, laid out for the square (not a crop of the wide card), stored as **`data.seo_image_square`**. Emitted as a second `og:image` (with `og:image:width` / `height` 1200) so Reddit and WhatsApp can pick it. If the field is missing, the head falls back to the wide card only.
+  See [Wide and square cards](#wide-and-square-cards) and [Text layout](#text-layout).
 - **Homepage social image:** `1200x630` PNG (`web/public/social/homepage-og.png`).
 - **Hard size target:** each generated social image should be `<= 600KB`.
 
@@ -44,6 +47,48 @@ Notes:
 - `og:image:width` and `og:image:height` are configurable per page via `Layout` props.
 - Posts pass `ogImageWidth={1200}` and `ogImageHeight={675}`.
 
+
+## Wide and square cards
+
+Each post gets **two** official cards, generated together by `web/scripts/generate-social-images.ts` (and the offline preview script):
+
+| Card | Size | Stored as | Used for |
+|---|---|---|---|
+| Wide | 1200×675 | `seo.image` (`/_emdash/api/media/file/<storageKey>`) | `twitter:image`, first `og:image`. X and Bluesky. |
+| Square | 1200×1200, laid out for the square | `data.seo_image_square` (same path shape) | Second `og:image` (width/height 1200). Reddit, WhatsApp, iMessage. |
+
+**EmDash SEO support:** `ContentSeo` / `ContentSeoInput` expose a single `image: string | null`. There is no second SEO image column in `_emdash_seo`, and a PUT of `seo.image_square` would be stripped or rejected. The square card is therefore a posts collection field, `seo_image_square`, defined in `web/.emdash/schema-migrations/2026-12-07-posts-seo-image-square.json`. **Do not apply that migration to production from this change.** Apply it on staging only, via EmDash MCP `schema_create_field` after a Turso backup (`AGENTS.md` §2–§3), the same way as other collection-field definitions.
+
+Until the field exists, the generator still renders and uploads both PNGs, writes them to `.release/<slug>-social.png` and `.release/<slug>-social-square.png`, sets `seo.image` to the wide card, and retries the PUT without `seo_image_square` if validation rejects the unknown field (it logs a warning). The head then keeps the previous behaviour (wide only) until the field is applied and the post is regenerated.
+
+`draft:push-staging` in freedomtimes-agents already calls this generator; once the web checkout includes this change, a normal push writes both cards. `web/scripts/promote-post-staging-to-production.mjs` remaps `seo.image` and `data.seo_image_square` when promoting (re-upload to production, never copy staging media ids).
+
+`--render-only` writes both files and stops before upload.
+
+## Text layout
+
+The wide and square cards share the **classic full-width text layout** from `main` (`wrapTitle` + `buildClassicTextStack`). The headline, date and branding are **not** constrained to a centred square.
+
+- **Canvas.** Wide: `1200×675`. Square: `1200×1200`. Both use the same visual style (translucent white panels, Playfair Display 900 with Noto Sans fallback, bottom-anchored stack). On the square card the photo fills the space above the text; the type is not laid out to reveal the photo under the words.
+- **Wide type.** 60 px side margins (max text width 1080 px). Headline at 72 px, footer at 32 px. `wrapTitle` fills up to 4 lines at about 28 characters each, matching `main`. A title that still overflows gets a word-boundary ellipsis on the last line (the same as `main`).
+- **Square type.** Same 60 px insets and bottom anchor, but the title is wrapped independently (`fitSquareTitle`) at the largest size in 100–130 px that fits in at most 4 lines in the lower ~55% of the card. Wraps are balanced and avoid a one-word line when the word count allows. The footer is scaled to 40–44 px. The square card does not reuse the wide card's line breaks.
+- **Brand/date line.** `freedom times  •  freedomtimes.news  •  <date>` on one panel under the headline.
+- **Card headline override.** `--card-title "<text>"`, then the optional post field `social_card_title`, then the post title.
+- **Background focal point.** `--focal x,y` (fractions 0..1 or percentages, e.g. `0.42,0.2` or `42%,20%`), env `SOCIAL_CARD_FOCAL`, or the optional post field `social_card_focal`. This only moves the **photo crop**; it does not change the text layout. Default: centre. A source image the exact shape of the canvas has no slack to move.
+
+Optional post fields `social_card_title` (string) and `social_card_focal` (string, `"x,y"`) are defined in `web/.emdash/schema-migrations/2026-12-07-posts-social-card-fields.json`. **The definition is not applied automatically.** Create the fields on staging via EmDash MCP `schema_create_field` after a Turso backup, as for [`SEO_STRUCTURED_DATA.md`](./SEO_STRUCTURED_DATA.md#applying-the-schema-staging-first). Until they exist the generator behaves as if they were empty and the CLI flags still work. Pipelines (for example `draft:push-staging`) can pass the flags through to the generator.
+
+Render without touching EmDash (no upload, no PUT, no publish):
+
+```powershell
+cd web
+# Fetches the post for its title/background/date, writes .release/<slug>-social.png and .release/<slug>-social-square.png, then stops.
+npx --yes dotenv-cli -e "..\.env.dev" -- tsx scripts/generate-social-images.ts <slug> --render-only --card-title "Vivarium Novum founder arrested" --focal 0.42,0.2
+
+# Fully offline: local background file, no EmDash access (fonts still download from Google Fonts).
+npx tsx scripts/render-social-card-preview.ts --title "Vivarium Novum founder arrested" --date 2026-12-07 --bg-file .\hero.jpg --focal 0.42,0.2 --out-dir .release --name my-card
+```
+
 ## Post image generation
 
 Script: `web/scripts/generate-social-images.ts`
@@ -51,7 +96,7 @@ Script: `web/scripts/generate-social-images.ts`
 What it does:
 
 1. Fetches post data and featured image.
-2. Composes social card with Satori + Resvg.
+2. Composes both social cards with Satori + Resvg, using the classic full-width text layout (see above).
 3. Applies PNG optimization pass (palette/compression attempts).
 4. Enforces hard limit (`<= 600KB`), failing if still above threshold.
 5. Uploads media to EmDash.
@@ -71,7 +116,7 @@ npx --yes dotenv-cli -e "..\.env.dev" -- tsx scripts/generate-social-images.ts -
 
 That calls MCP **`schema_delete_field`** for **`posts.social_image`**, then skips `data.social_image` in PUTs for that run.
 
-Run for one post (slug only; uses `EMDASH_URL` / `EMDASH_STAGING_URL` and token from `..\.env.dev` or `~/.config/emdash/auth.json`):
+Run for one post (slug only; add `--render-only` to stop after rendering; uses `EMDASH_URL` / `EMDASH_STAGING_URL` and token from `..\.env.dev` or `~/.config/emdash/auth.json`):
 
 ```powershell
 cd web
@@ -159,6 +204,7 @@ npx --yes dotenv-cli -e "..\.env.dev" -- npm run build
 2. Verify generated file sizes:
    - Post social images in `.release` are under `600KB`.
    - `web/public/social/homepage-og.png` looks correct.
+   - For a weekly or any new post card: open `.release/<slug>-social-square-preview.png` and confirm the headline is whole, then re-test the Reddit/WhatsApp thumbnail.
 3. Confirm metadata output on a target page:
    - `og:image`, `og:image:width`, `og:image:height`
    - `twitter:image` and `twitter:card`

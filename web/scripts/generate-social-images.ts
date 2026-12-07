@@ -1,58 +1,28 @@
 import fs from 'fs/promises';
 import path from 'path';
-import satori from 'satori';
-import { Resvg } from '@resvg/resvg-js';
 import sharp from 'sharp';
 
 import { SITE_DISPLAY_NAME } from '../src/lib/site-brand';
+import { OgCardLayoutError, parseFocalPoint, type CardFormat, type Point, type SafeAreaOptions } from './lib/og-card.ts';
+import {
+	loadCardFonts,
+	renderSocialCard,
+	type CardFonts,
+} from './lib/og-card-render.ts';
+import {
+	cardOptionsFromArgs,
+	formatCardDate,
+	normalizeCardText,
+} from './lib/og-card-cli.ts';
+import { SEO_IMAGE_SQUARE_FIELD } from '../src/lib/seo/og-images';
+import { isUnknownFieldError } from './lib/unknown-field-error';
 import {
 	readEmDashPublishedAt,
 	readEmDashUpdatedAt,
 	type EmDashTimestampSource,
 } from '../src/lib/content/emdashTimestamps';
 
-/** Open Graph / social share image size (Facebook, X, LinkedIn, etc.). */
-const OG_WIDTH = 1200;
-const OG_HEIGHT = 675;
 const MAX_SOCIAL_IMAGE_BYTES = 600 * 1024;
-
-/** Side margins (60px each); keeps headline inside the canvas before root overflow clips. */
-const TITLE_BLOCK_MAX_PX = OG_WIDTH - 120;
-
-/** Inset from canvas edges for the text stack (matches side margins). */
-const CONTENT_INSET_PX = 60;
-
-/** Share of canvas height reserved above {@link CONTENT_INSET_PX} for X/Twitter’s bottom title strip. */
-const SOCIAL_CLIENT_BOTTOM_TITLEBAR_RESERVE_PX = 45;
-
-/** Translucent white behind type (lower alpha = more see-through). */
-const TITLE_PANEL_BG = 'rgba(255, 255, 255, 0.52)';
-
-/** Max headline rows above the site / date line. */
-const TITLE_MAX_LINES = 4;
-
-/** Common named HTML entities (decode after numeric entities; &amp; handled in map). */
-const HTML_NAMED_ENTITIES: Record<string, string> = {
-	amp: '&',
-	lt: '<',
-	gt: '>',
-	quot: '"',
-	apos: "'",
-	nbsp: '\u00A0',
-	ndash: '\u2013',
-	mdash: '\u2014',
-	hellip: '\u2026',
-	lsquo: '\u2018',
-	rsquo: '\u2019',
-	ldquo: '\u201C',
-	rdquo: '\u201D',
-	bull: '\u2022',
-	deg: '\u00B0',
-	euro: '\u20AC',
-	pound: '\u00A3',
-	copy: '\u00A9',
-	reg: '\u00AE',
-};
 
 function readString(value: unknown): string | null {
 	return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
@@ -81,138 +51,6 @@ function normalizeMediaFileUrl(value: unknown): string | null {
 		if (id) return `/_emdash/api/media/file/${id}`;
 	}
 	return null;
-}
-
-function decodeHtmlEntitiesOnce(value: string): string {
-	let s = value
-		.replace(/&#x([0-9a-f]{1,6});/gi, (full, hex) => {
-			const cp = Number.parseInt(hex, 16);
-			if (!Number.isFinite(cp) || cp < 0 || cp > 0x10_ffff) return full;
-			try {
-				return String.fromCodePoint(cp);
-			} catch {
-				return full;
-			}
-		})
-		.replace(/&#(\d{1,7});/g, (full, dec) => {
-			const cp = Number.parseInt(dec, 10);
-			if (!Number.isFinite(cp) || cp < 0 || cp > 0x10_ffff) return full;
-			try {
-				return String.fromCodePoint(cp);
-			} catch {
-				return full;
-			}
-		});
-	s = s.replace(/&([a-z][a-z0-9]*);/gi, (m, name: string) => HTML_NAMED_ENTITIES[name.toLowerCase()] ?? m);
-	return s;
-}
-
-/** Unescape HTML entities; repeat passes so `&amp;#39;` etc. collapse correctly. */
-function decodeHtmlEntities(value: string): string {
-	let s = value;
-	for (let i = 0; i < 6; i++) {
-		const next = decodeHtmlEntitiesOnce(s);
-		if (next === s) break;
-		s = next;
-	}
-	return s;
-}
-
-function normalizeText(value: string): string {
-	return decodeHtmlEntities(value)
-		// Ornamental / uncommon quotes (often missing from display fonts → tofu); use ASCII.
-		.replace(/[\u275D\u275E\u301D\u301E\u201C\u201D\u201E\u201F\u00AB\u00BB\uFF02]/g, '"')
-		.replace(/[\u275B\u275C\u301F\u2018\u2019\u201A\u201B\uFF07]/g, "'")
-		.replace(/[\u2018\u2019]/g, "'")
-		.replace(/[\u201C\u201D]/g, '"')
-		.replace(/\u2013/g, '-')
-		.replace(/\u2014/g, '--');
-}
-
-function formatDate(value: string | null): string {
-	if (!value) return '';
-	const parsed = new Date(value);
-	if (Number.isNaN(parsed.getTime())) return '';
-	return parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-}
-
-/** Last line when more words remain: word-boundary ellipsis, avoid a clipped trailing word. */
-function appendEllipsisToLine(segment: string, maxCharsPerLine: number): string {
-	const trimmed = segment.replace(/[.,;:!?-]+$/u, '');
-	const suf = '...';
-	const parts = trimmed.split(/\s+/).filter(Boolean);
-	if (parts.length >= 2) {
-		parts.pop();
-	}
-	while (parts.length > 0) {
-		const core = parts.join(' ');
-		const totalLen = core.length + (core.length > 0 ? 1 : 0) + suf.length;
-		if (totalLen <= maxCharsPerLine) break;
-		parts.pop();
-	}
-	const lineText = parts.join(' ');
-	return lineText.length > 0 ? `${lineText} ${suf}` : suf;
-}
-
-function wrapTitle(
-	title: string,
-	maxCharsPerLine = 28,
-	maxLines = TITLE_MAX_LINES,
-): string[] {
-	const words = title.trim().split(/\s+/).filter(Boolean);
-	if (words.length === 0) return ['Untitled'];
-
-	const lines: string[] = [];
-	let wordIndex = 0;
-
-	function fillLine(hardBreakOversizedWord: boolean): string {
-		let line = '';
-		while (wordIndex < words.length) {
-			const w = words[wordIndex];
-			const next = line.length > 0 ? `${line} ${w}` : w;
-			if (next.length <= maxCharsPerLine) {
-				line = next;
-				wordIndex++;
-			} else if (line.length === 0) {
-				if (w.length > maxCharsPerLine && hardBreakOversizedWord) {
-					line = `${w.slice(0, Math.max(1, maxCharsPerLine - 1))}…`;
-				} else {
-					line = w;
-				}
-				wordIndex++;
-				break;
-			} else {
-				break;
-			}
-		}
-		return line;
-	}
-
-	for (let lineIndex = 0; lineIndex < maxLines; lineIndex++) {
-		if (wordIndex >= words.length) break;
-
-		const isLastLine = lineIndex === maxLines - 1;
-		const segment = fillLine(lineIndex === 0);
-
-		if (segment.length === 0) break;
-
-		if (isLastLine && wordIndex < words.length) {
-			lines.push(appendEllipsisToLine(segment, maxCharsPerLine));
-		} else {
-			lines.push(segment);
-		}
-	}
-
-	return lines.length > 0 ? lines : ['Untitled'];
-}
-
-async function loadGoogleFont(family: string, weight: number): Promise<ArrayBuffer | null> {
-	try {
-		const { loadGoogleFontTtf } = await import('./lib/load-google-font-ttf.mjs');
-		return await loadGoogleFontTtf(family, weight);
-	} catch {
-		return null;
-	}
 }
 
 async function uploadMedia(filePath: string, altText: string, apiUrl: string, token: string) {
@@ -277,23 +115,21 @@ async function optimizePngUnderLimit(
 	return best;
 }
 
-/** Downscale/cover-crop hero backgrounds before Satori embed — large masters (e.g. 2.7 MB PNG) fail silently as white. */
-async function prepareBgImageForSatori(input: Buffer): Promise<{ buffer: Buffer; mimeType: string }> {
-	const prepared = await sharp(input)
-		.rotate()
-		.resize(OG_WIDTH, OG_HEIGHT, { fit: 'cover', position: 'center' })
-		.jpeg({ quality: 85, mozjpeg: true })
-		.toBuffer();
-	return { buffer: prepared, mimeType: 'image/jpeg' };
-}
-
-type SocialFonts = { playfair: ArrayBuffer; noto900: ArrayBuffer };
-
 type GenerateSlugOptions = {
 	noPublish?: boolean;
 	omitSocialImageClear?: boolean;
 	/** Override featured_image for OG background only (absolute or /_emdash/api/media/file/…). */
 	bgUrlOverride?: string;
+	/** Short card-specific headline (overrides `data.social_card_title` and the post title). */
+	cardTitle?: string;
+	/** Background focal point (overrides `data.social_card_focal`); default centre. */
+	focal?: Point;
+	/** Strength 0..0.9 of the darkening gradient behind the text. */
+	scrimOpacity?: number;
+	/** Safe-square geometry (size, margin). */
+	area?: SafeAreaOptions;
+	/** Render the card + square preview into `.release` only: no upload, no PUT, no publish. */
+	renderOnly?: boolean;
 };
 
 type PostListStatus = 'published' | 'draft';
@@ -429,11 +265,13 @@ async function collectReferencedMediaIdsFromAllPosts(
 				addIdsFromImageField(keep, data.featured_image);
 				addIdsFromImageField(keep, data.cover_image);
 				addIdsFromImageField(keep, data.social_image);
+				addIdsFromImageField(keep, data[SEO_IMAGE_SQUARE_FIELD]);
 			}
 			const liveData = rec.liveData as Record<string, unknown> | undefined;
 			if (liveData) {
 				addIdsFromImageField(keep, liveData.featured_image);
 				addIdsFromImageField(keep, liveData.social_image);
+				addIdsFromImageField(keep, liveData[SEO_IMAGE_SQUARE_FIELD]);
 			}
 		} catch {
 			/* skip */
@@ -466,7 +304,7 @@ async function deleteUnreferencedSocialCardPngs(
 			examined++;
 			const id = typeof it.id === 'string' ? it.id : '';
 			const fn = typeof it.filename === 'string' ? it.filename : '';
-			if (!id || !fn.endsWith('-social.png')) continue;
+			if (!id || !(fn.endsWith('-social.png') || fn.endsWith('-social-square.png'))) continue;
 			if (keepIds.has(id)) continue;
 			await emdashMcpToolsCall(apiUrl, token, 'media_delete', { id });
 			deleted++;
@@ -824,17 +662,6 @@ async function resolveApiAndToken(): Promise<{ apiUrl: string; token: string }> 
 	return { apiUrl, token };
 }
 
-async function loadSocialFonts(): Promise<SocialFonts> {
-	const [playfair, noto900] = await Promise.all([
-		loadGoogleFont('Playfair Display', 900),
-		loadGoogleFont('Noto Sans', 900),
-	]);
-	if (!playfair || !noto900) {
-		throw new Error('Could not load fonts (Playfair Display and Noto Sans required)');
-	}
-	return { playfair, noto900 };
-}
-
 async function tryLoadAuthJsonAccessToken(apiUrl: string): Promise<string | null> {
 	const normalized = apiUrl.replace(/\/$/, '');
 	try {
@@ -949,7 +776,7 @@ async function generateSocialImageForSlug(
 	apiUrl: string,
 	token: string,
 	slug: string,
-	fonts: SocialFonts,
+	fonts: CardFonts,
 	options: GenerateSlugOptions = {},
 ): Promise<void> {
 	console.log(`Fetching post ${slug} from ${apiUrl}...`);
@@ -986,59 +813,26 @@ async function generateSocialImageForSlug(
 		bgUrl = `${apiUrl}${featuredImageSrc}`;
 	}
 
-	const normalizedTitle = normalizeText(title);
-	const titleLines = wrapTitle(normalizedTitle);
-	const dateText = formatDate(publishedAt);
-	
-	const titleLineStyle = {
-		marginBottom: '8px',
-		display: 'flex' as const,
-		maxWidth: `${TITLE_BLOCK_MAX_PX}px`,
-		backgroundColor: TITLE_PANEL_BG,
-		padding: '16px 24px',
-		color: '#000000',
-		lineHeight: 1.08,
-		fontFamily: '"Playfair Display", "Noto Sans"',
-	};
+	const normalizedTitle = normalizeCardText(title);
+	const dateText = formatCardDate(publishedAt);
 
-	const titleNodes = titleLines.map((line) => ({
-		type: 'div',
-		props: {
-			style: titleLineStyle,
-			children: line,
-		},
-	}));
+	// Short card headline: CLI flag, then the optional `social_card_title` field, then the post title.
+	const cardHeadline = normalizeCardText(
+		options.cardTitle ?? readString(data.social_card_title) ?? title,
+	);
+	const focal = options.focal ?? parseFocalPoint(readString(data.social_card_focal));
 
-	let bgImageNode = null;
+	let background: Buffer | null = null;
 	if (bgUrl) {
-		// Read the image directly to an ArrayBuffer or base64 to pass to Satori
+		// Read the image directly so it can be cover-cropped around the focal point and embedded.
 		try {
 			console.log(`Fetching bg image ${bgUrl}...`);
 			const res = await fetch(bgUrl, {
 				headers: { Authorization: `Bearer ${apiToken}` }
 			});
 			if (res.ok) {
-				const raw = Buffer.from(await res.arrayBuffer());
-				const { buffer, mimeType } = await prepareBgImageForSatori(raw);
-				const base64 = buffer.toString('base64');
-				console.log(
-					`Fetched bg image, raw ${raw.byteLength} bytes → prepared ${buffer.byteLength} bytes (${mimeType})`,
-				);
-				bgImageNode = {
-					type: 'div',
-					props: {
-						style: {
-							position: 'absolute',
-							left: 0,
-							top: 0,
-							width: `${OG_WIDTH}px`,
-							height: `${OG_HEIGHT}px`,
-							backgroundImage: `url('data:${mimeType};base64,${base64}')`,
-							backgroundSize: 'cover',
-							backgroundPosition: 'center',
-						},
-					},
-				};
+				background = Buffer.from(await res.arrayBuffer());
+				console.log(`Fetched bg image, raw ${background.byteLength} bytes`);
 			} else {
 				console.error(`Failed to fetch bg image: ${res.status}`);
 			}
@@ -1047,164 +841,166 @@ async function generateSocialImageForSlug(
 		}
 	}
 
-	const { playfair: fontPlayfair, noto900: fontNoto900 } = fonts;
-
-	console.log("Generating layout with Satori...");
-	const vdom = {
-		type: 'div',
-		props: {
-			style: {
-				display: 'flex',
-				position: 'relative',
-				width: `${OG_WIDTH}px`,
-				height: `${OG_HEIGHT}px`,
-				background: '#ffffff',
-				overflow: 'hidden',
-			},
-			children: [
-				bgImageNode,
-				{
-					type: 'div',
-					props: {
-						style: {
-							position: 'absolute',
-							left: `${CONTENT_INSET_PX}px`,
-							right: `${CONTENT_INSET_PX}px`,
-							bottom: `${CONTENT_INSET_PX + SOCIAL_CLIENT_BOTTOM_TITLEBAR_RESERVE_PX}px`,
-							display: 'flex',
-							flexDirection: 'column',
-							alignItems: 'flex-start',
-							justifyContent: 'flex-end',
-						},
-						children: [
-							{
-								type: 'div',
-								props: {
-									style: {
-										display: 'flex',
-										flexDirection: 'column',
-										alignItems: 'flex-start',
-										maxWidth: `${TITLE_BLOCK_MAX_PX}px`,
-										fontSize: '72px',
-										fontWeight: 900,
-										letterSpacing: '-0.01em',
-									},
-									children: titleNodes,
-								},
-							},
-							{
-								type: 'div',
-								props: {
-									style: {
-										display: 'flex',
-										fontSize: '32px',
-										fontWeight: 900,
-										color: '#000000',
-										fontFamily: '"Playfair Display", "Noto Sans"',
-										letterSpacing: '-0.01em',
-										marginTop: '16px',
-										maxWidth: `${TITLE_BLOCK_MAX_PX}px`,
-										backgroundColor: TITLE_PANEL_BG,
-										padding: '12px 24px',
-									},
-									children: `${SITE_DISPLAY_NAME}  •  freedomtimes.news${dateText ? `  •  ${dateText}` : ''}`,
-								},
-							},
-						]
-					}
-				}
-			].filter(Boolean)
-		}
+	const footerSegments = [SITE_DISPLAY_NAME, 'freedomtimes.news', ...(dateText ? [dateText] : [])];
+	const cardInput = {
+		headline: cardHeadline,
+		footerSegments,
+		fonts,
+		background,
+		focal,
+		scrimOpacity: options.scrimOpacity,
+		area: options.area,
 	};
 
-	const svg = await satori(vdom as any, {
-		width: OG_WIDTH,
-		height: OG_HEIGHT,
-		fonts: [
-			{ name: 'Playfair Display', data: fontPlayfair, weight: 900, style: 'normal' },
-			{ name: 'Noto Sans', data: fontNoto900, weight: 900, style: 'normal' },
-		],
-	});
+	async function renderOne(format: CardFormat) {
+		console.log(`Generating ${format} card with Satori (headline: "${cardHeadline}")...`);
+		try {
+			return await renderSocialCard({ ...cardInput, format });
+		} catch (e) {
+			if (e instanceof OgCardLayoutError) {
+				throw new Error(`Social card (${format}) for ${slug}: ${e.message}`);
+			}
+			throw e;
+		}
+	}
 
-	console.log("Rendering PNG with Resvg...");
-	const resvg = new Resvg(svg, {
-		fitTo: { mode: 'width', value: OG_WIDTH },
-	});
-	const pngDataRaw = resvg.render().asPng();
-	const pngData = await optimizePngUnderLimit(pngDataRaw);
-	const outPath = path.join(process.cwd(), '.release', `${slug}-social.png`);
-	await fs.mkdir(path.dirname(outPath), { recursive: true });
-	await fs.writeFile(outPath, pngData);
-	const pngBytes = pngData.byteLength;
-	if (pngBytes > MAX_SOCIAL_IMAGE_BYTES) {
-		throw new Error(
-			`Social image is ${pngBytes} bytes after optimization; must be <= ${MAX_SOCIAL_IMAGE_BYTES}.`,
+	const wide = await renderOne('wide');
+	const square = await renderOne('square');
+
+	function logLayout(label: string, rendered: typeof wide) {
+		console.log(
+			`${label}: ${rendered.width}x${rendered.height}, headline ${rendered.headlineFontPx}px, lines: ${rendered.titleLines.join(' | ')}; footer ${rendered.footerFontPx}px: ${rendered.footerText}`,
 		);
 	}
-	console.log(`Saved PNG to ${outPath} (${pngBytes} bytes)`);
+	logLayout('Wide card', wide);
+	logLayout('Square card', square);
 
-	console.log(`Uploading to EmDash...`);
+	async function writeOptimized(raw: Buffer, filename: string): Promise<string> {
+		const pngData = await optimizePngUnderLimit(raw);
+		const outPath = path.join(process.cwd(), '.release', filename);
+		await fs.mkdir(path.dirname(outPath), { recursive: true });
+		await fs.writeFile(outPath, pngData);
+		const pngBytes = pngData.byteLength;
+		if (pngBytes > MAX_SOCIAL_IMAGE_BYTES) {
+			throw new Error(
+				`Social image ${filename} is ${pngBytes} bytes after optimization; must be <= ${MAX_SOCIAL_IMAGE_BYTES}.`,
+			);
+		}
+		console.log(`Saved PNG to ${outPath} (${pngBytes} bytes)`);
+		return outPath;
+	}
+
+	const outPath = await writeOptimized(wide.png, `${slug}-social.png`);
+	const squarePath = await writeOptimized(square.png, `${slug}-social-square.png`);
+	if (options.renderOnly) {
+		console.log('--render-only: skipping upload, PUT and publish.');
+		return;
+	}
+
+	console.log(`Uploading wide and square cards to EmDash...`);
 	const uploadResult = await uploadMedia(outPath, `${normalizedTitle} share preview`, apiUrl, apiToken);
-	console.log("Upload result:", uploadResult);
+	const uploadSquare = await uploadMedia(squarePath, `${normalizedTitle} square share preview`, apiUrl, apiToken);
+	console.log("Upload result (wide):", uploadResult);
+	console.log("Upload result (square):", uploadSquare);
 
 	console.log("featured_image is:", JSON.stringify(data.featured_image, null, 2));
 
-	console.log(`Updating post ${slug} (REST PUT seo.image)...`);
-	const uploaded = uploadResult.data.item as Record<string, unknown>;
-	if (!readString(uploaded.id as string)) {
-		throw new Error('Upload response missing id; cannot set seo.image');
+	function pathFromUpload(upload: { data?: { item?: Record<string, unknown> } }, label: string): { id: string; path: string } {
+		const uploaded = upload.data?.item as Record<string, unknown> | undefined;
+		if (!uploaded || !readString(uploaded.id as string)) {
+			throw new Error(`Upload response missing id; cannot set ${label}`);
+		}
+		const uploadedNorm = normalizeMediaRowForSeoJson(uploaded);
+		if (!readString(uploadedNorm.storageKey as string)) {
+			throw new Error(
+				`Upload response missing storage_key/storageKey; cannot set ${label} admin file path.`,
+			);
+		}
+		return { id: readString(uploaded.id as string)!, path: seoImageFieldValueFromNormalizedRow(uploadedNorm) };
 	}
-	const uploadedNorm = normalizeMediaRowForSeoJson(uploaded);
-	if (!readString(uploadedNorm.storageKey as string)) {
-		throw new Error(
-			'Upload response missing storage_key/storageKey; cannot set seo.image admin file path.',
-		);
-	}
+
+	const wideRef = pathFromUpload(uploadResult, 'seo.image');
+	const squareRef = pathFromUpload(uploadSquare, `data.${SEO_IMAGE_SQUARE_FIELD}`);
 
 	const { item: latest, _rev } = await emdashContentGetRest(apiUrl, apiToken, slug);
 	const existingSeo = latest.seo;
-	/** **`ContentSeoInput.image`** is a string. EmDash admin shows OG preview when it is the same `/file/…` path as for inline media, not JSON MediaReference. */
-	const seoPayload = {
+	/** **`ContentSeoInput.image`** is a single string (the wide card). EmDash has no second SEO image column; the square card is `data.seo_image_square`. */
+	const seoPayload: Record<string, unknown> = {
 		...(typeof existingSeo === 'object' && existingSeo !== null ? { ...(existingSeo as Record<string, unknown>) } : {}),
-		image: seoImageFieldValueFromNormalizedRow(uploadedNorm),
+		image: wideRef.path,
 	};
 
-	const putBody: Record<string, unknown> = {
-		seo: seoPayload,
-		_rev,
+	const dataPayload: Record<string, unknown> = {
+		[SEO_IMAGE_SQUARE_FIELD]: squareRef.path,
 	};
 	if (!options.omitSocialImageClear) {
-		putBody.data = { social_image: null };
+		dataPayload.social_image = null;
 	}
 
-	console.log('REST content PUT (partial data + seo.image)...');
-	try {
-		await emdashContentPutRest(apiUrl, apiToken, slug, putBody);
-	} catch (e) {
-		const msg = e instanceof Error ? e.message : String(e);
-		if (
-			!options.omitSocialImageClear
-			&& /social_image|Unknown field|unknown field|VALIDATION_ERROR/i.test(msg)
-		) {
-			console.warn('Retrying PUT without data.social_image (field may be removed from schema)...');
-			const { _rev: rev2 } = await emdashContentGetRest(apiUrl, apiToken, slug);
-			await emdashContentPutRest(apiUrl, apiToken, slug, { seo: seoPayload, _rev: rev2 });
-		} else {
-			throw e;
+	console.log(`REST content PUT (seo.image wide + data.${SEO_IMAGE_SQUARE_FIELD} square)...`);
+	async function putWith(dataFields: Record<string, unknown> | null, rev: string) {
+		const body: Record<string, unknown> = { seo: seoPayload, _rev: rev };
+		if (dataFields && Object.keys(dataFields).length > 0) body.data = dataFields;
+		await emdashContentPutRest(apiUrl, apiToken, slug, body);
+	}
+
+	// Retry only on an explicit "unknown field" error for a field we are sending, dropping that one field.
+	// Any other failure (including a generic VALIDATION_ERROR) is a real problem and is rethrown.
+	const fields: Record<string, unknown> = { ...dataPayload };
+	let squareDropped = false;
+	let rev: string = _rev;
+	for (;;) {
+		try {
+			await putWith(fields, rev);
+			break;
+		} catch (e) {
+			const msg = e instanceof Error ? e.message : String(e);
+			if (SEO_IMAGE_SQUARE_FIELD in fields && isUnknownFieldError(msg, SEO_IMAGE_SQUARE_FIELD)) {
+				delete fields[SEO_IMAGE_SQUARE_FIELD];
+				squareDropped = true;
+				console.warn(
+					`Retrying PUT without data.${SEO_IMAGE_SQUARE_FIELD} (apply schema migration 2026-12-07-posts-seo-image-square on staging first; square media was still uploaded as ${squareRef.path}).`,
+				);
+			} else if ('social_image' in fields && isUnknownFieldError(msg, 'social_image')) {
+				delete fields.social_image;
+				console.warn('Retrying PUT without data.social_image (field may be removed from schema)...');
+			} else {
+				throw e;
+			}
+			rev = (await emdashContentGetRest(apiUrl, apiToken, slug))._rev;
 		}
 	}
 	console.log('REST content PUT completed');
 
 	await maybePublishAfterContentPut(apiUrl, apiToken, slug, options);
 
+	if (squareDropped) {
+		const banner = '='.repeat(72);
+		console.error(
+			`${banner}
+INCOMPLETE: the square share card was NOT attached to "${slug}".
+` +
+				`The collection has no data.${SEO_IMAGE_SQUARE_FIELD} field, so only the wide seo.image was set.
+` +
+				`Apply the posts seo_image_square schema migration, then re-run this command.
+${banner}`,
+		);
+		process.exitCode = 1;
+		return;
+	}
+
 	console.log('Success!');
 }
+
+/** Flags that take a value; the value must not be mistaken for the slug. */
+const VALUE_FLAGS = ['--bg-url', '--card-title', '--focal', '--safe-size', '--safe-margin', '--scrim'] as const;
 
 function parseCliArgs(argv: string[]): {
 	slug?: string;
 	all: boolean;
 	publishedOnly: boolean;
 	noPublish: boolean;
+	renderOnly: boolean;
 	dropSocialImageField: boolean;
 	noCleanupMedia: boolean;
 	repairSeoImageShape: boolean;
@@ -1212,6 +1008,11 @@ function parseCliArgs(argv: string[]): {
 	bgUrl?: string;
 } {
 	const flags = new Set(argv.filter((a) => a.startsWith('--')));
+	const valueIndexes = new Set<number>();
+	for (const flag of VALUE_FLAGS) {
+		const at = argv.indexOf(flag);
+		if (at >= 0 && argv[at + 1] !== undefined && !argv[at + 1]!.startsWith('--')) valueIndexes.add(at + 1);
+	}
 	const bgUrlFlagIndex = argv.indexOf('--bg-url');
 	const bgUrlValueIndex = bgUrlFlagIndex >= 0 ? bgUrlFlagIndex + 1 : -1;
 	const bgUrl =
@@ -1220,14 +1021,11 @@ function parseCliArgs(argv: string[]): {
 		&& !argv[bgUrlValueIndex]!.startsWith('--')
 			? argv[bgUrlValueIndex]!.trim()
 			: undefined;
-	const pos = argv.filter((a, i) => {
-		if (a.startsWith('--')) return false;
-		if (bgUrlValueIndex > 0 && i === bgUrlValueIndex) return false;
-		return true;
-	});
+	const pos = argv.filter((a, i) => !a.startsWith('--') && !valueIndexes.has(i));
 	const all = flags.has('--all');
 	const publishedOnly = flags.has('--published-only');
 	const noPublish = flags.has('--no-publish');
+	const renderOnly = flags.has('--render-only');
 	const dropSocialImageField = flags.has('--drop-social-image-field');
 	const noCleanupMedia = flags.has('--no-cleanup-media');
 	const repairSeoImageShape = flags.has('--repair-seo-image-shape');
@@ -1238,6 +1036,7 @@ function parseCliArgs(argv: string[]): {
 		all,
 		publishedOnly,
 		noPublish,
+		renderOnly,
 		dropSocialImageField,
 		noCleanupMedia,
 		repairSeoImageShape,
@@ -1252,16 +1051,23 @@ async function main() {
 		all,
 		publishedOnly,
 		noPublish,
+		renderOnly,
 		dropSocialImageField,
 		noCleanupMedia,
 		repairSeoImageShape,
 		repairSeoImageForce,
 		bgUrl,
 	} = parseCliArgs(process.argv.slice(2));
+	const cardOpts = cardOptionsFromArgs(process.argv.slice(2));
 	const genOpts: GenerateSlugOptions = {
 		noPublish,
 		omitSocialImageClear: dropSocialImageField,
 		bgUrlOverride: bgUrl,
+		renderOnly,
+		cardTitle: cardOpts.cardTitle,
+		focal: cardOpts.focal,
+		scrimOpacity: cardOpts.scrimOpacity,
+		area: cardOpts.area,
 	};
 
 	const { apiUrl, token } = await resolveApiAndToken();
@@ -1341,6 +1147,9 @@ async function main() {
 		);
 		console.error('       tsx scripts/generate-social-images.ts --all --no-cleanup-media   # skip deleting orphan *-social.png');
 		console.error(
+			'       tsx scripts/generate-social-images.ts <slug> --render-only [--card-title "<short headline>"] [--focal 0.5,0.3] [--safe-size 675] [--safe-margin 0.06] [--scrim 0.3]   # wide + square cards in .release, no upload',
+		);
+		console.error(
 			'       tsx scripts/generate-social-images.ts --repair-seo-image-shape --all   # fix admin OG field (no PNG regen)',
 		);
 		console.error(
@@ -1376,7 +1185,7 @@ async function main() {
 		process.exit(1);
 	}
 
-	const fonts = await loadSocialFonts();
+	const fonts = await loadCardFonts();
 
 	if (all) {
 		const statuses: PostListStatus[] = publishedOnly ? ['published'] : ['published', 'draft'];

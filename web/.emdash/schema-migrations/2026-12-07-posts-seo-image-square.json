@@ -1,0 +1,13 @@
+{
+  "id": "2026-12-07-posts-seo-image-square",
+  "collection": "posts",
+  "description": "Companion field for the square (1200x1200) SEO / social card. EmDash ContentSeo.image is a single string and holds the wide 1200x675 card only; this field stores the square card as the same-origin admin file path /_emdash/api/media/file/<storageKey>. Optional; empty = the head emits only the wide seo.image. NOT applied automatically and MUST NOT be applied to production from this PR: apply via EmDash MCP schema_create_field (AGENTS.md §3), staging first, after a Turso backup (§2). See web/docs/SOCIAL_IMAGES_AND_FAVICONS.md.",
+  "target": "staging",
+  "fields": [
+    {
+      "slug": "seo_image_square",
+      "label": "SEO square image",
+      "type": "string"
+    }
+  ]
+}

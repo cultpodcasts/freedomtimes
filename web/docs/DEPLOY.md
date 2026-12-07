@@ -249,6 +249,7 @@ Dot-sourced by `deploy-staging-local.ps1` and `deploy-production-local.ps1` only
 
 - [EmDash 1.5.0 upgrade (migrations 092–097)](#emdash-150-upgrade-migrations-092097)
 - [EmDash 1.6.0 upgrade (migration 098 + media repair-usage)](#emdash-160-upgrade-migration-098--media-repair-usage)
+- [EmDash 1.7.0 upgrade (migration 099 editorial comments)](#emdash-170-upgrade-migration-099-editorial-comments)
 - [For AI agents](#for-ai-agents)
 - [Local deploy scripts](#local-deploy-scripts)
 - [When NOT to use these scripts](#when-not-to-use-these-scripts) *(in Local deploy scripts section)*
@@ -344,6 +345,27 @@ Or MCP `media_usage_repair` with scope all (same EmDash path). CLI source: `node
 **Quiet-writes caveat:** the CLI treats `partial` / `stale` as exit 0 and warns when another writer, repair, or stale marker won the race. Prefer a quiet editorial window; automation should pass `--json` and parse `status`. Rerun when writes are quiet if the summary reports `stale` or `partial`.
 
 Do not skip this after the first production 1.6.0 deploy — the checklist lives here so it survives after the PR description is archived.
+
+---
+
+## EmDash 1.7.0 upgrade (migration 099 editorial comments)
+
+EmDash 1.7.0 adds core migration `099_editorial_comments` (editorial comment threads for staff). `emdash`, `@emdash-cms/cloudflare` (1.7.0, peer-pinned to `emdash`) and `@emdash-cms/plugin-embeds` (0.1.61) move together; `@cloudflare/kumo` stays on 2.19.0 because the adapter peer pin is still 2.19.0.
+
+### Migration 099
+
+Source: `node_modules/emdash/src/database/migrations/099_editorial_comments.ts`.
+
+- Creates two new tables with `ifNotExists`: `_emdash_editorial_threads` and `_emdash_editorial_comments` (cascade on thread delete; `users` references `ON DELETE SET NULL`), plus five indexes. Idempotent.
+- No change to existing tables, no data rewrite, no plugin storage moves. The site never renders the threads (staff-only), so public pages are unaffected.
+- Safe for the standard backup, `emdash migrate`, `wrangler deploy` order ([§ Standard path](#standard-path-github-actions-deploy-workeryml)). No maintenance window. Rollback: restore the pre-migrate backup, or drop the two tables (the 1.6.0 code never reads them).
+- New permissions `editorial:comment` (Contributor and up) and `editorial:manage` (Editor and up) ship in `@emdash-cms/auth`. Nothing to configure.
+
+### Site code re-verified for 1.7.0
+
+- `web/src/lib/content/homepage-entries.ts` mirrors the collection loader query. `loader.ts` 1.6.0 to 1.7.0 differs only by a `__proto__` key guard in the draft-copy helper and a locale-first ORDER BY on the translation-group id lookup. The plain collection query (deleted_at IS NULL, status, locale, ORDER BY) is unchanged, so the verified range is widened to `>=1.4.0 <1.8.0`.
+- `scripts/patch-emdash-turso-search-sql.mjs` still matches the 1.7.0 FTS SQL (build fails if not).
+- Bundle patch registry: the required publish-error patch still matches once; the obsolete entries' regression needles are absent from 1.7.0 and their verified range is widened to `<1.8`.
 
 ---
 ## EmDash MCP failure (AI agents)

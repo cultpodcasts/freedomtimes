@@ -1,0 +1,734 @@
+/**
+ * Social (OG) card layout with a text safe area.
+ *
+ * Why: Reddit (r/cults), WhatsApp and iMessage crop the 1200x675 card to a centred square thumbnail.
+ * Text that runs the full card width loses the start and end of every line. All text is therefore laid
+ * out inside a centred square (default: the central 675x675), inset by a margin (default 6%).
+ *
+ * Pure layout maths (no I/O) lives here so it can be unit-tested; `generate-social-images.ts` supplies
+ * the font measurer and does the rendering. Nothing here truncates with an ellipsis: if the headline
+ * cannot fit at the minimum font size we throw `OgCardLayoutError`.
+ */
+
+import { OG_SQUARE_HEIGHT, OG_SQUARE_WIDTH, OG_WIDE_HEIGHT, OG_WIDE_WIDTH } from '../../src/lib/seo/og-images';
+
+/**
+ * Card pixel sizes are owned by `src/lib/seo/og-images.ts` (the head tags advertise the same numbers);
+ * these aliases keep the generator's names. The square card (Reddit, WhatsApp, iMessage) has an
+ * independent wrap and a larger type size than the wide card.
+ */
+export const OG_WIDTH = OG_WIDE_WIDTH;
+export const OG_HEIGHT = OG_WIDE_HEIGHT;
+/** The square card is `SQUARE_SIZE` x `SQUARE_SIZE`; the shared constants must stay equal. */
+export const SQUARE_SIZE = OG_SQUARE_WIDTH;
+
+/** Side margins on the classic (main) full-width text layout (wide card, and the square card's insets). */
+export const CLASSIC_INSET_PX = 60;
+/** Width available to the headline/footer panels: 1200 - 2 x 60. */
+export const CLASSIC_TITLE_BLOCK_MAX_PX = OG_WIDTH - 2 * CLASSIC_INSET_PX;
+/** Clearance above the bottom inset for X/Twitter's title strip (wide card; the square card keeps the same bottom anchor). */
+export const CLASSIC_BOTTOM_RESERVE_PX = 45;
+export const CLASSIC_HEADLINE_FONT_PX = 72;
+export const CLASSIC_FOOTER_FONT_PX = 32;
+export const CLASSIC_WRAP_CHARS = 28;
+
+export type CardFormat = 'wide' | 'square';
+
+/** Side of the centred square that every text box must stay inside (px) on the wide card. */
+export const DEFAULT_SAFE_SIZE = 675;
+/** Inner margin inside the safe square, as a share of its side (6% of 675 is about 40px). */
+export const DEFAULT_SAFE_MARGIN_RATIO = 0.06;
+/** Extra clearance above the bottom edge for X/Twitter's bottom title strip (px). */
+export const DEFAULT_BOTTOM_RESERVE_PX = 45;
+/** Strength (0..1) of the darkening gradient behind the text; 0 disables it. */
+export const DEFAULT_SCRIM_OPACITY = 0.3;
+/** Default focal point of the background: centre. */
+export const DEFAULT_FOCAL = { x: 0.5, y: 0.5 } as const;
+
+export const HEADLINE_MAX_FONT_PX = 72;
+export const HEADLINE_MIN_FONT_PX = 36;
+export const HEADLINE_FONT_STEP_PX = 2;
+export const HEADLINE_MAX_LINES = 5;
+/** Max headline rows in the classic wrap (matches main). */
+export const TITLE_MAX_LINES = 4;
+export const HEADLINE_LINE_HEIGHT = 1.08;
+/** A smaller headline is accepted when it saves a line, but only this far below the largest fitting size. */
+export const HEADLINE_FEWER_LINES_TOLERANCE_PX = 12;
+/** Panel padding behind each headline line (px). */
+export const HEADLINE_PAD_X_PX = 24;
+export const HEADLINE_PAD_Y_PX = 16;
+/** Gap between stacked headline panels (px). */
+export const HEADLINE_LINE_GAP_PX = 8;
+
+export const FOOTER_MAX_FONT_PX = 28;
+export const FOOTER_MIN_FONT_PX = 18;
+export const FOOTER_PAD_X_PX = 24;
+export const FOOTER_PAD_Y_PX = 12;
+/** Gap between the headline block and the footer block (px). */
+export const FOOTER_TOP_GAP_PX = 16;
+export const FOOTER_LINE_GAP_PX = 8;
+export const FOOTER_LINE_HEIGHT = 1.2;
+
+export class OgCardLayoutError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'OgCardLayoutError';
+	}
+}
+
+export type Rect = { left: number; top: number; width: number; height: number };
+export type Point = { x: number; y: number };
+
+export type SafeAreaOptions = {
+	width?: number;
+	height?: number;
+	/** Side of the centred safe square (px). */
+	safeSize?: number;
+	/** Inner margin as a share of the safe side, 0..0.3. */
+	marginRatio?: number;
+	/** Clearance reserved at the bottom of the text region (px). */
+	bottomReservePx?: number;
+};
+
+export type SafeArea = {
+	/** The centred square every crop is expected to keep. */
+	safe: Rect;
+	/** Safe square minus the inner margin: text boxes must stay inside this. */
+	textRegion: Rect;
+	/** Bottom edge (y) the text stack is anchored to: text region bottom minus the reserve. */
+	anchorBottom: number;
+	marginPx: number;
+};
+
+function assertFiniteNumber(name: string, value: number): void {
+	if (!Number.isFinite(value)) {
+		throw new OgCardLayoutError(`${name} must be a finite number (got ${String(value)})`);
+	}
+}
+
+/** Centred square safe area, its inset text region, and the bottom anchor of the text stack. */
+export function computeSafeArea(options: SafeAreaOptions = {}): SafeArea {
+	const width = options.width ?? OG_WIDTH;
+	const height = options.height ?? OG_HEIGHT;
+	const safeSize = options.safeSize ?? DEFAULT_SAFE_SIZE;
+	const marginRatio = options.marginRatio ?? DEFAULT_SAFE_MARGIN_RATIO;
+	const bottomReservePx = options.bottomReservePx ?? DEFAULT_BOTTOM_RESERVE_PX;
+	assertFiniteNumber('safeSize', safeSize);
+	assertFiniteNumber('marginRatio', marginRatio);
+	assertFiniteNumber('bottomReservePx', bottomReservePx);
+	if (safeSize < 200 || safeSize > Math.min(width, height)) {
+		throw new OgCardLayoutError(
+			`safeSize must be between 200 and ${Math.min(width, height)} px (got ${safeSize}); a centred square cannot be larger than the card's short side`,
+		);
+	}
+	if (marginRatio < 0 || marginRatio > 0.3) {
+		throw new OgCardLayoutError(`marginRatio must be between 0 and 0.3 (got ${marginRatio})`);
+	}
+	if (bottomReservePx < 0 || bottomReservePx > safeSize / 3) {
+		throw new OgCardLayoutError(`bottomReservePx must be between 0 and ${Math.floor(safeSize / 3)} (got ${bottomReservePx})`);
+	}
+	const safe: Rect = {
+		left: Math.round((width - safeSize) / 2),
+		top: Math.round((height - safeSize) / 2),
+		width: safeSize,
+		height: safeSize,
+	};
+	const marginPx = Math.round(safeSize * marginRatio);
+	const textRegion: Rect = {
+		left: safe.left + marginPx,
+		top: safe.top + marginPx,
+		width: safeSize - 2 * marginPx,
+		height: safeSize - 2 * marginPx,
+	};
+	return { safe, textRegion, anchorBottom: textRegion.top + textRegion.height - bottomReservePx, marginPx };
+}
+
+/** Largest headline size on the square card, which has a much wider text region than the wide card. */
+export const HEADLINE_MAX_FONT_SQUARE_PX = 96;
+/** Bottom clearance on the square card (no X/Twitter title strip). */
+export const SQUARE_BOTTOM_RESERVE_PX = 24;
+
+/** Canvas size and default safe-area options for a wide or square card. */
+export function optionsForFormat(format: CardFormat, overrides: SafeAreaOptions = {}): {
+	width: number;
+	height: number;
+	area: SafeAreaOptions;
+	maxFontPx: number;
+} {
+	if (format === 'square') {
+		return {
+			width: SQUARE_SIZE,
+			height: SQUARE_SIZE,
+			area: {
+				...overrides,
+				width: SQUARE_SIZE,
+				height: SQUARE_SIZE,
+				safeSize: overrides.safeSize ?? SQUARE_SIZE,
+				bottomReservePx: overrides.bottomReservePx ?? SQUARE_BOTTOM_RESERVE_PX,
+			},
+			maxFontPx: HEADLINE_MAX_FONT_SQUARE_PX,
+		};
+	}
+	return {
+		width: OG_WIDTH,
+		height: OG_HEIGHT,
+		area: { width: OG_WIDTH, height: OG_HEIGHT, ...overrides },
+		maxFontPx: HEADLINE_MAX_FONT_PX,
+	};
+}
+
+
+/** `true` when `inner` sits wholly inside `outer` (with an optional tolerance in px). */
+export function rectInside(inner: Rect, outer: Rect, tolerancePx = 0): boolean {
+	return (
+		inner.left >= outer.left - tolerancePx
+		&& inner.top >= outer.top - tolerancePx
+		&& inner.left + inner.width <= outer.left + outer.width + tolerancePx
+		&& inner.top + inner.height <= outer.top + outer.height + tolerancePx
+	);
+}
+
+/**
+ * Asserts every box is inside the region; throws one `OgCardLayoutError` listing each offender.
+ * Used on the measured (rendered) boxes, not the planned ones.
+ */
+export function assertBoxesInside(
+	boxes: ReadonlyArray<{ label: string; rect: Rect }>,
+	region: Rect,
+	tolerancePx = 1,
+): void {
+	const offenders = boxes.filter((b) => !rectInside(b.rect, region, tolerancePx));
+	if (offenders.length === 0) return;
+	const fmt = (r: Rect) => `x ${r.left}..${r.left + r.width}, y ${r.top}..${r.top + r.height}`;
+	throw new OgCardLayoutError(
+		`Text falls outside the safe area (${fmt(region)}): ${offenders.map((o) => `${o.label} at ${fmt(o.rect)}`).join('; ')}`,
+	);
+}
+
+/**
+ * Parses a focal point: "0.5,0.3", "50%,30%", "0.5 0.3" or a `{x,y}` object. Values are fractions of the
+ * image width/height in 0..1 (percentages are divided by 100).
+ */
+export function parseFocalPoint(raw: unknown): Point {
+	if (raw === null || raw === undefined || raw === '') return { ...DEFAULT_FOCAL };
+	let xRaw: unknown;
+	let yRaw: unknown;
+	if (typeof raw === 'string') {
+		const parts = raw.trim().split(/[\s,;]+/).filter(Boolean);
+		if (parts.length !== 2) {
+			throw new OgCardLayoutError(`Focal point must be "x,y" (got "${raw}")`);
+		}
+		[xRaw, yRaw] = parts;
+	} else if (typeof raw === 'object') {
+		const o = raw as Record<string, unknown>;
+		xRaw = o.x;
+		yRaw = o.y;
+	} else {
+		throw new OgCardLayoutError('Focal point must be "x,y" or {x,y}');
+	}
+	const toFraction = (v: unknown, axis: string): number => {
+		const text = String(v).trim();
+		const pct = text.endsWith('%');
+		const n = Number(pct ? text.slice(0, -1) : text);
+		const f = pct ? n / 100 : n;
+		if (!Number.isFinite(f) || f < 0 || f > 1) {
+			throw new OgCardLayoutError(`Focal ${axis} must be a fraction 0..1 or a percentage (got "${text}")`);
+		}
+		return f;
+	};
+	return { x: toFraction(xRaw, 'x'), y: toFraction(yRaw, 'y') };
+}
+
+/**
+ * Cover-crop window in source pixels (same aspect ratio as the output), centred on the focal point and
+ * clamped to the image bounds.
+ */
+export function computeCoverCrop(
+	srcWidth: number,
+	srcHeight: number,
+	outWidth: number,
+	outHeight: number,
+	focal: Point = DEFAULT_FOCAL,
+): Rect {
+	if (!(srcWidth > 0 && srcHeight > 0 && outWidth > 0 && outHeight > 0)) {
+		throw new OgCardLayoutError('Image and output dimensions must be positive');
+	}
+	const scale = Math.max(outWidth / srcWidth, outHeight / srcHeight);
+	const cropW = Math.min(srcWidth, Math.round(outWidth / scale));
+	const cropH = Math.min(srcHeight, Math.round(outHeight / scale));
+	// Centre the crop window on the focal point, then clamp it to the image: fx = 0 pins the crop to the
+	// left edge, 1 to the right, 0.5 centres it (and likewise for y).
+	const left = Math.round(focal.x * srcWidth - cropW / 2);
+	const top = Math.round(focal.y * srcHeight - cropH / 2);
+	return {
+		left: Math.max(0, Math.min(srcWidth - cropW, left)),
+		top: Math.max(0, Math.min(srcHeight - cropH, top)),
+		width: cropW,
+		height: cropH,
+	};
+}
+
+/** Width in px of `text` at `fontSizePx`, as the renderer will lay it out (one line, no padding). */
+export type TextMeasure = (text: string, fontSizePx: number) => number;
+
+/**
+ * Greedy word wrap into lines no wider than `maxWidthPx`. Returns `null` when a single word is wider than
+ * the line (never splits or truncates a word).
+ */
+export function wrapWords(
+	words: readonly string[],
+	maxWidthPx: number,
+	fontSizePx: number,
+	measure: TextMeasure,
+): string[] | null {
+	const lines: string[] = [];
+	let line = '';
+	for (const word of words) {
+		if (measure(word, fontSizePx) > maxWidthPx) return null;
+		const next = line ? `${line} ${word}` : word;
+		if (line && measure(next, fontSizePx) > maxWidthPx) {
+			lines.push(line);
+			line = word;
+		} else {
+			line = next;
+		}
+	}
+	if (line) lines.push(line);
+	return lines;
+}
+
+/** Re-wraps at the narrowest width that keeps the same line count, for even line lengths. */
+function balanceLines(
+	words: readonly string[],
+	lines: string[],
+	maxWidthPx: number,
+	fontSizePx: number,
+	measure: TextMeasure,
+): string[] {
+	if (lines.length < 2) return lines;
+	let best = lines;
+	let lo = 0;
+	let hi = maxWidthPx;
+	for (let i = 0; i < 14; i++) {
+		const mid = (lo + hi) / 2;
+		const candidate = wrapWords(words, mid, fontSizePx, measure);
+		if (candidate && candidate.length === lines.length) {
+			best = candidate;
+			hi = mid;
+		} else {
+			lo = mid;
+		}
+	}
+	return best;
+}
+
+export type HeadlineFit = {
+	fontSizePx: number;
+	lines: string[];
+	/** Height of the stacked headline panels (px), including gaps. */
+	blockHeightPx: number;
+	/** Per-line panel height (px). */
+	lineBoxHeightPx: number;
+};
+
+export type FitHeadlineOptions = {
+	maxFontPx?: number;
+	minFontPx?: number;
+	maxLines?: number;
+	/** Vertical room available to the headline block (px). */
+	maxHeightPx: number;
+	/** Width of the text region (px); panel padding is subtracted here. */
+	maxWidthPx: number;
+};
+
+/** Height of one headline panel row at `fontSizePx`. */
+export function headlineLineBoxHeight(fontSizePx: number): number {
+	return Math.ceil(fontSizePx * HEADLINE_LINE_HEIGHT) + 2 * HEADLINE_PAD_Y_PX;
+}
+
+/**
+ * Picks the font size (within bounds) at which the whole headline wraps into at most `maxLines` panels
+ * that fit the width and height: the largest size that fits, or up to `HEADLINE_FEWER_LINES_TOLERANCE_PX`
+ * smaller when that saves a line. Never truncates: throws `OgCardLayoutError` if nothing fits.
+ */
+export function fitHeadline(text: string, measure: TextMeasure, options: FitHeadlineOptions): HeadlineFit {
+	const words = text.trim().split(/\s+/).filter(Boolean);
+	if (words.length === 0) throw new OgCardLayoutError('Card headline is empty');
+	const maxFont = options.maxFontPx ?? HEADLINE_MAX_FONT_PX;
+	const minFont = options.minFontPx ?? HEADLINE_MIN_FONT_PX;
+	const maxLines = options.maxLines ?? HEADLINE_MAX_LINES;
+	const lineWidthPx = options.maxWidthPx - 2 * HEADLINE_PAD_X_PX;
+	if (lineWidthPx <= 0) throw new OgCardLayoutError('Safe area is too narrow for any headline');
+	let best: { size: number; wrapped: string[]; blockHeightPx: number; lineBoxHeightPx: number } | null = null;
+	let largestFitting: number | null = null;
+	for (let size = maxFont; size >= minFont; size -= HEADLINE_FONT_STEP_PX) {
+		// Past the tolerance below the largest fitting size, fewer lines are no longer worth a smaller headline.
+		if (largestFitting !== null && size < largestFitting - HEADLINE_FEWER_LINES_TOLERANCE_PX) break;
+		const wrapped = wrapWords(words, lineWidthPx, size, measure);
+		if (!wrapped || wrapped.length > maxLines) continue;
+		const lineBoxHeightPx = headlineLineBoxHeight(size);
+		const blockHeightPx = wrapped.length * lineBoxHeightPx + (wrapped.length - 1) * HEADLINE_LINE_GAP_PX;
+		if (blockHeightPx > options.maxHeightPx) continue;
+		if (largestFitting === null) largestFitting = size;
+		// Fewest lines wins (less of the photo is covered); sizes descend, so ties keep the larger size.
+		if (best === null || wrapped.length < best.wrapped.length) {
+			best = { size, wrapped, blockHeightPx, lineBoxHeightPx };
+		}
+	}
+	if (best) {
+		const lines = balanceLines(words, best.wrapped, lineWidthPx, best.size, measure);
+		return { fontSizePx: best.size, lines, blockHeightPx: best.blockHeightPx, lineBoxHeightPx: best.lineBoxHeightPx };
+	}
+	throw new OgCardLayoutError(
+		`Card headline does not fit the safe area at ${minFont}px or larger within ${maxLines} lines `
+		+ `(${words.length} words, "${text.trim().slice(0, 80)}"). Set a shorter card headline `
+		+ `(--card-title or the social_card_title field); the card never truncates with an ellipsis.`,
+	);
+}
+
+export type FooterFit = {
+	fontSizePx: number;
+	lines: string[];
+	lineBoxHeightPx: number;
+	blockHeightPx: number;
+};
+
+export function footerLineBoxHeight(fontSizePx: number): number {
+	return Math.ceil(fontSizePx * FOOTER_LINE_HEIGHT) + 2 * FOOTER_PAD_Y_PX;
+}
+
+/** Smallest size at which the brand/date footer may stay on one line before it is split in two. */
+export const FOOTER_ONE_LINE_MIN_FONT_PX = 22;
+export const FOOTER_MAX_LINES = 2;
+
+/**
+ * Lays out the brand/date line: one line at the largest size that fits (down to
+ * `FOOTER_ONE_LINE_MIN_FONT_PX`); otherwise the segments are grouped greedily into at most two lines
+ * (for example "brand • site" and the date) at the largest size where that works. Throws if a segment
+ * cannot fit at the minimum size.
+ */
+export function fitFooter(
+	segments: readonly string[],
+	separator: string,
+	measure: TextMeasure,
+	maxWidthPx: number,
+): FooterFit {
+	const parts = segments.map((s) => s.trim()).filter(Boolean);
+	if (parts.length === 0) throw new OgCardLayoutError('Footer has no text');
+	const lineWidthPx = maxWidthPx - 2 * FOOTER_PAD_X_PX;
+	const joined = parts.join(separator);
+	for (let size = FOOTER_MAX_FONT_PX; size >= FOOTER_ONE_LINE_MIN_FONT_PX; size -= 1) {
+		if (measure(joined, size) <= lineWidthPx) {
+			const box = footerLineBoxHeight(size);
+			return { fontSizePx: size, lines: [joined], lineBoxHeightPx: box, blockHeightPx: box };
+		}
+	}
+	for (let size = FOOTER_MAX_FONT_PX; size >= FOOTER_MIN_FONT_PX; size -= 1) {
+		if (parts.some((p) => measure(p, size) > lineWidthPx)) continue;
+		const lines: string[] = [];
+		let line = '';
+		for (const part of parts) {
+			const next = line ? `${line}${separator}${part}` : part;
+			if (line && measure(next, size) > lineWidthPx) {
+				lines.push(line);
+				line = part;
+			} else {
+				line = next;
+			}
+		}
+		if (line) lines.push(line);
+		if (lines.length > FOOTER_MAX_LINES) continue;
+		const box = footerLineBoxHeight(size);
+		return {
+			fontSizePx: size,
+			lines,
+			lineBoxHeightPx: box,
+			blockHeightPx: lines.length * box + (lines.length - 1) * FOOTER_LINE_GAP_PX,
+		};
+	}
+	throw new OgCardLayoutError(
+		`Footer text does not fit the safe area in ${FOOTER_MAX_LINES} lines at ${FOOTER_MIN_FONT_PX}px or larger: ${joined}`,
+	);
+}
+
+export type CardLayout = {
+	area: SafeArea;
+	headline: HeadlineFit;
+	footer: FooterFit;
+	/** Whole stack height (px). */
+	stackHeightPx: number;
+	/** Top of the stack (y); the stack is anchored to the bottom of the text region. */
+	stackTopPx: number;
+};
+
+export type LayoutCardInput = {
+	headline: string;
+	footerSegments: readonly string[];
+	footerSeparator: string;
+	measureHeadline: TextMeasure;
+	measureFooter: TextMeasure;
+	area?: SafeAreaOptions;
+	/** Override the default max headline size (the square card uses a larger default). */
+	maxFontPx?: number;
+};
+
+/** Full text layout: footer first (it is small), then the headline gets the remaining height. */
+export function layoutCard(input: LayoutCardInput): CardLayout {
+	const area = computeSafeArea(input.area);
+	const footer = fitFooter(input.footerSegments, input.footerSeparator, input.measureFooter, area.textRegion.width);
+	const availableHeight = area.anchorBottom - area.textRegion.top;
+	const headline = fitHeadline(input.headline, input.measureHeadline, {
+		maxWidthPx: area.textRegion.width,
+		maxHeightPx: availableHeight - footer.blockHeightPx - FOOTER_TOP_GAP_PX,
+		...(input.maxFontPx !== undefined ? { maxFontPx: input.maxFontPx } : {}),
+	});
+	const stackHeightPx = headline.blockHeightPx + FOOTER_TOP_GAP_PX + footer.blockHeightPx;
+	return { area, headline, footer, stackHeightPx, stackTopPx: area.anchorBottom - stackHeightPx };
+}
+
+/** Linear-gradient scrim behind the text: transparent at the top, darkest at the bottom. */
+export function scrimGradient(opacity: number): string | null {
+	assertFiniteNumber('scrim opacity', opacity);
+	if (opacity < 0 || opacity > 0.9) {
+		throw new OgCardLayoutError(`Scrim opacity must be between 0 and 0.9 (got ${opacity})`);
+	}
+	if (opacity === 0) return null;
+	return `linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0) 30%, rgba(0,0,0,${opacity}) 100%)`;
+}
+
+/** Bounding box of pixels whose alpha exceeds `alphaThreshold` in a straight RGBA buffer. `null` if empty. */
+export function opaqueBounds(
+	rgba: Uint8Array,
+	width: number,
+	height: number,
+	alphaThreshold = 8,
+): Rect | null {
+	let minX = width;
+	let minY = height;
+	let maxX = -1;
+	let maxY = -1;
+	for (let y = 0; y < height; y++) {
+		const row = y * width * 4;
+		for (let x = 0; x < width; x++) {
+			if (rgba[row + x * 4 + 3]! > alphaThreshold) {
+				if (x < minX) minX = x;
+				if (x > maxX) maxX = x;
+				if (y < minY) minY = y;
+				if (y > maxY) maxY = y;
+			}
+		}
+	}
+	if (maxX < 0) return null;
+	return { left: minX, top: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+}
+
+
+/** Last line when more words remain: word-boundary ellipsis, avoid a clipped trailing word. */
+export function appendEllipsisToLine(segment: string, maxCharsPerLine: number): string {
+	const trimmed = segment.replace(/[.,;:!?-]+$/u, '');
+	const suf = '...';
+	const parts = trimmed.split(/\s+/).filter(Boolean);
+	if (parts.length >= 2) {
+		parts.pop();
+	}
+	while (parts.length > 0) {
+		const core = parts.join(' ');
+		const totalLen = core.length + (core.length > 0 ? 1 : 0) + suf.length;
+		if (totalLen <= maxCharsPerLine) break;
+		parts.pop();
+	}
+	const lineText = parts.join(' ');
+	return lineText.length > 0 ? `${lineText} ${suf}` : suf;
+}
+
+/**
+ * Classic full-width title wrap from main: up to {@link TITLE_MAX_LINES} rows, ~28 characters each.
+ * Used by both the wide and square cards so they share the same lines.
+ */
+export function wrapTitle(
+	title: string,
+	maxCharsPerLine = CLASSIC_WRAP_CHARS,
+	maxLines = TITLE_MAX_LINES,
+): string[] {
+	const words = title.trim().split(/\s+/).filter(Boolean);
+	if (words.length === 0) return ['Untitled'];
+
+	const lines: string[] = [];
+	let wordIndex = 0;
+
+	function fillLine(hardBreakOversizedWord: boolean): string {
+		let line = '';
+		while (wordIndex < words.length) {
+			const w = words[wordIndex]!;
+			const next = line.length > 0 ? `${line} ${w}` : w;
+			if (next.length <= maxCharsPerLine) {
+				line = next;
+				wordIndex++;
+			} else if (line.length === 0) {
+				if (w.length > maxCharsPerLine && hardBreakOversizedWord) {
+					line = `${w.slice(0, Math.max(1, maxCharsPerLine - 1))}…`;
+				} else {
+					line = w;
+				}
+				wordIndex++;
+				break;
+			} else {
+				break;
+			}
+		}
+		return line;
+	}
+
+	for (let lineIndex = 0; lineIndex < maxLines; lineIndex++) {
+		if (wordIndex >= words.length) break;
+		const isLastLine = lineIndex === maxLines - 1;
+		const segment = fillLine(lineIndex === 0);
+		if (segment.length === 0) break;
+		if (isLastLine && wordIndex < words.length) {
+			lines.push(appendEllipsisToLine(segment, maxCharsPerLine));
+		} else {
+			lines.push(segment);
+		}
+	}
+	return lines.length > 0 ? lines : ['Untitled'];
+}
+
+/** Footer string in the classic layout: "brand  •  site  •  date". */
+export function classicFooterText(segments: readonly string[]): string {
+	return segments.map((s) => s.trim()).filter(Boolean).join('  •  ');
+}
+
+/** Bottom offset of the classic text stack (inset + X title-strip reserve). */
+export function classicTextBottomOffsetPx(): number {
+	return CLASSIC_INSET_PX + CLASSIC_BOTTOM_RESERVE_PX;
+}
+
+/** Canvas size for a wide or square card. */
+export function canvasForFormat(format: CardFormat): { width: number; height: number } {
+	if (format === 'square') return { width: SQUARE_SIZE, height: SQUARE_SIZE };
+	return { width: OG_WIDTH, height: OG_HEIGHT };
+}
+
+/** Largest headline size tried on the square card (px). */
+export const SQUARE_HEADLINE_MAX_FONT_PX = 130;
+/** Square headlines must stay at least this large; the render fails rather than shrinking further. */
+export const SQUARE_HEADLINE_MIN_FONT_PX = 100;
+export const SQUARE_HEADLINE_MAX_LINES = 4;
+/** The text stack (headline + footer) sits in the lower portion of the square and must not exceed this share of the canvas. */
+export const SQUARE_TEXT_HEIGHT_RATIO = 0.55;
+export const SQUARE_FOOTER_MIN_FONT_PX = 40;
+export const SQUARE_FOOTER_MAX_FONT_PX = 44;
+
+/** Footer size scaled from the classic 32px-at-72px ratio, clamped to 40–44px. */
+export function squareFooterFontPx(headlineFontPx: number): number {
+	const scaled = Math.round((CLASSIC_FOOTER_FONT_PX * headlineFontPx) / CLASSIC_HEADLINE_FONT_PX);
+	return Math.max(SQUARE_FOOTER_MIN_FONT_PX, Math.min(SQUARE_FOOTER_MAX_FONT_PX, scaled));
+}
+
+/** Max height of the square text stack: the lower ~55% of the 1200px canvas. */
+export function squareMaxStackHeightPx(): number {
+	return Math.floor(SQUARE_SIZE * SQUARE_TEXT_HEIGHT_RATIO);
+}
+
+export function lineWordCount(line: string): number {
+	return line.trim().split(/\s+/).filter(Boolean).length;
+}
+
+/** A multi-line wrap has an orphan when any line is a single word. A one-line title is not an orphan. */
+export function hasOrphanLine(lines: readonly string[]): boolean {
+	if (lines.length < 2) return false;
+	return lines.some((line) => lineWordCount(line) === 1);
+}
+
+/** True when every line could have at least two words. */
+export function orphanIsAvoidable(wordCount: number, lineCount: number): boolean {
+	return lineCount >= 2 && wordCount >= lineCount * 2;
+}
+
+function headlineBlockHeightPx(lineCount: number, fontSizePx: number): number {
+	const box = headlineLineBoxHeight(fontSizePx);
+	return lineCount * box + Math.max(0, lineCount - 1) * HEADLINE_LINE_GAP_PX;
+}
+
+/** Every way to split `words` into `lineCount` non-empty contiguous lines, in order. */
+export function splitWordsIntoLines(words: readonly string[], lineCount: number): string[][] {
+	if (lineCount < 1 || lineCount > words.length) return [];
+	const results: string[][] = [];
+	const rec = (start: number, remaining: number, acc: string[]) => {
+		if (remaining === 1) {
+			results.push([...acc, words.slice(start).join(' ')]);
+			return;
+		}
+		const maxTake = words.length - start - (remaining - 1);
+		for (let take = 1; take <= maxTake; take++) {
+			rec(start + take, remaining - 1, [...acc, words.slice(start, start + take).join(' ')]);
+		}
+	};
+	rec(0, lineCount, []);
+	return results;
+}
+
+export type SquareTitleFit = {
+	fontSizePx: number;
+	lines: string[];
+	footerFontPx: number;
+	blockHeightPx: number;
+};
+
+/**
+ * Square-card headline: the largest font in 100–130px at which the title fits in at most 4 lines
+ * inside the 60px insets and the lower ~55% of the canvas. Wraps are balanced; a one-word line is
+ * rejected when a wrap with at least two words per line exists. Never uses the wide card's wrapTitle.
+ */
+export function fitSquareTitle(text: string, measure: TextMeasure): SquareTitleFit {
+	const words = text.trim().split(/\s+/).filter(Boolean);
+	if (words.length === 0) throw new OgCardLayoutError('Card headline is empty');
+	const lineWidthPx = CLASSIC_TITLE_BLOCK_MAX_PX - 2 * HEADLINE_PAD_X_PX;
+	const maxStack = squareMaxStackHeightPx();
+	const maxLines = Math.min(SQUARE_HEADLINE_MAX_LINES, words.length);
+
+	let fallback: SquareTitleFit | null = null;
+	for (let size = SQUARE_HEADLINE_MAX_FONT_PX; size >= SQUARE_HEADLINE_MIN_FONT_PX; size -= HEADLINE_FONT_STEP_PX) {
+		const footerFontPx = squareFooterFontPx(size);
+		const footerH = footerLineBoxHeight(footerFontPx);
+		type Cand = { lines: string[]; hasOrphan: boolean; avoidable: boolean; variance: number; blockHeightPx: number };
+		const candidates: Cand[] = [];
+		for (let k = 1; k <= maxLines; k++) {
+			const blockH = headlineBlockHeightPx(k, size) + FOOTER_TOP_GAP_PX + footerH;
+			if (blockH > maxStack) continue;
+			for (const lines of splitWordsIntoLines(words, k)) {
+				if (lines.some((line) => measure(line, size) > lineWidthPx)) continue;
+				const widths = lines.map((line) => measure(line, size));
+				const mean = widths.reduce((a, b) => a + b, 0) / widths.length;
+				const variance = widths.reduce((a, w) => a + (w - mean) ** 2, 0) / widths.length;
+				const orphan = hasOrphanLine(lines);
+				candidates.push({
+					lines,
+					hasOrphan: orphan,
+					avoidable: orphan && orphanIsAvoidable(words.length, k),
+					variance,
+					blockHeightPx: blockH,
+				});
+			}
+		}
+		if (candidates.length === 0) continue;
+		const clean = candidates.filter((c) => !c.avoidable);
+		const pool = clean.length > 0 ? clean : candidates;
+		pool.sort((a, b) => Number(a.hasOrphan) - Number(b.hasOrphan) || a.variance - b.variance || a.lines.length - b.lines.length);
+		const pick = pool[0]!;
+		const fit: SquareTitleFit = {
+			fontSizePx: size,
+			lines: pick.lines,
+			footerFontPx,
+			blockHeightPx: pick.blockHeightPx,
+		};
+		if (!pick.avoidable) return fit;
+		if (!fallback) fallback = fit;
+	}
+	if (fallback) return fallback;
+	throw new OgCardLayoutError(
+		`Square card headline does not fit at ${SQUARE_HEADLINE_MIN_FONT_PX}px or larger within ${SQUARE_HEADLINE_MAX_LINES} lines `
+		+ `(${words.length} words, "${text.trim().slice(0, 80)}"). Set a shorter card headline `
+		+ `(--card-title or the social_card_title field).`,
+	);
+}
