@@ -1,7 +1,7 @@
 /**
  * Offline social-card preview: renders the wide 1200x675 card and a 1200x1200 square card
- * from a local background image, with no EmDash access, upload or publish. Both cards use
- * the classic full-width text layout from main (same lines, insets, typography and panels).
+ * from a local background image, with no EmDash access, upload or publish. The wide card uses
+ * the classic full-width layout from main; the square card keeps that style but wraps and sizes the title independently.
  *
  *   cd web
  *   npx tsx scripts/render-social-card-preview.ts --title "Vivarium Novum founder Luigi Miraglia arrested" \
@@ -23,6 +23,8 @@ function summarise(label: string, rendered: RenderedCard, file: string) {
 		file,
 		size: `${rendered.width}x${rendered.height}`,
 		titleLines: rendered.titleLines,
+		headlineFontPx: rendered.headlineFontPx,
+		footerFontPx: rendered.footerFontPx,
 		footerText: rendered.footerText,
 	};
 }

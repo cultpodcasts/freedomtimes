@@ -1,5 +1,7 @@
 /**
- * Satori/Resvg rendering for the official social cards. The wide 1200x675 and square 1200x1200 cards share the classic full-width text layout from main (see `wrapTitle` and `buildClassicTextStack`).
+ * Satori/Resvg rendering for the official social cards.
+ * The wide 1200x675 card uses the classic full-width layout from main (`wrapTitle`).
+ * The square 1200x1200 card keeps the same visual style but wraps and sizes the title independently (`fitSquareTitle`).
  * Shared by `generate-social-images.ts` and `render-social-card-preview.ts`.
  */
 import satori from 'satori';
@@ -14,14 +16,18 @@ import {
 	DEFAULT_FOCAL,
 	OG_HEIGHT,
 	OG_WIDTH,
+	OgCardLayoutError,
 	canvasForFormat,
 	classicFooterText,
 	classicTextBottomOffsetPx,
 	computeCoverCrop,
+	fitSquareTitle,
+	opaqueBounds,
 	wrapTitle,
 	type CardFormat,
 	type Point,
 	type SafeAreaOptions,
+	type TextMeasure,
 } from './og-card.ts';
 
 export type CardFonts = { playfair: ArrayBuffer; noto900: ArrayBuffer };
@@ -30,6 +36,79 @@ export type CardFonts = { playfair: ArrayBuffer; noto900: ArrayBuffer };
 export const TITLE_PANEL_BG = 'rgba(255, 255, 255, 0.52)';
 export const CARD_FONT_FAMILY = '"Playfair Display", "Noto Sans"';
 const CARD_LETTER_SPACING = '-0.01em';
+const MEASURE_REF_PX = 100;
+const MEASURE_CANVAS_WIDTH = 5000;
+
+export type SatoriMeasurer = {
+	prime(texts: readonly string[]): Promise<void>;
+	measure: TextMeasure;
+};
+
+/**
+ * Word-width measurer backed by Satori + sharp (scale linearly from a 100px reference).
+ * Used only by the square card, so the wrap is based on real glyph widths rather than character counts.
+ */
+export function createSatoriMeasurer(fonts: CardFonts): SatoriMeasurer {
+	const wordWidths = new Map<string, number>();
+	let spaceWidth: number | null = null;
+
+	async function measureRaw(text: string): Promise<number> {
+		const height = MEASURE_REF_PX * 2;
+		const vdom = {
+			type: 'div',
+			props: {
+				style: { display: 'flex', width: `${MEASURE_CANVAS_WIDTH}px`, height: `${height}px`, background: 'transparent' },
+				children: [
+					{
+						type: 'div',
+						props: {
+							style: {
+								display: 'flex',
+								backgroundColor: '#ff0000',
+								fontSize: `${MEASURE_REF_PX}px`,
+								fontWeight: 900,
+								letterSpacing: CARD_LETTER_SPACING,
+								fontFamily: CARD_FONT_FAMILY,
+								lineHeight: 1,
+							},
+							children: text,
+						},
+					},
+				],
+			},
+		};
+		const png = await renderPng(vdom, fonts, MEASURE_CANVAS_WIDTH, height);
+		const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+		const b = opaqueBounds(data, info.width, info.height);
+		if (!b) throw new OgCardLayoutError(`Could not measure text "${text}"`);
+		return b.width;
+	}
+
+	return {
+		async prime(texts) {
+			if (spaceWidth === null) {
+				spaceWidth = (await measureRaw('a a')) - (await measureRaw('aa'));
+			}
+			for (const text of texts) {
+				for (const word of text.split(/\s+/).filter(Boolean)) {
+					if (!wordWidths.has(word)) wordWidths.set(word, await measureRaw(word));
+				}
+			}
+		},
+		measure(text, fontSizePx) {
+			const words = text.split(/\s+/).filter(Boolean);
+			if (spaceWidth === null) throw new OgCardLayoutError('Measurer used before prime()');
+			let total = Math.max(0, words.length - 1) * spaceWidth;
+			for (const w of words) {
+				const width = wordWidths.get(w);
+				if (width === undefined) throw new OgCardLayoutError(`Word "${w}" was not primed for measuring`);
+				total += width;
+			}
+			return (total * fontSizePx) / MEASURE_REF_PX;
+		},
+	};
+}
+
 
 function satoriFonts(fonts: CardFonts) {
 	return [
@@ -93,7 +172,7 @@ export type RenderCardInput = {
 	scrimOpacity?: number;
 	/** Ignored; kept so older callers do not break. The classic layout is full-width, not a centred safe area. */
 	area?: SafeAreaOptions;
-	/** `wide` (default, 1200x675) or `square` (1200x1200). Both use the same text block. */
+	/** `wide` (default, 1200x675, classic layout) or `square` (1200x1200, independent wrap and larger type). */
 	format?: CardFormat;
 };
 
@@ -103,17 +182,26 @@ export type RenderedCard = {
 	width: number;
 	height: number;
 	format: CardFormat;
-	/** Headline rows, from {@link wrapTitle}; the same on the wide and square cards. */
+	/** Headline rows (classic wrapTitle on wide; fitSquareTitle on square). */
 	titleLines: string[];
 	footerText: string;
+	headlineFontPx: number;
+	footerFontPx: number;
+};
+
+export type TextStackTypeOptions = {
+	headlineFontPx?: number;
+	footerFontPx?: number;
 };
 
 /**
- * Classic full-width text stack from main: 60px insets, 72px headline panels, 32px footer panel,
- * bottom-anchored (60px + 45px X title-strip reserve). The square card reuses this exact block;
- * only the canvas height changes, so the photo fills the space above the text.
+ * Classic full-width text stack: 60px insets, translucent white panels, bottom-anchored
+ * (60px + 45px X title-strip reserve). The wide card uses 72px / 32px; the square card
+ * passes a larger fitted size. The photo fills the space above the stack.
  */
-export function buildClassicTextStack(titleLines: string[], footerText: string) {
+export function buildClassicTextStack(titleLines: string[], footerText: string, type?: TextStackTypeOptions) {
+	const headlineFontPx = type?.headlineFontPx ?? CLASSIC_HEADLINE_FONT_PX;
+	const footerFontPx = type?.footerFontPx ?? CLASSIC_FOOTER_FONT_PX;
 	const titleLineStyle = {
 		marginBottom: '8px',
 		display: 'flex' as const,
@@ -150,7 +238,7 @@ export function buildClassicTextStack(titleLines: string[], footerText: string) 
 							flexDirection: 'column',
 							alignItems: 'flex-start',
 							maxWidth: `${CLASSIC_TITLE_BLOCK_MAX_PX}px`,
-							fontSize: `${CLASSIC_HEADLINE_FONT_PX}px`,
+							fontSize: `${headlineFontPx}px`,
 							fontWeight: 900,
 							letterSpacing: CARD_LETTER_SPACING,
 						},
@@ -162,7 +250,7 @@ export function buildClassicTextStack(titleLines: string[], footerText: string) 
 					props: {
 						style: {
 							display: 'flex',
-							fontSize: `${CLASSIC_FOOTER_FONT_PX}px`,
+							fontSize: `${footerFontPx}px`,
 							fontWeight: 900,
 							color: '#000000',
 							fontFamily: CARD_FONT_FAMILY,
@@ -181,15 +269,27 @@ export function buildClassicTextStack(titleLines: string[], footerText: string) 
 }
 
 /**
- * Renders the official wide or square social card with the classic full-width text layout from main.
- * The text is not constrained to a centred square, and there is no safe-area failure path.
- * A background focal point, if given, only affects the photo crop.
+ * Renders the official wide or square social card.
+ * Wide: classic full-width layout from main (72px, wrapTitle). Square: same style, independently
+ * wrapped and sized (`fitSquareTitle`, 100–130px). A background focal point, if given, only affects the photo crop.
  */
 export async function renderSocialCard(input: RenderCardInput): Promise<RenderedCard> {
 	const format: CardFormat = input.format ?? 'wide';
 	const { width, height } = canvasForFormat(format);
-	const titleLines = wrapTitle(input.headline);
 	const footerText = classicFooterText(input.footerSegments);
+	let titleLines: string[];
+	let headlineFontPx = CLASSIC_HEADLINE_FONT_PX;
+	let footerFontPx = CLASSIC_FOOTER_FONT_PX;
+	if (format === 'square') {
+		const measurer = createSatoriMeasurer(input.fonts);
+		await measurer.prime([input.headline, footerText, ...input.footerSegments]);
+		const fit = fitSquareTitle(input.headline, measurer.measure);
+		titleLines = fit.lines;
+		headlineFontPx = fit.fontSizePx;
+		footerFontPx = fit.footerFontPx;
+	} else {
+		titleLines = wrapTitle(input.headline);
+	}
 
 	let bgNode: unknown = null;
 	if (input.background) {
@@ -217,12 +317,12 @@ export async function renderSocialCard(input: RenderCardInput): Promise<Rendered
 	}
 
 	const png = await renderPng(
-		canvasNode([bgNode, buildClassicTextStack(titleLines, footerText)], width, height),
+		canvasNode([bgNode, buildClassicTextStack(titleLines, footerText, { headlineFontPx, footerFontPx })], width, height),
 		input.fonts,
 		width,
 		height,
 	);
-	return { png, width, height, format, titleLines, footerText };
+	return { png, width, height, format, titleLines, footerText, headlineFontPx, footerFontPx };
 }
 
 /** Playfair Display 900 + Noto Sans 900 (fallback glyphs) from Google Fonts, as TTF for Satori. */

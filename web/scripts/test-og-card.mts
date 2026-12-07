@@ -21,6 +21,11 @@ import {
 	optionsForFormat,
 	wrapTitle,
 	classicFooterText,
+	fitSquareTitle,
+	hasOrphanLine,
+	SQUARE_HEADLINE_MIN_FONT_PX,
+	SQUARE_FOOTER_MIN_FONT_PX,
+	SQUARE_FOOTER_MAX_FONT_PX,
 	assertBoxesInside,
 	computeCoverCrop,
 	computeSafeArea,
@@ -320,7 +325,7 @@ describe('renderSocialCard (offline end to end)', () => {
 		assert.equal(out.width, OG_WIDTH);
 	});
 
-	it('renders a 1200x1200 square card that reuses the wide card’s title lines and footer', async () => {
+	it('renders a 1200x1200 square card with a larger independent wrap, no avoidable orphans', async () => {
 		const bg = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#334455' } }).jpeg().toBuffer();
 		const shared = { headline, footerSegments, fonts, background: bg, focal: { x: 0.4, y: 0.2 } };
 		const wide = await renderSocialCard({ ...shared, format: 'wide' });
@@ -329,8 +334,39 @@ describe('renderSocialCard (offline end to end)', () => {
 		assert.equal(meta.width, SQUARE_SIZE);
 		assert.equal(meta.height, SQUARE_SIZE);
 		assert.equal(square.format, 'square');
-		assert.deepEqual(square.titleLines, wide.titleLines);
+		assert.equal(wide.headlineFontPx, 72);
+		assert.equal(wide.footerFontPx, 32);
+		assert.deepEqual(wide.titleLines, wrapTitle(headline));
+		assert.ok(square.headlineFontPx >= SQUARE_HEADLINE_MIN_FONT_PX);
+		assert.ok(square.footerFontPx >= SQUARE_FOOTER_MIN_FONT_PX);
+		assert.ok(square.footerFontPx <= SQUARE_FOOTER_MAX_FONT_PX);
+		assert.ok(square.titleLines.length >= 2 && square.titleLines.length <= 4);
+		assert.equal(hasOrphanLine(square.titleLines), false);
+		assert.notDeepEqual(square.titleLines, wide.titleLines);
 		assert.equal(square.footerText, wide.footerText);
+	});
+});
+
+describe('fitSquareTitle', () => {
+	it('picks a font of at least 100px and a balanced wrap with no one-word lines', () => {
+		const fit = fitSquareTitle('Vivarium Novum founder Luigi Miraglia arrested', mono);
+		assert.ok(fit.fontSizePx >= SQUARE_HEADLINE_MIN_FONT_PX);
+		assert.ok(fit.fontSizePx <= 130);
+		assert.ok(fit.footerFontPx >= SQUARE_FOOTER_MIN_FONT_PX && fit.footerFontPx <= SQUARE_FOOTER_MAX_FONT_PX);
+		assert.deepEqual(fit.lines, ['Vivarium Novum', 'founder Luigi', 'Miraglia arrested']);
+		assert.equal(hasOrphanLine(fit.lines), false);
+	});
+	it('does not leave a one-word last line when the words could be balanced', () => {
+		const fit = fitSquareTitle('Alpha beta gamma delta epsilon zeta', mono);
+		assert.ok(fit.fontSizePx >= SQUARE_HEADLINE_MIN_FONT_PX);
+		assert.equal(hasOrphanLine(fit.lines), false);
+		assert.ok(!fit.lines.at(-1) || fit.lines.at(-1)!.split(/\s+/).length >= 2);
+	});
+	it('allows a one-word title as a single line', () => {
+		const fit = fitSquareTitle('Miraglia', mono);
+		assert.deepEqual(fit.lines, ['Miraglia']);
+		assert.equal(hasOrphanLine(fit.lines), false);
+		assert.ok(fit.fontSizePx >= SQUARE_HEADLINE_MIN_FONT_PX);
 	});
 });
 

@@ -12,14 +12,14 @@
 
 export const OG_WIDTH = 1200;
 export const OG_HEIGHT = 675;
-/** Published square card (Reddit, WhatsApp, iMessage). Same text block as the wide card, on a 1200x1200 canvas. */
+/** Published square card (Reddit, WhatsApp, iMessage). Independent wrap and a larger type size than the wide card. */
 export const SQUARE_SIZE = 1200;
 
-/** Side margins on the classic (main) full-width text layout, used by both the wide and square cards. */
+/** Side margins on the classic (main) full-width text layout (wide card, and the square card's insets). */
 export const CLASSIC_INSET_PX = 60;
 /** Width available to the headline/footer panels: 1200 - 2 x 60. */
 export const CLASSIC_TITLE_BLOCK_MAX_PX = OG_WIDTH - 2 * CLASSIC_INSET_PX;
-/** Clearance above the bottom inset for X/Twitter's title strip, used on both cards so the block matches. */
+/** Clearance above the bottom inset for X/Twitter's title strip (wide card; the square card keeps the same bottom anchor). */
 export const CLASSIC_BOTTOM_RESERVE_PX = 45;
 export const CLASSIC_HEADLINE_FONT_PX = 72;
 export const CLASSIC_FOOTER_FONT_PX = 32;
@@ -596,8 +596,132 @@ export function classicTextBottomOffsetPx(): number {
 	return CLASSIC_INSET_PX + CLASSIC_BOTTOM_RESERVE_PX;
 }
 
-/** Canvas size for a wide or square card. Text layout is the same on both. */
+/** Canvas size for a wide or square card. */
 export function canvasForFormat(format: CardFormat): { width: number; height: number } {
 	if (format === 'square') return { width: SQUARE_SIZE, height: SQUARE_SIZE };
 	return { width: OG_WIDTH, height: OG_HEIGHT };
+}
+
+/** Largest headline size tried on the square card (px). */
+export const SQUARE_HEADLINE_MAX_FONT_PX = 130;
+/** Square headlines must stay at least this large; the render fails rather than shrinking further. */
+export const SQUARE_HEADLINE_MIN_FONT_PX = 100;
+export const SQUARE_HEADLINE_MAX_LINES = 4;
+/** The text stack (headline + footer) sits in the lower portion of the square and must not exceed this share of the canvas. */
+export const SQUARE_TEXT_HEIGHT_RATIO = 0.55;
+export const SQUARE_FOOTER_MIN_FONT_PX = 40;
+export const SQUARE_FOOTER_MAX_FONT_PX = 44;
+
+/** Footer size scaled from the classic 32px-at-72px ratio, clamped to 40–44px. */
+export function squareFooterFontPx(headlineFontPx: number): number {
+	const scaled = Math.round((CLASSIC_FOOTER_FONT_PX * headlineFontPx) / CLASSIC_HEADLINE_FONT_PX);
+	return Math.max(SQUARE_FOOTER_MIN_FONT_PX, Math.min(SQUARE_FOOTER_MAX_FONT_PX, scaled));
+}
+
+/** Max height of the square text stack: the lower ~55% of the 1200px canvas. */
+export function squareMaxStackHeightPx(): number {
+	return Math.floor(SQUARE_SIZE * SQUARE_TEXT_HEIGHT_RATIO);
+}
+
+export function lineWordCount(line: string): number {
+	return line.trim().split(/\s+/).filter(Boolean).length;
+}
+
+/** A multi-line wrap has an orphan when any line is a single word. A one-line title is not an orphan. */
+export function hasOrphanLine(lines: readonly string[]): boolean {
+	if (lines.length < 2) return false;
+	return lines.some((line) => lineWordCount(line) === 1);
+}
+
+/** True when every line could have at least two words. */
+export function orphanIsAvoidable(wordCount: number, lineCount: number): boolean {
+	return lineCount >= 2 && wordCount >= lineCount * 2;
+}
+
+function headlineBlockHeightPx(lineCount: number, fontSizePx: number): number {
+	const box = headlineLineBoxHeight(fontSizePx);
+	return lineCount * box + Math.max(0, lineCount - 1) * HEADLINE_LINE_GAP_PX;
+}
+
+/** Every way to split `words` into `lineCount` non-empty contiguous lines, in order. */
+export function splitWordsIntoLines(words: readonly string[], lineCount: number): string[][] {
+	if (lineCount < 1 || lineCount > words.length) return [];
+	const results: string[][] = [];
+	const rec = (start: number, remaining: number, acc: string[]) => {
+		if (remaining === 1) {
+			results.push([...acc, words.slice(start).join(' ')]);
+			return;
+		}
+		const maxTake = words.length - start - (remaining - 1);
+		for (let take = 1; take <= maxTake; take++) {
+			rec(start + take, remaining - 1, [...acc, words.slice(start, start + take).join(' ')]);
+		}
+	};
+	rec(0, lineCount, []);
+	return results;
+}
+
+export type SquareTitleFit = {
+	fontSizePx: number;
+	lines: string[];
+	footerFontPx: number;
+	blockHeightPx: number;
+};
+
+/**
+ * Square-card headline: the largest font in 100–130px at which the title fits in at most 4 lines
+ * inside the 60px insets and the lower ~55% of the canvas. Wraps are balanced; a one-word line is
+ * rejected when a wrap with at least two words per line exists. Never uses the wide card's wrapTitle.
+ */
+export function fitSquareTitle(text: string, measure: TextMeasure): SquareTitleFit {
+	const words = text.trim().split(/\s+/).filter(Boolean);
+	if (words.length === 0) throw new OgCardLayoutError('Card headline is empty');
+	const lineWidthPx = CLASSIC_TITLE_BLOCK_MAX_PX - 2 * HEADLINE_PAD_X_PX;
+	const maxStack = squareMaxStackHeightPx();
+	const maxLines = Math.min(SQUARE_HEADLINE_MAX_LINES, words.length);
+
+	let fallback: SquareTitleFit | null = null;
+	for (let size = SQUARE_HEADLINE_MAX_FONT_PX; size >= SQUARE_HEADLINE_MIN_FONT_PX; size -= HEADLINE_FONT_STEP_PX) {
+		const footerFontPx = squareFooterFontPx(size);
+		const footerH = footerLineBoxHeight(footerFontPx);
+		type Cand = { lines: string[]; hasOrphan: boolean; avoidable: boolean; variance: number; blockHeightPx: number };
+		const candidates: Cand[] = [];
+		for (let k = 1; k <= maxLines; k++) {
+			const blockH = headlineBlockHeightPx(k, size) + FOOTER_TOP_GAP_PX + footerH;
+			if (blockH > maxStack) continue;
+			for (const lines of splitWordsIntoLines(words, k)) {
+				if (lines.some((line) => measure(line, size) > lineWidthPx)) continue;
+				const widths = lines.map((line) => measure(line, size));
+				const mean = widths.reduce((a, b) => a + b, 0) / widths.length;
+				const variance = widths.reduce((a, w) => a + (w - mean) ** 2, 0) / widths.length;
+				const orphan = hasOrphanLine(lines);
+				candidates.push({
+					lines,
+					hasOrphan: orphan,
+					avoidable: orphan && orphanIsAvoidable(words.length, k),
+					variance,
+					blockHeightPx: blockH,
+				});
+			}
+		}
+		if (candidates.length === 0) continue;
+		const clean = candidates.filter((c) => !c.avoidable);
+		const pool = clean.length > 0 ? clean : candidates;
+		pool.sort((a, b) => Number(a.hasOrphan) - Number(b.hasOrphan) || a.variance - b.variance || a.lines.length - b.lines.length);
+		const pick = pool[0]!;
+		const fit: SquareTitleFit = {
+			fontSizePx: size,
+			lines: pick.lines,
+			footerFontPx,
+			blockHeightPx: pick.blockHeightPx,
+		};
+		if (!pick.avoidable) return fit;
+		if (!fallback) fallback = fit;
+	}
+	if (fallback) return fallback;
+	throw new OgCardLayoutError(
+		`Square card headline does not fit at ${SQUARE_HEADLINE_MIN_FONT_PX}px or larger within ${SQUARE_HEADLINE_MAX_LINES} lines `
+		+ `(${words.length} words, "${text.trim().slice(0, 80)}"). Set a shorter card headline `
+		+ `(--card-title or the social_card_title field).`,
+	);
 }

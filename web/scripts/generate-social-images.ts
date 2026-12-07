@@ -868,7 +868,7 @@ async function generateSocialImageForSlug(
 
 	function logLayout(label: string, rendered: typeof wide) {
 		console.log(
-			`${label}: ${rendered.width}x${rendered.height}, headline lines: ${rendered.titleLines.join(' | ')}; footer: ${rendered.footerText}`,
+			`${label}: ${rendered.width}x${rendered.height}, headline ${rendered.headlineFontPx}px, lines: ${rendered.titleLines.join(' | ')}; footer ${rendered.footerFontPx}px: ${rendered.footerText}`,
 		);
 	}
 	logLayout('Wide card', wide);
