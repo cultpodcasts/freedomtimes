@@ -1,5 +1,5 @@
 /**
- * Satori/Resvg rendering for the social card (see `og-card.ts` for the layout maths and safe-area rules).
+ * Satori/Resvg rendering for the official social cards. The wide 1200x675 and square 1200x1200 cards share the classic full-width text layout from main (see `wrapTitle` and `buildClassicTextStack`).
  * Shared by `generate-social-images.ts` and `render-social-card-preview.ts`.
  */
 import satori from 'satori';
@@ -7,32 +7,21 @@ import { Resvg } from '@resvg/resvg-js';
 import sharp from 'sharp';
 
 import {
-	FOOTER_LINE_GAP_PX,
-	FOOTER_PAD_X_PX,
-	FOOTER_PAD_Y_PX,
-	FOOTER_LINE_HEIGHT,
-	FOOTER_TOP_GAP_PX,
-	HEADLINE_LINE_GAP_PX,
-	HEADLINE_LINE_HEIGHT,
-	HEADLINE_PAD_X_PX,
-	HEADLINE_PAD_Y_PX,
+	CLASSIC_FOOTER_FONT_PX,
+	CLASSIC_HEADLINE_FONT_PX,
+	CLASSIC_INSET_PX,
+	CLASSIC_TITLE_BLOCK_MAX_PX,
+	DEFAULT_FOCAL,
 	OG_HEIGHT,
 	OG_WIDTH,
-	DEFAULT_FOCAL,
-	DEFAULT_SCRIM_OPACITY,
-	OgCardLayoutError,
-	assertBoxesInside,
+	canvasForFormat,
+	classicFooterText,
+	classicTextBottomOffsetPx,
 	computeCoverCrop,
-	layoutCard,
-	opaqueBounds,
-	optionsForFormat,
-	scrimGradient,
+	wrapTitle,
 	type CardFormat,
-	type CardLayout,
 	type Point,
-	type Rect,
 	type SafeAreaOptions,
-	type TextMeasure,
 } from './og-card.ts';
 
 export type CardFonts = { playfair: ArrayBuffer; noto900: ArrayBuffer };
@@ -41,8 +30,6 @@ export type CardFonts = { playfair: ArrayBuffer; noto900: ArrayBuffer };
 export const TITLE_PANEL_BG = 'rgba(255, 255, 255, 0.52)';
 export const CARD_FONT_FAMILY = '"Playfair Display", "Noto Sans"';
 const CARD_LETTER_SPACING = '-0.01em';
-const MEASURE_REF_PX = 100;
-const MEASURE_CANVAS_WIDTH = 5000;
 
 function satoriFonts(fonts: CardFonts) {
 	return [
@@ -51,147 +38,9 @@ function satoriFonts(fonts: CardFonts) {
 	];
 }
 
-async function renderPixels(vdom: unknown, fonts: CardFonts, width: number, height: number) {
+async function renderPng(vdom: unknown, fonts: CardFonts, width: number, height: number): Promise<Buffer> {
 	const svg = await satori(vdom as never, { width, height, fonts: satoriFonts(fonts) });
-	const rendered = new Resvg(svg, { fitTo: { mode: 'width', value: width } }).render();
-	return { svg, rendered, rgba: rendered.pixels as Uint8Array, width: rendered.width, height: rendered.height };
-}
-
-export type SatoriMeasurer = {
-	/** Measures every word (and the space) so `measure` can be used synchronously afterwards. */
-	prime(texts: readonly string[]): Promise<void>;
-	measure: TextMeasure;
-};
-
-/**
- * Text-width measurer backed by the real renderer: lays a word out in Satori at a reference size and reads
- * the width of its (opaque) box back from the pixels. Multi-word strings are the sum of their words plus
- * the width of a space, scaled linearly to the requested font size.
- */
-export function createSatoriMeasurer(fonts: CardFonts): SatoriMeasurer {
-	const wordWidths = new Map<string, number>();
-	let spaceWidth: number | null = null;
-
-	async function measureRaw(text: string): Promise<number> {
-		const vdom = {
-			type: 'div',
-			props: {
-				style: { display: 'flex', width: `${MEASURE_CANVAS_WIDTH}px`, height: `${MEASURE_REF_PX * 2}px` },
-				children: [
-					{
-						type: 'div',
-						props: {
-							style: {
-								display: 'flex',
-								backgroundColor: '#ff0000',
-								fontSize: `${MEASURE_REF_PX}px`,
-								fontWeight: 900,
-								letterSpacing: CARD_LETTER_SPACING,
-								fontFamily: CARD_FONT_FAMILY,
-							},
-							children: text,
-						},
-					},
-				],
-			},
-		};
-		const { rgba, width, height } = await renderPixels(vdom, fonts, MEASURE_CANVAS_WIDTH, MEASURE_REF_PX * 2);
-		const b = opaqueBounds(rgba, width, height);
-		if (!b) throw new OgCardLayoutError(`Could not measure text "${text}"`);
-		return b.width;
-	}
-
-	return {
-		async prime(texts) {
-			if (spaceWidth === null) {
-				spaceWidth = (await measureRaw('a a')) - (await measureRaw('aa'));
-			}
-			for (const text of texts) {
-				for (const word of text.split(/\s+/).filter(Boolean)) {
-					if (!wordWidths.has(word)) wordWidths.set(word, await measureRaw(word));
-				}
-			}
-		},
-		measure(text, fontSizePx) {
-			const words = text.split(/\s+/).filter(Boolean);
-			if (spaceWidth === null) throw new OgCardLayoutError('Measurer used before prime()');
-			let total = Math.max(0, words.length - 1) * spaceWidth;
-			for (const w of words) {
-				const width = wordWidths.get(w);
-				if (width === undefined) throw new OgCardLayoutError(`Word "${w}" was not primed for measuring`);
-				total += width;
-			}
-			return (total * fontSizePx) / MEASURE_REF_PX;
-		},
-	};
-}
-
-type StackColors = { panel: string; text: string };
-
-/** The text stack (headline panels, then the brand/date footer) as a Satori node, anchored per `layout`. */
-export function buildTextStackNode(layout: CardLayout, colors: StackColors) {
-	const { textRegion } = layout.area;
-	const rowStyle = (extra: Record<string, unknown>) => ({
-		display: 'flex',
-		backgroundColor: colors.panel,
-		color: colors.text,
-		fontFamily: CARD_FONT_FAMILY,
-		fontWeight: 900,
-		letterSpacing: CARD_LETTER_SPACING,
-		maxWidth: `${textRegion.width}px`,
-		...extra,
-	});
-	const headlineNodes = layout.headline.lines.map((line, i) => ({
-		type: 'div',
-		props: {
-			style: rowStyle({
-				fontSize: `${layout.headline.fontSizePx}px`,
-				lineHeight: HEADLINE_LINE_HEIGHT,
-				padding: `${HEADLINE_PAD_Y_PX}px ${HEADLINE_PAD_X_PX}px`,
-				marginBottom: i < layout.headline.lines.length - 1 ? `${HEADLINE_LINE_GAP_PX}px` : '0px',
-			}),
-			children: line,
-		},
-	}));
-	const footerNodes = layout.footer.lines.map((line, i) => ({
-		type: 'div',
-		props: {
-			style: rowStyle({
-				fontSize: `${layout.footer.fontSizePx}px`,
-				lineHeight: FOOTER_LINE_HEIGHT,
-				padding: `${FOOTER_PAD_Y_PX}px ${FOOTER_PAD_X_PX}px`,
-				marginBottom: i < layout.footer.lines.length - 1 ? `${FOOTER_LINE_GAP_PX}px` : '0px',
-			}),
-			children: line,
-		},
-	}));
-	return {
-		type: 'div',
-		props: {
-			style: {
-				position: 'absolute',
-				left: `${textRegion.left}px`,
-				top: `${layout.stackTopPx}px`,
-				width: `${textRegion.width}px`,
-				display: 'flex',
-				flexDirection: 'column',
-				alignItems: 'flex-start',
-			},
-			children: [
-				{
-					type: 'div',
-					props: {
-						style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', marginBottom: `${FOOTER_TOP_GAP_PX}px` },
-						children: headlineNodes,
-					},
-				},
-				{
-					type: 'div',
-					props: { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }, children: footerNodes },
-				},
-			],
-		},
-	};
+	return Buffer.from(new Resvg(svg, { fitTo: { mode: 'width', value: width } }).render().asPng());
 }
 
 function canvasNode(children: unknown[], width: number, height: number, background = '#ffffff') {
@@ -209,10 +58,6 @@ function canvasNode(children: unknown[], width: number, height: number, backgrou
 			children: children.filter(Boolean),
 		},
 	};
-}
-
-function canvasNodeTransparent(children: unknown[], width: number, height: number) {
-	return canvasNode(children, width, height, 'transparent');
 }
 
 /**
@@ -237,15 +82,18 @@ export async function prepareBackground(
 
 export type RenderCardInput = {
 	headline: string;
-	/** Brand / site / date segments, joined with the separator when they fit on one line. */
+	/** Brand / site / date segments, joined as on main: "a  •  b  •  c". */
 	footerSegments: readonly string[];
 	fonts: CardFonts;
 	/** Raw background image bytes (any format sharp reads); omitted = plain white card. */
 	background?: Buffer | null;
+	/** Cover-crop focal point for the background only; does not move the text. Default: centre. */
 	focal?: Point;
+	/** Ignored; kept so older callers do not break. The classic layout does not use a scrim. */
 	scrimOpacity?: number;
+	/** Ignored; kept so older callers do not break. The classic layout is full-width, not a centred safe area. */
 	area?: SafeAreaOptions;
-	/** `wide` (default, 1200x675) or `square` (1200x1200, laid out for the square, not a crop). */
+	/** `wide` (default, 1200x675) or `square` (1200x1200). Both use the same text block. */
 	format?: CardFormat;
 };
 
@@ -255,48 +103,93 @@ export type RenderedCard = {
 	width: number;
 	height: number;
 	format: CardFormat;
-	/**
-	 * Wide card only: centred-square crop of the wide canvas, for checking the safe-area layout.
-	 * Not a published asset. On a square card this is omitted (the card itself is the square).
-	 */
-	squarePreviewPng?: Buffer;
-	layout: CardLayout;
-	/** Rendered bounds of the text stack, measured from pixels. */
-	measuredTextBounds: Rect;
+	/** Headline rows, from {@link wrapTitle}; the same on the wide and square cards. */
+	titleLines: string[];
+	footerText: string;
 };
 
-export const FOOTER_SEPARATOR = ' \u2022 ';
+/**
+ * Classic full-width text stack from main: 60px insets, 72px headline panels, 32px footer panel,
+ * bottom-anchored (60px + 45px X title-strip reserve). The square card reuses this exact block;
+ * only the canvas height changes, so the photo fills the space above the text.
+ */
+export function buildClassicTextStack(titleLines: string[], footerText: string) {
+	const titleLineStyle = {
+		marginBottom: '8px',
+		display: 'flex' as const,
+		maxWidth: `${CLASSIC_TITLE_BLOCK_MAX_PX}px`,
+		backgroundColor: TITLE_PANEL_BG,
+		padding: '16px 24px',
+		color: '#000000',
+		lineHeight: 1.08,
+		fontFamily: CARD_FONT_FAMILY,
+	};
+	const titleNodes = titleLines.map((line) => ({
+		type: 'div',
+		props: { style: titleLineStyle, children: line },
+	}));
+	return {
+		type: 'div',
+		props: {
+			style: {
+				position: 'absolute' as const,
+				left: `${CLASSIC_INSET_PX}px`,
+				right: `${CLASSIC_INSET_PX}px`,
+				bottom: `${classicTextBottomOffsetPx()}px`,
+				display: 'flex',
+				flexDirection: 'column',
+				alignItems: 'flex-start',
+				justifyContent: 'flex-end',
+			},
+			children: [
+				{
+					type: 'div',
+					props: {
+						style: {
+							display: 'flex',
+							flexDirection: 'column',
+							alignItems: 'flex-start',
+							maxWidth: `${CLASSIC_TITLE_BLOCK_MAX_PX}px`,
+							fontSize: `${CLASSIC_HEADLINE_FONT_PX}px`,
+							fontWeight: 900,
+							letterSpacing: CARD_LETTER_SPACING,
+						},
+						children: titleNodes,
+					},
+				},
+				{
+					type: 'div',
+					props: {
+						style: {
+							display: 'flex',
+							fontSize: `${CLASSIC_FOOTER_FONT_PX}px`,
+							fontWeight: 900,
+							color: '#000000',
+							fontFamily: CARD_FONT_FAMILY,
+							letterSpacing: CARD_LETTER_SPACING,
+							marginTop: '16px',
+							maxWidth: `${CLASSIC_TITLE_BLOCK_MAX_PX}px`,
+							backgroundColor: TITLE_PANEL_BG,
+							padding: '12px 24px',
+						},
+						children: footerText,
+					},
+				},
+			],
+		},
+	};
+}
 
 /**
- * Lays out and renders the card, then measures the rendered text (a text-only render with opaque panels)
- * and asserts it sits inside the safe area. Throws `OgCardLayoutError` on any failure.
+ * Renders the official wide or square social card with the classic full-width text layout from main.
+ * The text is not constrained to a centred square, and there is no safe-area failure path.
+ * A background focal point, if given, only affects the photo crop.
  */
 export async function renderSocialCard(input: RenderCardInput): Promise<RenderedCard> {
 	const format: CardFormat = input.format ?? 'wide';
-	const fmt = optionsForFormat(format, input.area ?? {});
-	const { width, height, area, maxFontPx } = fmt;
-	const measurer = createSatoriMeasurer(input.fonts);
-	await measurer.prime([input.headline, ...input.footerSegments, input.footerSegments.join(FOOTER_SEPARATOR)]);
-	const layout = layoutCard({
-		headline: input.headline,
-		footerSegments: input.footerSegments,
-		footerSeparator: FOOTER_SEPARATOR,
-		measureHeadline: measurer.measure,
-		measureFooter: measurer.measure,
-		area,
-		maxFontPx,
-	});
-
-	// Measure what is actually rendered: text stack only, opaque panels, transparent canvas.
-	const probe = await renderPixels(
-		canvasNodeTransparent([buildTextStackNode(layout, { panel: '#ff0000', text: '#000000' })], width, height),
-		input.fonts,
-		width,
-		height,
-	);
-	const measured = opaqueBounds(probe.rgba, probe.width, probe.height);
-	if (!measured) throw new OgCardLayoutError('Rendered card has no text');
-	assertBoxesInside([{ label: 'text stack', rect: measured }], layout.area.textRegion, 1);
+	const { width, height } = canvasForFormat(format);
+	const titleLines = wrapTitle(input.headline);
+	const footerText = classicFooterText(input.footerSegments);
 
 	let bgNode: unknown = null;
 	if (input.background) {
@@ -322,32 +215,14 @@ export async function renderSocialCard(input: RenderCardInput): Promise<Rendered
 			},
 		};
 	}
-	const gradient = scrimGradient(input.scrimOpacity ?? DEFAULT_SCRIM_OPACITY);
-	const scrimNode = gradient
-		? {
-			type: 'div',
-			props: {
-				style: { position: 'absolute', left: 0, top: 0, width: `${width}px`, height: `${height}px`, backgroundImage: gradient },
-			},
-		}
-		: null;
 
-	const card = await renderPixels(
-		canvasNode([bgNode, scrimNode, buildTextStackNode(layout, { panel: TITLE_PANEL_BG, text: '#000000' })], width, height),
+	const png = await renderPng(
+		canvasNode([bgNode, buildClassicTextStack(titleLines, footerText)], width, height),
 		input.fonts,
 		width,
 		height,
 	);
-	const png = Buffer.from(card.rendered.asPng());
-	let squarePreviewPng: Buffer | undefined;
-	if (format === 'wide') {
-		const { safe } = layout.area;
-		squarePreviewPng = await sharp(png)
-			.extract({ left: safe.left, top: safe.top, width: safe.width, height: safe.height })
-			.png()
-			.toBuffer();
-	}
-	return { png, width, height, format, squarePreviewPng, layout, measuredTextBounds: measured };
+	return { png, width, height, format, titleLines, footerText };
 }
 
 /** Playfair Display 900 + Noto Sans 900 (fallback glyphs) from Google Fonts, as TTF for Satori. */

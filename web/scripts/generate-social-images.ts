@@ -867,11 +867,8 @@ async function generateSocialImageForSlug(
 	const square = await renderOne('square');
 
 	function logLayout(label: string, rendered: typeof wide) {
-		const { headline: headlineFit, footer: footerFit, area: cardArea } = rendered.layout;
 		console.log(
-			`${label}: ${rendered.width}x${rendered.height}, headline ${headlineFit.fontSizePx}px x ${headlineFit.lines.length} line(s), footer ${footerFit.fontSizePx}px; `
-			+ `safe area x ${cardArea.safe.left}..${cardArea.safe.left + cardArea.safe.width}, `
-			+ `text bounds x ${rendered.measuredTextBounds.left}..${rendered.measuredTextBounds.left + rendered.measuredTextBounds.width} (inside safe area: OK)`,
+			`${label}: ${rendered.width}x${rendered.height}, headline lines: ${rendered.titleLines.join(' | ')}; footer: ${rendered.footerText}`,
 		);
 	}
 	logLayout('Wide card', wide);
@@ -894,12 +891,6 @@ async function generateSocialImageForSlug(
 
 	const outPath = await writeOptimized(wide.png, `${slug}-social.png`);
 	const squarePath = await writeOptimized(square.png, `${slug}-social-square.png`);
-	if (wide.squarePreviewPng) {
-		const squarePreviewPath = path.join(process.cwd(), '.release', `${slug}-social-square-preview.png`);
-		await fs.writeFile(squarePreviewPath, wide.squarePreviewPng);
-		console.log(`Saved centred-square crop preview of the wide card to ${squarePreviewPath}`);
-	}
-
 	if (options.renderOnly) {
 		console.log('--render-only: skipping upload, PUT and publish.');
 		return;
@@ -1147,7 +1138,7 @@ async function main() {
 		);
 		console.error('       tsx scripts/generate-social-images.ts --all --no-cleanup-media   # skip deleting orphan *-social.png');
 		console.error(
-			'       tsx scripts/generate-social-images.ts <slug> --render-only [--card-title "<short headline>"] [--focal 0.5,0.3] [--safe-size 675] [--safe-margin 0.06] [--scrim 0.3]   # card + square preview in .release, no upload',
+			'       tsx scripts/generate-social-images.ts <slug> --render-only [--card-title "<short headline>"] [--focal 0.5,0.3] [--safe-size 675] [--safe-margin 0.06] [--scrim 0.3]   # wide + square cards in .release, no upload',
 		);
 		console.error(
 			'       tsx scripts/generate-social-images.ts --repair-seo-image-shape --all   # fix admin OG field (no PNG regen)',

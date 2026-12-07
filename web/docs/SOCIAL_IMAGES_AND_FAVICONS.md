@@ -14,7 +14,7 @@ This document defines how Freedom Times generates social share images and favico
 - **Post social images:** two official cards from the generator script:
   - **Wide:** `1200x675` PNG, stored as **`seo.image`**. This is `twitter:image` and the first `og:image` (X and Bluesky).
   - **Square:** `1200x1200` PNG, laid out for the square (not a crop of the wide card), stored as **`data.seo_image_square`**. Emitted as a second `og:image` (with `og:image:width` / `height` 1200) so Reddit and WhatsApp can pick it. If the field is missing, the head falls back to the wide card only.
-  See [Text safe area](#text-safe-area-square-crops) and [Wide and square cards](#wide-and-square-cards).
+  See [Wide and square cards](#wide-and-square-cards) and [Text layout](#text-layout).
 - **Homepage social image:** `1200x630` PNG (`web/public/social/homepage-og.png`).
 - **Hard size target:** each generated social image should be `<= 600KB`.
 
@@ -63,20 +63,18 @@ Until the field exists, the generator still renders and uploads both PNGs, write
 
 `draft:push-staging` in freedomtimes-agents already calls this generator; once the web checkout includes this change, a normal push writes both cards. `web/scripts/promote-post-staging-to-production.mjs` remaps `seo.image` and `data.seo_image_square` when promoting (re-upload to production, never copy staging media ids).
 
-`--render-only` writes both files (and the wide card's centred-crop preview) and stops before upload.
+`--render-only` writes both files and stops before upload.
 
-## Text safe area (square crops)
+## Text layout
 
-Reddit (r/cults), WhatsApp and iMessage crop the wide `1200x675` card to a **centred square thumbnail**. A headline that runs the full card width loses the start and end of every line (the 22–28 Nov 2026 weekly card showed exactly this on Reddit). The generator therefore lays out **all text** (headline, brand line, date) inside a centred square, so any centred square crop shows all of it.
+The wide and square cards share the **classic full-width text layout** from `main` (`wrapTitle` + `buildClassicTextStack`). The headline, date and branding are **not** constrained to a centred square.
 
-How it works (`web/scripts/lib/og-card.ts` = layout maths, `og-card-render.ts` = Satori/Resvg rendering):
-
-- **Safe area.** Default: the central `675x675` of the card (x 263..938), minus a 6% inner margin (about 41 px). Text boxes are laid out inside that inset region, anchored to the bottom with the existing 45 px clearance for X/Twitter's bottom title strip. Configure with `--safe-size <px>` (200..675) and `--safe-margin <ratio>` (0..0.3), or the env vars `SOCIAL_CARD_SAFE_SIZE` / `SOCIAL_CARD_SAFE_MARGIN`. Flags beat env.
-- **Card headline.** The card headline is, in order: `--card-title "<text>"`, then the optional post field `social_card_title`, then the post title. Aim for a short card headline (about 3–6 words, e.g. "Vivarium Novum founder arrested"): short lines are set large and cover less of the photo. The headline is auto-fitted: it starts at 72 px and steps down to 36 px (and may drop up to 12 px to save a line), at most 5 lines. It **never truncates with an ellipsis** and never splits a word. If it cannot fit at 36 px the generator **fails with a clear error** asking for a shorter card headline.
-- **Brand/date line.** `freedom times • freedomtimes.news • <date>` stays on one line when it fits at 22 px or larger; otherwise it is split into at most two lines.
-- **Background focal point.** `--focal x,y` (fractions 0..1 or percentages, e.g. `0.42,0.2` or `42%,20%`), env `SOCIAL_CARD_FOCAL`, or the optional post field `social_card_focal` (same `"x,y"` string). The cover crop is centred on that point, then clamped to the image, so a face near the top of a tall photo stays near the top, above the text block. Default: centre. A source image the exact shape of the card (16:9) has no slack to move.
-- **Legibility.** Each text line sits on the translucent white panel as before, over a darkening gradient scrim (transparent at the top, darkest at the bottom). Strength `--scrim <0..0.9>` or `SOCIAL_CARD_SCRIM`; default `0.3`; `0` turns it off.
-- **Check (fails the run).** After layout the generator renders the text stack alone with opaque panels, measures its bounding box from the pixels and asserts it is inside the safe area. On failure it exits non-zero and nothing is uploaded. It writes the published square card as **`.release/<slug>-social-square.png`** (1200×1200, full layout) and still writes **`.release/<slug>-social-square-preview.png`** (a centred crop of the *wide* card) to check that the wide safe area holds.
+- **Canvas.** Wide: `1200×675`. Square: `1200×1200`. The text block is the same on both; on the square card the photo fills the space above the text. The text sits on the same translucent white panels as the wide card (`rgba(255, 255, 255, 0.52)`), not over a composition that tries to reveal the photo under the type.
+- **Insets and type.** 60 px side margins (max text width 1080 px). Headline at 72 px, footer at 32 px, Playfair Display 900 with Noto Sans fallback. The stack is bottom-anchored with a 60 px inset plus 45 px clearance for X/Twitter's title strip.
+- **Headline wrap.** `wrapTitle` fills up to 4 lines at about 28 characters each, matching `main`. A title that still overflows gets a word-boundary ellipsis on the last line (the same as `main`). There is no safe-area failure path.
+- **Brand/date line.** `freedom times  •  freedomtimes.news  •  <date>` on one panel under the headline.
+- **Card headline override.** `--card-title "<text>"`, then the optional post field `social_card_title`, then the post title.
+- **Background focal point.** `--focal x,y` (fractions 0..1 or percentages, e.g. `0.42,0.2` or `42%,20%`), env `SOCIAL_CARD_FOCAL`, or the optional post field `social_card_focal`. This only moves the **photo crop**; it does not change the text layout. Default: centre. A source image the exact shape of the canvas has no slack to move.
 
 Optional post fields `social_card_title` (string) and `social_card_focal` (string, `"x,y"`) are defined in `web/.emdash/schema-migrations/2026-12-07-posts-social-card-fields.json`. **The definition is not applied automatically.** Create the fields on staging via EmDash MCP `schema_create_field` after a Turso backup, as for [`SEO_STRUCTURED_DATA.md`](./SEO_STRUCTURED_DATA.md#applying-the-schema-staging-first). Until they exist the generator behaves as if they were empty and the CLI flags still work. Pipelines (for example `draft:push-staging`) can pass the flags through to the generator.
 
@@ -84,7 +82,7 @@ Render without touching EmDash (no upload, no PUT, no publish):
 
 ```powershell
 cd web
-# Fetches the post for its title/background/date, writes .release/<slug>-social.png and the square preview, then stops.
+# Fetches the post for its title/background/date, writes .release/<slug>-social.png and .release/<slug>-social-square.png, then stops.
 npx --yes dotenv-cli -e "..\.env.dev" -- tsx scripts/generate-social-images.ts <slug> --render-only --card-title "Vivarium Novum founder arrested" --focal 0.42,0.2
 
 # Fully offline: local background file, no EmDash access (fonts still download from Google Fonts).
@@ -98,7 +96,7 @@ Script: `web/scripts/generate-social-images.ts`
 What it does:
 
 1. Fetches post data and featured image.
-2. Composes social card with Satori + Resvg, text inside the safe area (see above), and fails if the measured text is not inside it.
+2. Composes both social cards with Satori + Resvg, using the classic full-width text layout (see above).
 3. Applies PNG optimization pass (palette/compression attempts).
 4. Enforces hard limit (`<= 600KB`), failing if still above threshold.
 5. Uploads media to EmDash.

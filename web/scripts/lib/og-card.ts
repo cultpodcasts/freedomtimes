@@ -12,8 +12,18 @@
 
 export const OG_WIDTH = 1200;
 export const OG_HEIGHT = 675;
-/** Published square card (Reddit, WhatsApp, iMessage). A full layout, not a crop of the wide card. */
+/** Published square card (Reddit, WhatsApp, iMessage). Same text block as the wide card, on a 1200x1200 canvas. */
 export const SQUARE_SIZE = 1200;
+
+/** Side margins on the classic (main) full-width text layout, used by both the wide and square cards. */
+export const CLASSIC_INSET_PX = 60;
+/** Width available to the headline/footer panels: 1200 - 2 x 60. */
+export const CLASSIC_TITLE_BLOCK_MAX_PX = OG_WIDTH - 2 * CLASSIC_INSET_PX;
+/** Clearance above the bottom inset for X/Twitter's title strip, used on both cards so the block matches. */
+export const CLASSIC_BOTTOM_RESERVE_PX = 45;
+export const CLASSIC_HEADLINE_FONT_PX = 72;
+export const CLASSIC_FOOTER_FONT_PX = 32;
+export const CLASSIC_WRAP_CHARS = 28;
 
 export type CardFormat = 'wide' | 'square';
 
@@ -32,6 +42,8 @@ export const HEADLINE_MAX_FONT_PX = 72;
 export const HEADLINE_MIN_FONT_PX = 36;
 export const HEADLINE_FONT_STEP_PX = 2;
 export const HEADLINE_MAX_LINES = 5;
+/** Max headline rows in the classic wrap (matches main). */
+export const TITLE_MAX_LINES = 4;
 export const HEADLINE_LINE_HEIGHT = 1.08;
 /** A smaller headline is accepted when it saves a line, but only this far below the largest fitting size. */
 export const HEADLINE_FEWER_LINES_TOLERANCE_PX = 12;
@@ -501,4 +513,91 @@ export function opaqueBounds(
 	}
 	if (maxX < 0) return null;
 	return { left: minX, top: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+}
+
+
+/** Last line when more words remain: word-boundary ellipsis, avoid a clipped trailing word. */
+export function appendEllipsisToLine(segment: string, maxCharsPerLine: number): string {
+	const trimmed = segment.replace(/[.,;:!?-]+$/u, '');
+	const suf = '...';
+	const parts = trimmed.split(/\s+/).filter(Boolean);
+	if (parts.length >= 2) {
+		parts.pop();
+	}
+	while (parts.length > 0) {
+		const core = parts.join(' ');
+		const totalLen = core.length + (core.length > 0 ? 1 : 0) + suf.length;
+		if (totalLen <= maxCharsPerLine) break;
+		parts.pop();
+	}
+	const lineText = parts.join(' ');
+	return lineText.length > 0 ? `${lineText} ${suf}` : suf;
+}
+
+/**
+ * Classic full-width title wrap from main: up to {@link TITLE_MAX_LINES} rows, ~28 characters each.
+ * Used by both the wide and square cards so they share the same lines.
+ */
+export function wrapTitle(
+	title: string,
+	maxCharsPerLine = CLASSIC_WRAP_CHARS,
+	maxLines = TITLE_MAX_LINES,
+): string[] {
+	const words = title.trim().split(/\s+/).filter(Boolean);
+	if (words.length === 0) return ['Untitled'];
+
+	const lines: string[] = [];
+	let wordIndex = 0;
+
+	function fillLine(hardBreakOversizedWord: boolean): string {
+		let line = '';
+		while (wordIndex < words.length) {
+			const w = words[wordIndex]!;
+			const next = line.length > 0 ? `${line} ${w}` : w;
+			if (next.length <= maxCharsPerLine) {
+				line = next;
+				wordIndex++;
+			} else if (line.length === 0) {
+				if (w.length > maxCharsPerLine && hardBreakOversizedWord) {
+					line = `${w.slice(0, Math.max(1, maxCharsPerLine - 1))}…`;
+				} else {
+					line = w;
+				}
+				wordIndex++;
+				break;
+			} else {
+				break;
+			}
+		}
+		return line;
+	}
+
+	for (let lineIndex = 0; lineIndex < maxLines; lineIndex++) {
+		if (wordIndex >= words.length) break;
+		const isLastLine = lineIndex === maxLines - 1;
+		const segment = fillLine(lineIndex === 0);
+		if (segment.length === 0) break;
+		if (isLastLine && wordIndex < words.length) {
+			lines.push(appendEllipsisToLine(segment, maxCharsPerLine));
+		} else {
+			lines.push(segment);
+		}
+	}
+	return lines.length > 0 ? lines : ['Untitled'];
+}
+
+/** Footer string in the classic layout: "brand  •  site  •  date". */
+export function classicFooterText(segments: readonly string[]): string {
+	return segments.map((s) => s.trim()).filter(Boolean).join('  •  ');
+}
+
+/** Bottom offset of the classic text stack (inset + X title-strip reserve). */
+export function classicTextBottomOffsetPx(): number {
+	return CLASSIC_INSET_PX + CLASSIC_BOTTOM_RESERVE_PX;
+}
+
+/** Canvas size for a wide or square card. Text layout is the same on both. */
+export function canvasForFormat(format: CardFormat): { width: number; height: number } {
+	if (format === 'square') return { width: SQUARE_SIZE, height: SQUARE_SIZE };
+	return { width: OG_WIDTH, height: OG_HEIGHT };
 }

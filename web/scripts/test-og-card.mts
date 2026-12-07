@@ -1,6 +1,7 @@
 /**
- * Social card text safe area: layout maths, the fit/failure paths and an offline end-to-end render
- * (Liberation Sans from pdfjs-dist stands in for the Google fonts, so no network is needed).
+ * Official social cards: classic full-width wrap, canvas sizes, leftover layout maths,
+ * and an offline end-to-end render (Liberation Sans from pdfjs-dist stands in for the
+ * Google fonts, so no network is needed).
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -18,6 +19,8 @@ import {
 	SQUARE_SIZE,
 	OgCardLayoutError,
 	optionsForFormat,
+	wrapTitle,
+	classicFooterText,
 	assertBoxesInside,
 	computeCoverCrop,
 	computeSafeArea,
@@ -255,18 +258,36 @@ describe('scrimGradient / opaqueBounds / options', () => {
 	});
 });
 
+describe('wrapTitle (classic layout)', () => {
+	it('wraps at about 28 characters without cutting a mid-length headline', () => {
+		assert.deepEqual(
+			wrapTitle('Vivarium Novum founder Luigi Miraglia arrested'),
+			['Vivarium Novum founder Luigi', 'Miraglia arrested'],
+		);
+	});
+	it('adds a word-boundary ellipsis on the last line when the title is too long', () => {
+		const lines = wrapTitle(
+			'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone',
+		);
+		assert.equal(lines.length, 4);
+		assert.ok(lines[3]!.endsWith('...'));
+	});
+});
+
 describe('renderSocialCard (offline end to end)', () => {
 	const require = createRequire(import.meta.url);
 	const fontPath = path.join(path.dirname(require.resolve('pdfjs-dist/package.json')), 'standard_fonts', 'LiberationSans-Bold.ttf');
 	const fontBytes = readFileSync(fontPath);
 	const font = fontBytes.buffer.slice(fontBytes.byteOffset, fontBytes.byteOffset + fontBytes.byteLength) as ArrayBuffer;
 	const fonts = { playfair: font, noto900: font };
+	const headline = 'Vivarium Novum founder Luigi Miraglia arrested';
+	const footerSegments = ['freedom times', 'freedomtimes.news', '07 Dec 2026'];
 
-	it('renders the card, a square preview of the safe area, and all text sits inside it', async () => {
+	it('renders a 1200x675 wide card with the classic full-width text (not a centred-square constraint)', async () => {
 		const bg = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#556677' } }).jpeg().toBuffer();
 		const out = await renderSocialCard({
-			headline: 'Vivarium Novum founder Luigi Miraglia arrested',
-			footerSegments: ['freedom times', 'freedomtimes.news', '07 Dec 2026'],
+			headline,
+			footerSegments,
 			fonts,
 			background: bg,
 			focal: { x: 0.4, y: 0.2 },
@@ -274,71 +295,52 @@ describe('renderSocialCard (offline end to end)', () => {
 		const card = await sharp(out.png).metadata();
 		assert.equal(card.width, OG_WIDTH);
 		assert.equal(card.height, OG_HEIGHT);
-		assert.ok(out.squarePreviewPng);
-		const square = await sharp(out.squarePreviewPng).metadata();
-		assert.equal(square.width, 675);
-		assert.equal(square.height, 675);
-		assert.ok(rectInside(out.measuredTextBounds, out.layout.area.textRegion, 1));
-		assert.ok(out.measuredTextBounds.left >= out.layout.area.safe.left);
-		assert.ok(out.measuredTextBounds.left + out.measuredTextBounds.width <= out.layout.area.safe.left + 675);
-		assert.equal(out.layout.headline.lines.join(' '), 'Vivarium Novum founder Luigi Miraglia arrested');
+		assert.equal(out.format, 'wide');
+		assert.deepEqual(out.titleLines, wrapTitle(headline));
+		assert.equal(out.footerText, classicFooterText(footerSegments));
 	});
 
-	it('honours a smaller configured safe size', async () => {
+	it('ignores a configured safe size: the wide card stays full-width and still renders', async () => {
 		const out = await renderSocialCard({
 			headline: 'Short headline',
 			footerSegments: ['freedom times', 'freedomtimes.news'],
 			fonts,
 			area: { safeSize: 500 },
 		});
-		assert.equal(out.layout.area.safe.width, 500);
-		assert.ok(rectInside(out.measuredTextBounds, out.layout.area.textRegion, 1));
-		assert.ok(out.squarePreviewPng);
-		assert.equal((await sharp(out.squarePreviewPng).metadata()).width, 500);
+		assert.equal(out.width, OG_WIDTH);
+		assert.equal(out.height, OG_HEIGHT);
+		assert.deepEqual(out.titleLines, ['Short headline']);
 	});
 
-	it('fails (no card, no ellipsis) when the headline cannot fit', async () => {
+	it('ellipsizes a too-long headline instead of failing the render', async () => {
 		const long = Array.from({ length: 60 }, (_, i) => `headline${i}`).join(' ');
-		await assert.rejects(
-			renderSocialCard({ headline: long, footerSegments: ['freedom times'], fonts }),
-			(e: unknown) => e instanceof OgCardLayoutError && /does not fit the safe area/.test(e.message),
-		);
+		const out = await renderSocialCard({ headline: long, footerSegments: ['freedom times'], fonts });
+		assert.equal(out.titleLines.length, 4);
+		assert.ok(out.titleLines[3]!.endsWith('...'));
+		assert.equal(out.width, OG_WIDTH);
 	});
 
-	it('renders a true 1200x1200 square card, laid out for the square, not a crop of the wide card', async () => {
+	it('renders a 1200x1200 square card that reuses the wide card’s title lines and footer', async () => {
 		const bg = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#334455' } }).jpeg().toBuffer();
-		const out = await renderSocialCard({
-			headline: 'Vivarium Novum founder arrested',
-			footerSegments: ['freedom times', 'freedomtimes.news', '07 Dec 2026'],
-			fonts,
-			background: bg,
-			format: 'square',
-		});
-		const meta = await sharp(out.png).metadata();
+		const shared = { headline, footerSegments, fonts, background: bg, focal: { x: 0.4, y: 0.2 } };
+		const wide = await renderSocialCard({ ...shared, format: 'wide' });
+		const square = await renderSocialCard({ ...shared, format: 'square' });
+		const meta = await sharp(square.png).metadata();
 		assert.equal(meta.width, SQUARE_SIZE);
 		assert.equal(meta.height, SQUARE_SIZE);
-		assert.equal(out.format, 'square');
-		assert.equal(out.squarePreviewPng, undefined);
-		assert.equal(out.layout.area.safe.width, SQUARE_SIZE);
-		assert.equal(out.layout.area.safe.left, 0);
-		assert.ok(rectInside(out.measuredTextBounds, out.layout.area.textRegion, 1));
-		assert.equal(out.layout.headline.lines.join(' '), 'Vivarium Novum founder arrested');
-		// Wider text region than the wide card's 593px inset, so type can be larger.
-		assert.ok(out.layout.area.textRegion.width > 593);
+		assert.equal(square.format, 'square');
+		assert.deepEqual(square.titleLines, wide.titleLines);
+		assert.equal(square.footerText, wide.footerText);
 	});
 });
 
-describe('optionsForFormat', () => {
-	it('square uses a 1200x1200 canvas whose safe area is the full card', () => {
-		const f = optionsForFormat('square');
-		assert.equal(f.width, 1200);
-		assert.equal(f.height, 1200);
-		assert.equal(f.area.safeSize, 1200);
-		assert.ok((f.maxFontPx ?? 0) > 72);
-	});
-	it('wide keeps 1200x675', () => {
-		const f = optionsForFormat('wide');
-		assert.equal(f.width, OG_WIDTH);
-		assert.equal(f.height, OG_HEIGHT);
+describe('optionsForFormat / canvasForFormat', () => {
+	it('square is 1200x1200 and wide is 1200x675', () => {
+		const s = optionsForFormat('square');
+		assert.equal(s.width, 1200);
+		assert.equal(s.height, 1200);
+		const w = optionsForFormat('wide');
+		assert.equal(w.width, OG_WIDTH);
+		assert.equal(w.height, OG_HEIGHT);
 	});
 });
