@@ -11,7 +11,10 @@ This document defines how Freedom Times generates social share images and favico
 
 ## Current image standards
 
-- **Post social images:** `1200x675` PNG (generator script), with all text inside a centred square safe area (see [Text safe area](#text-safe-area-square-crops)).
+- **Post social images:** two official cards from the generator script:
+  - **Wide:** `1200x675` PNG, stored as **`seo.image`**. This is `twitter:image` and the first `og:image` (X and Bluesky).
+  - **Square:** `1200x1200` PNG, laid out for the square (not a crop of the wide card), stored as **`data.seo_image_square`**. Emitted as a second `og:image` (with `og:image:width` / `height` 1200) so Reddit and WhatsApp can pick it. If the field is missing, the head falls back to the wide card only.
+  See [Text safe area](#text-safe-area-square-crops) and [Wide and square cards](#wide-and-square-cards).
 - **Homepage social image:** `1200x630` PNG (`web/public/social/homepage-og.png`).
 - **Hard size target:** each generated social image should be `<= 600KB`.
 
@@ -44,6 +47,24 @@ Notes:
 - `og:image:width` and `og:image:height` are configurable per page via `Layout` props.
 - Posts pass `ogImageWidth={1200}` and `ogImageHeight={675}`.
 
+
+## Wide and square cards
+
+Each post gets **two** official cards, generated together by `web/scripts/generate-social-images.ts` (and the offline preview script):
+
+| Card | Size | Stored as | Used for |
+|---|---|---|---|
+| Wide | 1200×675 | `seo.image` (`/_emdash/api/media/file/<storageKey>`) | `twitter:image`, first `og:image`. X and Bluesky. |
+| Square | 1200×1200, laid out for the square | `data.seo_image_square` (same path shape) | Second `og:image` (width/height 1200). Reddit, WhatsApp, iMessage. |
+
+**EmDash SEO support:** `ContentSeo` / `ContentSeoInput` expose a single `image: string | null`. There is no second SEO image column in `_emdash_seo`, and a PUT of `seo.image_square` would be stripped or rejected. The square card is therefore a posts collection field, `seo_image_square`, defined in `web/.emdash/schema-migrations/2026-12-07-posts-seo-image-square.json`. **Do not apply that migration to production from this change.** Apply it on staging only, via EmDash MCP `schema_create_field` after a Turso backup (`AGENTS.md` §2–§3), the same way as other collection-field definitions.
+
+Until the field exists, the generator still renders and uploads both PNGs, writes them to `.release/<slug>-social.png` and `.release/<slug>-social-square.png`, sets `seo.image` to the wide card, and retries the PUT without `seo_image_square` if validation rejects the unknown field (it logs a warning). The head then keeps the previous behaviour (wide only) until the field is applied and the post is regenerated.
+
+`draft:push-staging` in freedomtimes-agents already calls this generator; once the web checkout includes this change, a normal push writes both cards. `web/scripts/promote-post-staging-to-production.mjs` remaps `seo.image` and `data.seo_image_square` when promoting (re-upload to production, never copy staging media ids).
+
+`--render-only` writes both files (and the wide card's centred-crop preview) and stops before upload.
+
 ## Text safe area (square crops)
 
 Reddit (r/cults), WhatsApp and iMessage crop the wide `1200x675` card to a **centred square thumbnail**. A headline that runs the full card width loses the start and end of every line (the 22–28 Nov 2026 weekly card showed exactly this on Reddit). The generator therefore lays out **all text** (headline, brand line, date) inside a centred square, so any centred square crop shows all of it.
@@ -55,7 +76,7 @@ How it works (`web/scripts/lib/og-card.ts` = layout maths, `og-card-render.ts` =
 - **Brand/date line.** `freedom times • freedomtimes.news • <date>` stays on one line when it fits at 22 px or larger; otherwise it is split into at most two lines.
 - **Background focal point.** `--focal x,y` (fractions 0..1 or percentages, e.g. `0.42,0.2` or `42%,20%`), env `SOCIAL_CARD_FOCAL`, or the optional post field `social_card_focal` (same `"x,y"` string). The cover crop is centred on that point, then clamped to the image, so a face near the top of a tall photo stays near the top, above the text block. Default: centre. A source image the exact shape of the card (16:9) has no slack to move.
 - **Legibility.** Each text line sits on the translucent white panel as before, over a darkening gradient scrim (transparent at the top, darkest at the bottom). Strength `--scrim <0..0.9>` or `SOCIAL_CARD_SCRIM`; default `0.3`; `0` turns it off.
-- **Check (fails the run).** After layout the generator renders the text stack alone with opaque panels, measures its bounding box from the pixels and asserts it is inside the safe area. On failure it exits non-zero and nothing is uploaded. It also writes the square crop as **`.release/<slug>-social-square-preview.png`** next to `<slug>-social.png`; open it to see what Reddit/WhatsApp/iMessage will show.
+- **Check (fails the run).** After layout the generator renders the text stack alone with opaque panels, measures its bounding box from the pixels and asserts it is inside the safe area. On failure it exits non-zero and nothing is uploaded. It writes the published square card as **`.release/<slug>-social-square.png`** (1200×1200, full layout) and still writes **`.release/<slug>-social-square-preview.png`** (a centred crop of the *wide* card) to check that the wide safe area holds.
 
 Optional post fields `social_card_title` (string) and `social_card_focal` (string, `"x,y"`) are defined in `web/.emdash/schema-migrations/2026-12-07-posts-social-card-fields.json`. **The definition is not applied automatically.** Create the fields on staging via EmDash MCP `schema_create_field` after a Turso backup, as for [`SEO_STRUCTURED_DATA.md`](./SEO_STRUCTURED_DATA.md#applying-the-schema-staging-first). Until they exist the generator behaves as if they were empty and the CLI flags still work. Pipelines (for example `draft:push-staging`) can pass the flags through to the generator.
 

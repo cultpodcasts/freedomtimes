@@ -21,7 +21,9 @@ import {
 	readEntrySeoRecord,
 	resolveSocialImage,
 } from "../lib/content/contentEntry";
+import { readSquareSocialImageSrc } from "../lib/content/socialImage";
 import { storedHeroImageAlt } from "../lib/content/heroImage";
+import { OG_SQUARE_HEIGHT, OG_SQUARE_WIDTH, OG_WIDE_HEIGHT, OG_WIDE_WIDTH } from "../lib/seo/og-images";
 import { createRenderLookupBudget } from "../lib/content/renderLookup";
 import { SITE_DISPLAY_NAME } from "../lib/site-brand";
 import { notificationsEnabled } from "../lib/notifications-availability-server";
@@ -115,6 +117,8 @@ const socialImage = await resolveSocialImage(entry.data, seoRecord, {
 	lookup: { budget: renderLookupBudget },
 });
 const socialImageSrc = socialImage.src;
+// Companion square card (`data.seo_image_square`). Missing = only the wide seo.image is emitted.
+const socialImageSquareSrc = readSquareSocialImageSrc(entry.data as Record<string, unknown>);
 // EmDash PortableText merges: defaults < plugin-embeds < user overrides.
 // - image: FT ImageWithLink (figcaption + open full media in new tab)
 // - link: EmDash defaults
@@ -221,9 +225,12 @@ const showNotificationsCallout = await notificationsEnabled();
 	jsonLd={jsonLd}
 	ogType="article"
 	ogImage={socialImageSrc ?? null}
-	ogImageWidth={1200}
-	ogImageHeight={675}
+	ogImageWidth={OG_WIDE_WIDTH}
+	ogImageHeight={OG_WIDE_HEIGHT}
 	ogImageAlt={ogImageAlt}
+	ogImageSquare={socialImageSquareSrc}
+	ogImageSquareWidth={OG_SQUARE_WIDTH}
+	ogImageSquareHeight={OG_SQUARE_HEIGHT}
 	publishedTime={publishedAt}
 	modifiedTime={updatedAt}
 	author={primaryByline}

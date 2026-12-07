@@ -25,7 +25,9 @@ import {
 	computeCoverCrop,
 	layoutCard,
 	opaqueBounds,
+	optionsForFormat,
 	scrimGradient,
+	type CardFormat,
 	type CardLayout,
 	type Point,
 	type Rect,
@@ -192,21 +194,25 @@ export function buildTextStackNode(layout: CardLayout, colors: StackColors) {
 	};
 }
 
-function canvasNode(children: unknown[]) {
+function canvasNode(children: unknown[], width: number, height: number, background = '#ffffff') {
 	return {
 		type: 'div',
 		props: {
 			style: {
 				display: 'flex',
 				position: 'relative',
-				width: `${OG_WIDTH}px`,
-				height: `${OG_HEIGHT}px`,
-				background: '#ffffff',
+				width: `${width}px`,
+				height: `${height}px`,
+				background,
 				overflow: 'hidden',
 			},
 			children: children.filter(Boolean),
 		},
 	};
+}
+
+function canvasNodeTransparent(children: unknown[], width: number, height: number) {
+	return canvasNode(children, width, height, 'transparent');
 }
 
 /**
@@ -216,12 +222,14 @@ function canvasNode(children: unknown[]) {
 export async function prepareBackground(
 	input: Buffer,
 	focal: Point = DEFAULT_FOCAL,
+	outWidth = OG_WIDTH,
+	outHeight = OG_HEIGHT,
 ): Promise<{ buffer: Buffer; mimeType: string }> {
 	const { data, info } = await sharp(input).rotate().toBuffer({ resolveWithObject: true });
-	const crop = computeCoverCrop(info.width, info.height, OG_WIDTH, OG_HEIGHT, focal);
+	const crop = computeCoverCrop(info.width, info.height, outWidth, outHeight, focal);
 	const prepared = await sharp(data)
-		.extract(crop)
-		.resize(OG_WIDTH, OG_HEIGHT, { fit: 'fill' })
+		.extract({ left: crop.left, top: crop.top, width: crop.width, height: crop.height })
+		.resize(outWidth, outHeight, { fit: 'fill' })
 		.jpeg({ quality: 85, mozjpeg: true })
 		.toBuffer();
 	return { buffer: prepared, mimeType: 'image/jpeg' };
@@ -237,13 +245,21 @@ export type RenderCardInput = {
 	focal?: Point;
 	scrimOpacity?: number;
 	area?: SafeAreaOptions;
+	/** `wide` (default, 1200x675) or `square` (1200x1200, laid out for the square, not a crop). */
+	format?: CardFormat;
 };
 
 export type RenderedCard = {
-	/** Full 1200x675 card (unoptimised PNG). */
+	/** Full card (unoptimised PNG) at `width` x `height`. */
 	png: Buffer;
-	/** Centred square crop (the safe area) as a PNG, i.e. what Reddit/WhatsApp/iMessage show. */
-	squarePreviewPng: Buffer;
+	width: number;
+	height: number;
+	format: CardFormat;
+	/**
+	 * Wide card only: centred-square crop of the wide canvas, for checking the safe-area layout.
+	 * Not a published asset. On a square card this is omitted (the card itself is the square).
+	 */
+	squarePreviewPng?: Buffer;
 	layout: CardLayout;
 	/** Rendered bounds of the text stack, measured from pixels. */
 	measuredTextBounds: Rect;
@@ -256,6 +272,9 @@ export const FOOTER_SEPARATOR = ' \u2022 ';
  * and asserts it sits inside the safe area. Throws `OgCardLayoutError` on any failure.
  */
 export async function renderSocialCard(input: RenderCardInput): Promise<RenderedCard> {
+	const format: CardFormat = input.format ?? 'wide';
+	const fmt = optionsForFormat(format, input.area ?? {});
+	const { width, height, area, maxFontPx } = fmt;
 	const measurer = createSatoriMeasurer(input.fonts);
 	await measurer.prime([input.headline, ...input.footerSegments, input.footerSegments.join(FOOTER_SEPARATOR)]);
 	const layout = layoutCard({
@@ -264,15 +283,16 @@ export async function renderSocialCard(input: RenderCardInput): Promise<Rendered
 		footerSeparator: FOOTER_SEPARATOR,
 		measureHeadline: measurer.measure,
 		measureFooter: measurer.measure,
-		area: input.area,
+		area,
+		maxFontPx,
 	});
 
 	// Measure what is actually rendered: text stack only, opaque panels, transparent canvas.
 	const probe = await renderPixels(
-		canvasNodeTransparent([buildTextStackNode(layout, { panel: '#ff0000', text: '#000000' })]),
+		canvasNodeTransparent([buildTextStackNode(layout, { panel: '#ff0000', text: '#000000' })], width, height),
 		input.fonts,
-		OG_WIDTH,
-		OG_HEIGHT,
+		width,
+		height,
 	);
 	const measured = opaqueBounds(probe.rgba, probe.width, probe.height);
 	if (!measured) throw new OgCardLayoutError('Rendered card has no text');
@@ -280,7 +300,12 @@ export async function renderSocialCard(input: RenderCardInput): Promise<Rendered
 
 	let bgNode: unknown = null;
 	if (input.background) {
-		const { buffer, mimeType } = await prepareBackground(input.background, input.focal ?? DEFAULT_FOCAL);
+		const { buffer, mimeType } = await prepareBackground(
+			input.background,
+			input.focal ?? DEFAULT_FOCAL,
+			width,
+			height,
+		);
 		bgNode = {
 			type: 'div',
 			props: {
@@ -288,8 +313,8 @@ export async function renderSocialCard(input: RenderCardInput): Promise<Rendered
 					position: 'absolute',
 					left: 0,
 					top: 0,
-					width: `${OG_WIDTH}px`,
-					height: `${OG_HEIGHT}px`,
+					width: `${width}px`,
+					height: `${height}px`,
 					backgroundImage: `url('data:${mimeType};base64,${buffer.toString('base64')}')`,
 					backgroundSize: 'cover',
 					backgroundPosition: 'center',
@@ -302,31 +327,27 @@ export async function renderSocialCard(input: RenderCardInput): Promise<Rendered
 		? {
 			type: 'div',
 			props: {
-				style: { position: 'absolute', left: 0, top: 0, width: `${OG_WIDTH}px`, height: `${OG_HEIGHT}px`, backgroundImage: gradient },
+				style: { position: 'absolute', left: 0, top: 0, width: `${width}px`, height: `${height}px`, backgroundImage: gradient },
 			},
 		}
 		: null;
 
 	const card = await renderPixels(
-		canvasNode([bgNode, scrimNode, buildTextStackNode(layout, { panel: TITLE_PANEL_BG, text: '#000000' })]),
+		canvasNode([bgNode, scrimNode, buildTextStackNode(layout, { panel: TITLE_PANEL_BG, text: '#000000' })], width, height),
 		input.fonts,
-		OG_WIDTH,
-		OG_HEIGHT,
+		width,
+		height,
 	);
 	const png = Buffer.from(card.rendered.asPng());
-	const { safe } = layout.area;
-	const squarePreviewPng = await sharp(png).extract(safe).png().toBuffer();
-	return { png, squarePreviewPng, layout, measuredTextBounds: measured };
-}
-
-function canvasNodeTransparent(children: unknown[]) {
-	return {
-		type: 'div',
-		props: {
-			style: { display: 'flex', position: 'relative', width: `${OG_WIDTH}px`, height: `${OG_HEIGHT}px`, overflow: 'hidden' },
-			children,
-		},
-	};
+	let squarePreviewPng: Buffer | undefined;
+	if (format === 'wide') {
+		const { safe } = layout.area;
+		squarePreviewPng = await sharp(png)
+			.extract({ left: safe.left, top: safe.top, width: safe.width, height: safe.height })
+			.png()
+			.toBuffer();
+	}
+	return { png, width, height, format, squarePreviewPng, layout, measuredTextBounds: measured };
 }
 
 /** Playfair Display 900 + Noto Sans 900 (fallback glyphs) from Google Fonts, as TTF for Satori. */

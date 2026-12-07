@@ -283,6 +283,23 @@ async function remapSeoImageString(stagingUrl, prodUrl, prodToken, payloadSeo, c
 	payloadSeo.image = prodPath;
 }
 
+async function remapSeoImageSquareField(stagingUrl, prodUrl, prodToken, payloadData, cache) {
+	const img = payloadData?.seo_image_square;
+	if (typeof img !== "string") return;
+	const sk = storageKeyFromMediaPath(img);
+	if (!sk) return;
+	const { prodPath } = await ensureProdMediaFile(
+		stagingUrl,
+		prodUrl,
+		prodToken,
+		sk,
+		"promoted-og-square.png",
+		"",
+		cache,
+	);
+	payloadData.seo_image_square = prodPath;
+}
+
 async function main() {
 	const rawArgs = process.argv.slice(2);
 	if (!rawArgs.includes(PRODUCTION_FLAG)) {
@@ -437,8 +454,11 @@ async function main() {
 	// 2e) Inline Portable Text images (staging /file/ paths → production uploads)
 	await remapPortableTextMedia(stagingUrl, prodUrl, prodToken, payloadData.content, mediaCache);
 
-	// 2f) seo.image as admin file path string (not MediaReference object)
+	// 2f) seo.image (wide card) as admin file path string (not MediaReference object)
 	await remapSeoImageString(stagingUrl, prodUrl, prodToken, payloadSeo, mediaCache);
+
+	// 2g) Companion square SEO card (`data.seo_image_square`). EmDash seo.image is a single string.
+	await remapSeoImageSquareField(stagingUrl, prodUrl, prodToken, payloadData, mediaCache);
 
 	writeFileSync(dataPath, JSON.stringify(payloadData), "utf8");
 

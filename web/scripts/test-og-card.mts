@@ -15,7 +15,9 @@ import {
 	HEADLINE_MIN_FONT_PX,
 	OG_HEIGHT,
 	OG_WIDTH,
+	SQUARE_SIZE,
 	OgCardLayoutError,
+	optionsForFormat,
 	assertBoxesInside,
 	computeCoverCrop,
 	computeSafeArea,
@@ -272,6 +274,7 @@ describe('renderSocialCard (offline end to end)', () => {
 		const card = await sharp(out.png).metadata();
 		assert.equal(card.width, OG_WIDTH);
 		assert.equal(card.height, OG_HEIGHT);
+		assert.ok(out.squarePreviewPng);
 		const square = await sharp(out.squarePreviewPng).metadata();
 		assert.equal(square.width, 675);
 		assert.equal(square.height, 675);
@@ -290,6 +293,7 @@ describe('renderSocialCard (offline end to end)', () => {
 		});
 		assert.equal(out.layout.area.safe.width, 500);
 		assert.ok(rectInside(out.measuredTextBounds, out.layout.area.textRegion, 1));
+		assert.ok(out.squarePreviewPng);
 		assert.equal((await sharp(out.squarePreviewPng).metadata()).width, 500);
 	});
 
@@ -299,5 +303,42 @@ describe('renderSocialCard (offline end to end)', () => {
 			renderSocialCard({ headline: long, footerSegments: ['freedom times'], fonts }),
 			(e: unknown) => e instanceof OgCardLayoutError && /does not fit the safe area/.test(e.message),
 		);
+	});
+
+	it('renders a true 1200x1200 square card, laid out for the square, not a crop of the wide card', async () => {
+		const bg = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#334455' } }).jpeg().toBuffer();
+		const out = await renderSocialCard({
+			headline: 'Vivarium Novum founder arrested',
+			footerSegments: ['freedom times', 'freedomtimes.news', '07 Dec 2026'],
+			fonts,
+			background: bg,
+			format: 'square',
+		});
+		const meta = await sharp(out.png).metadata();
+		assert.equal(meta.width, SQUARE_SIZE);
+		assert.equal(meta.height, SQUARE_SIZE);
+		assert.equal(out.format, 'square');
+		assert.equal(out.squarePreviewPng, undefined);
+		assert.equal(out.layout.area.safe.width, SQUARE_SIZE);
+		assert.equal(out.layout.area.safe.left, 0);
+		assert.ok(rectInside(out.measuredTextBounds, out.layout.area.textRegion, 1));
+		assert.equal(out.layout.headline.lines.join(' '), 'Vivarium Novum founder arrested');
+		// Wider text region than the wide card's 593px inset, so type can be larger.
+		assert.ok(out.layout.area.textRegion.width > 593);
+	});
+});
+
+describe('optionsForFormat', () => {
+	it('square uses a 1200x1200 canvas whose safe area is the full card', () => {
+		const f = optionsForFormat('square');
+		assert.equal(f.width, 1200);
+		assert.equal(f.height, 1200);
+		assert.equal(f.area.safeSize, 1200);
+		assert.ok((f.maxFontPx ?? 0) > 72);
+	});
+	it('wide keeps 1200x675', () => {
+		const f = optionsForFormat('wide');
+		assert.equal(f.width, OG_WIDTH);
+		assert.equal(f.height, OG_HEIGHT);
 	});
 });

@@ -25,6 +25,7 @@
  * the first timeout the remaining lookups are skipped and the resolver falls back to the hero, so a
  * hung Turso costs one timeout per resolve call, not one per lookup.
  */
+import { SEO_IMAGE_SQUARE_FIELD } from '../seo/og-images';
 import { normalizeToPublicMediaFilePath } from './mediaFileUrl';
 import { asMediaRecord, readMediaValueSrc as readFeaturedImageSrc, readNonBlankString } from './mediaValue';
 import {
@@ -289,4 +290,16 @@ export async function resolveSocialImageSrcWith(
 	options?: ResolveSocialImageSrcOptions,
 ): Promise<string | null> {
 	return (await resolveSocialImageWith(createClient, data, seo, options)).src;
+}
+
+
+/**
+ * Square SEO card from `data.seo_image_square` (file path or media reference). Sync, no Turso.
+ * Returns null when the field is missing — the head then emits only the wide `seo.image`.
+ */
+export function readSquareSocialImageSrc(data: Record<string, unknown> | null | undefined): string | null {
+	if (!data) return null;
+	return readFeaturedImageSrc(data[SEO_IMAGE_SQUARE_FIELD])
+		?? readFeaturedImageSrc(data.seoImageSquare)
+		?? null;
 }

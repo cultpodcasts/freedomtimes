@@ -44,7 +44,7 @@ Hero caption comes from the same rendered field as the hero `src` / alt
 ([#135](https://github.com/cultpodcasts/freedomtimes/issues/135)).
 
 `og:image:alt` / `twitter:image:alt` are the social title when the post has its own social image
-(`seo.image` / `social_image`). When that image is missing, `og:image` falls back to the hero, and
+(`seo.image` / `social_image`, the wide 1200×675 card). When a square card is stored on `seo_image_square`, the head also emits it as a second `og:image` (1200×1200) after the wide one; `twitter:image` stays the wide card. When the wide image is missing, `og:image` falls back to the hero, and
 the alt is the hero's stored alt. The generic `"<title> featured image"` is not used; the social
 title stays in that case
 ([#132](https://github.com/cultpodcasts/freedomtimes/issues/132)).

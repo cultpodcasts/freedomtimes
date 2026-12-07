@@ -3,7 +3,7 @@ import path from 'path';
 import sharp from 'sharp';
 
 import { SITE_DISPLAY_NAME } from '../src/lib/site-brand';
-import { OgCardLayoutError, parseFocalPoint, type Point, type SafeAreaOptions } from './lib/og-card.ts';
+import { OgCardLayoutError, parseFocalPoint, type CardFormat, type Point, type SafeAreaOptions } from './lib/og-card.ts';
 import {
 	loadCardFonts,
 	renderSocialCard,
@@ -14,6 +14,7 @@ import {
 	formatCardDate,
 	normalizeCardText,
 } from './lib/og-card-cli.ts';
+import { SEO_IMAGE_SQUARE_FIELD } from '../src/lib/seo/og-images';
 import {
 	readEmDashPublishedAt,
 	readEmDashUpdatedAt,
@@ -263,11 +264,13 @@ async function collectReferencedMediaIdsFromAllPosts(
 				addIdsFromImageField(keep, data.featured_image);
 				addIdsFromImageField(keep, data.cover_image);
 				addIdsFromImageField(keep, data.social_image);
+				addIdsFromImageField(keep, data[SEO_IMAGE_SQUARE_FIELD]);
 			}
 			const liveData = rec.liveData as Record<string, unknown> | undefined;
 			if (liveData) {
 				addIdsFromImageField(keep, liveData.featured_image);
 				addIdsFromImageField(keep, liveData.social_image);
+				addIdsFromImageField(keep, liveData[SEO_IMAGE_SQUARE_FIELD]);
 			}
 		} catch {
 			/* skip */
@@ -300,7 +303,7 @@ async function deleteUnreferencedSocialCardPngs(
 			examined++;
 			const id = typeof it.id === 'string' ? it.id : '';
 			const fn = typeof it.filename === 'string' ? it.filename : '';
-			if (!id || !fn.endsWith('-social.png')) continue;
+			if (!id || !(fn.endsWith('-social.png') || fn.endsWith('-social-square.png'))) continue;
 			if (keepIds.has(id)) continue;
 			await emdashMcpToolsCall(apiUrl, token, 'media_delete', { id });
 			deleted++;
@@ -837,100 +840,149 @@ async function generateSocialImageForSlug(
 		}
 	}
 
-	console.log(`Generating layout with Satori (headline: "${cardHeadline}")...`);
-	let rendered;
-	try {
-		rendered = await renderSocialCard({
-			headline: cardHeadline,
-			footerSegments: [SITE_DISPLAY_NAME, 'freedomtimes.news', ...(dateText ? [dateText] : [])],
-			fonts,
-			background,
-			focal,
-			scrimOpacity: options.scrimOpacity,
-			area: options.area,
-		});
-	} catch (e) {
-		if (e instanceof OgCardLayoutError) {
-			throw new Error(`Social card for ${slug}: ${e.message}`);
-		}
-		throw e;
-	}
-	const { headline: headlineFit, footer: footerFit, area: cardArea } = rendered.layout;
-	console.log(
-		`Card layout: headline ${headlineFit.fontSizePx}px x ${headlineFit.lines.length} line(s), footer ${footerFit.fontSizePx}px; `
-		+ `safe area x ${cardArea.safe.left}..${cardArea.safe.left + cardArea.safe.width}, `
-		+ `text bounds x ${rendered.measuredTextBounds.left}..${rendered.measuredTextBounds.left + rendered.measuredTextBounds.width} (inside safe area: OK)`,
-	);
+	const footerSegments = [SITE_DISPLAY_NAME, 'freedomtimes.news', ...(dateText ? [dateText] : [])];
+	const cardInput = {
+		headline: cardHeadline,
+		footerSegments,
+		fonts,
+		background,
+		focal,
+		scrimOpacity: options.scrimOpacity,
+		area: options.area,
+	};
 
-	const pngDataRaw = rendered.png;
-	const pngData = await optimizePngUnderLimit(pngDataRaw);
-	const outPath = path.join(process.cwd(), '.release', `${slug}-social.png`);
-	await fs.mkdir(path.dirname(outPath), { recursive: true });
-	await fs.writeFile(outPath, pngData);
-	const pngBytes = pngData.byteLength;
-	if (pngBytes > MAX_SOCIAL_IMAGE_BYTES) {
-		throw new Error(
-			`Social image is ${pngBytes} bytes after optimization; must be <= ${MAX_SOCIAL_IMAGE_BYTES}.`,
+	async function renderOne(format: CardFormat) {
+		console.log(`Generating ${format} card with Satori (headline: "${cardHeadline}")...`);
+		try {
+			return await renderSocialCard({ ...cardInput, format });
+		} catch (e) {
+			if (e instanceof OgCardLayoutError) {
+				throw new Error(`Social card (${format}) for ${slug}: ${e.message}`);
+			}
+			throw e;
+		}
+	}
+
+	const wide = await renderOne('wide');
+	const square = await renderOne('square');
+
+	function logLayout(label: string, rendered: typeof wide) {
+		const { headline: headlineFit, footer: footerFit, area: cardArea } = rendered.layout;
+		console.log(
+			`${label}: ${rendered.width}x${rendered.height}, headline ${headlineFit.fontSizePx}px x ${headlineFit.lines.length} line(s), footer ${footerFit.fontSizePx}px; `
+			+ `safe area x ${cardArea.safe.left}..${cardArea.safe.left + cardArea.safe.width}, `
+			+ `text bounds x ${rendered.measuredTextBounds.left}..${rendered.measuredTextBounds.left + rendered.measuredTextBounds.width} (inside safe area: OK)`,
 		);
 	}
-	console.log(`Saved PNG to ${outPath} (${pngBytes} bytes)`);
-	const squarePreviewPath = path.join(path.dirname(outPath), `${slug}-social-square-preview.png`);
-	await fs.writeFile(squarePreviewPath, rendered.squarePreviewPng);
-	console.log(`Saved centred-square crop preview to ${squarePreviewPath}`);
+	logLayout('Wide card', wide);
+	logLayout('Square card', square);
+
+	async function writeOptimized(raw: Buffer, filename: string): Promise<string> {
+		const pngData = await optimizePngUnderLimit(raw);
+		const outPath = path.join(process.cwd(), '.release', filename);
+		await fs.mkdir(path.dirname(outPath), { recursive: true });
+		await fs.writeFile(outPath, pngData);
+		const pngBytes = pngData.byteLength;
+		if (pngBytes > MAX_SOCIAL_IMAGE_BYTES) {
+			throw new Error(
+				`Social image ${filename} is ${pngBytes} bytes after optimization; must be <= ${MAX_SOCIAL_IMAGE_BYTES}.`,
+			);
+		}
+		console.log(`Saved PNG to ${outPath} (${pngBytes} bytes)`);
+		return outPath;
+	}
+
+	const outPath = await writeOptimized(wide.png, `${slug}-social.png`);
+	const squarePath = await writeOptimized(square.png, `${slug}-social-square.png`);
+	if (wide.squarePreviewPng) {
+		const squarePreviewPath = path.join(process.cwd(), '.release', `${slug}-social-square-preview.png`);
+		await fs.writeFile(squarePreviewPath, wide.squarePreviewPng);
+		console.log(`Saved centred-square crop preview of the wide card to ${squarePreviewPath}`);
+	}
 
 	if (options.renderOnly) {
 		console.log('--render-only: skipping upload, PUT and publish.');
 		return;
 	}
 
-	console.log(`Uploading to EmDash...`);
+	console.log(`Uploading wide and square cards to EmDash...`);
 	const uploadResult = await uploadMedia(outPath, `${normalizedTitle} share preview`, apiUrl, apiToken);
-	console.log("Upload result:", uploadResult);
+	const uploadSquare = await uploadMedia(squarePath, `${normalizedTitle} square share preview`, apiUrl, apiToken);
+	console.log("Upload result (wide):", uploadResult);
+	console.log("Upload result (square):", uploadSquare);
 
 	console.log("featured_image is:", JSON.stringify(data.featured_image, null, 2));
 
-	console.log(`Updating post ${slug} (REST PUT seo.image)...`);
-	const uploaded = uploadResult.data.item as Record<string, unknown>;
-	if (!readString(uploaded.id as string)) {
-		throw new Error('Upload response missing id; cannot set seo.image');
+	function pathFromUpload(upload: { data?: { item?: Record<string, unknown> } }, label: string): { id: string; path: string } {
+		const uploaded = upload.data?.item as Record<string, unknown> | undefined;
+		if (!uploaded || !readString(uploaded.id as string)) {
+			throw new Error(`Upload response missing id; cannot set ${label}`);
+		}
+		const uploadedNorm = normalizeMediaRowForSeoJson(uploaded);
+		if (!readString(uploadedNorm.storageKey as string)) {
+			throw new Error(
+				`Upload response missing storage_key/storageKey; cannot set ${label} admin file path.`,
+			);
+		}
+		return { id: readString(uploaded.id as string)!, path: seoImageFieldValueFromNormalizedRow(uploadedNorm) };
 	}
-	const uploadedNorm = normalizeMediaRowForSeoJson(uploaded);
-	if (!readString(uploadedNorm.storageKey as string)) {
-		throw new Error(
-			'Upload response missing storage_key/storageKey; cannot set seo.image admin file path.',
-		);
-	}
+
+	const wideRef = pathFromUpload(uploadResult, 'seo.image');
+	const squareRef = pathFromUpload(uploadSquare, `data.${SEO_IMAGE_SQUARE_FIELD}`);
 
 	const { item: latest, _rev } = await emdashContentGetRest(apiUrl, apiToken, slug);
 	const existingSeo = latest.seo;
-	/** **`ContentSeoInput.image`** is a string. EmDash admin shows OG preview when it is the same `/file/…` path as for inline media, not JSON MediaReference. */
-	const seoPayload = {
+	/** **`ContentSeoInput.image`** is a single string (the wide card). EmDash has no second SEO image column; the square card is `data.seo_image_square`. */
+	const seoPayload: Record<string, unknown> = {
 		...(typeof existingSeo === 'object' && existingSeo !== null ? { ...(existingSeo as Record<string, unknown>) } : {}),
-		image: seoImageFieldValueFromNormalizedRow(uploadedNorm),
+		image: wideRef.path,
 	};
 
-	const putBody: Record<string, unknown> = {
-		seo: seoPayload,
-		_rev,
+	const dataPayload: Record<string, unknown> = {
+		[SEO_IMAGE_SQUARE_FIELD]: squareRef.path,
 	};
 	if (!options.omitSocialImageClear) {
-		putBody.data = { social_image: null };
+		dataPayload.social_image = null;
 	}
 
-	console.log('REST content PUT (partial data + seo.image)...');
+	console.log(`REST content PUT (seo.image wide + data.${SEO_IMAGE_SQUARE_FIELD} square)...`);
+	async function putWith(dataFields: Record<string, unknown> | null, rev: string) {
+		const body: Record<string, unknown> = { seo: seoPayload, _rev: rev };
+		if (dataFields && Object.keys(dataFields).length > 0) body.data = dataFields;
+		await emdashContentPutRest(apiUrl, apiToken, slug, body);
+	}
+
 	try {
-		await emdashContentPutRest(apiUrl, apiToken, slug, putBody);
+		await putWith(dataPayload, _rev);
 	} catch (e) {
 		const msg = e instanceof Error ? e.message : String(e);
-		if (
-			!options.omitSocialImageClear
-			&& /social_image|Unknown field|unknown field|VALIDATION_ERROR/i.test(msg)
-		) {
-			console.warn('Retrying PUT without data.social_image (field may be removed from schema)...');
-			const { _rev: rev2 } = await emdashContentGetRest(apiUrl, apiToken, slug);
-			await emdashContentPutRest(apiUrl, apiToken, slug, { seo: seoPayload, _rev: rev2 });
-		} else {
+		if (!/social_image|seo_image_square|Unknown field|unknown field|VALIDATION_ERROR/i.test(msg)) {
 			throw e;
+		}
+		// Retry without unknown collection fields (social_image may already be gone; seo_image_square may not be applied yet).
+		const { _rev: rev2 } = await emdashContentGetRest(apiUrl, apiToken, slug);
+		const withoutSocial = { [SEO_IMAGE_SQUARE_FIELD]: squareRef.path };
+		try {
+			console.warn('Retrying PUT without data.social_image (field may be removed from schema)...');
+			await putWith(withoutSocial, rev2);
+		} catch (e2) {
+			const msg2 = e2 instanceof Error ? e2.message : String(e2);
+			if (!/seo_image_square|Unknown field|unknown field|VALIDATION_ERROR/i.test(msg2)) {
+				throw e2;
+			}
+			console.warn(
+				`Retrying PUT without data.${SEO_IMAGE_SQUARE_FIELD} (apply schema migration 2026-12-07-posts-seo-image-square on staging first; square media was still uploaded as ${squareRef.path}).`,
+			);
+			const { _rev: rev3 } = await emdashContentGetRest(apiUrl, apiToken, slug);
+			const fallback = options.omitSocialImageClear ? null : { social_image: null };
+			try {
+				await putWith(fallback, rev3);
+			} catch (e3) {
+				const msg3 = e3 instanceof Error ? e3.message : String(e3);
+				if (!/social_image|Unknown field|unknown field|VALIDATION_ERROR/i.test(msg3)) throw e3;
+				const { _rev: rev4 } = await emdashContentGetRest(apiUrl, apiToken, slug);
+				await putWith(null, rev4);
+			}
 		}
 	}
 	console.log('REST content PUT completed');

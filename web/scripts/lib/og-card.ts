@@ -12,8 +12,12 @@
 
 export const OG_WIDTH = 1200;
 export const OG_HEIGHT = 675;
+/** Published square card (Reddit, WhatsApp, iMessage). A full layout, not a crop of the wide card. */
+export const SQUARE_SIZE = 1200;
 
-/** Side of the centred square that every text box must stay inside (px). */
+export type CardFormat = 'wide' | 'square';
+
+/** Side of the centred square that every text box must stay inside (px) on the wide card. */
 export const DEFAULT_SAFE_SIZE = 675;
 /** Inner margin inside the safe square, as a share of its side (6% of 675 is about 40px). */
 export const DEFAULT_SAFE_MARGIN_RATIO = 0.06;
@@ -119,6 +123,41 @@ export function computeSafeArea(options: SafeAreaOptions = {}): SafeArea {
 	};
 	return { safe, textRegion, anchorBottom: textRegion.top + textRegion.height - bottomReservePx, marginPx };
 }
+
+/** Largest headline size on the square card, which has a much wider text region than the wide card. */
+export const HEADLINE_MAX_FONT_SQUARE_PX = 96;
+/** Bottom clearance on the square card (no X/Twitter title strip). */
+export const SQUARE_BOTTOM_RESERVE_PX = 24;
+
+/** Canvas size and default safe-area options for a wide or square card. */
+export function optionsForFormat(format: CardFormat, overrides: SafeAreaOptions = {}): {
+	width: number;
+	height: number;
+	area: SafeAreaOptions;
+	maxFontPx: number;
+} {
+	if (format === 'square') {
+		return {
+			width: SQUARE_SIZE,
+			height: SQUARE_SIZE,
+			area: {
+				...overrides,
+				width: SQUARE_SIZE,
+				height: SQUARE_SIZE,
+				safeSize: overrides.safeSize ?? SQUARE_SIZE,
+				bottomReservePx: overrides.bottomReservePx ?? SQUARE_BOTTOM_RESERVE_PX,
+			},
+			maxFontPx: HEADLINE_MAX_FONT_SQUARE_PX,
+		};
+	}
+	return {
+		width: OG_WIDTH,
+		height: OG_HEIGHT,
+		area: { width: OG_WIDTH, height: OG_HEIGHT, ...overrides },
+		maxFontPx: HEADLINE_MAX_FONT_PX,
+	};
+}
+
 
 /** `true` when `inner` sits wholly inside `outer` (with an optional tolerance in px). */
 export function rectInside(inner: Rect, outer: Rect, tolerancePx = 0): boolean {
@@ -410,6 +449,8 @@ export type LayoutCardInput = {
 	measureHeadline: TextMeasure;
 	measureFooter: TextMeasure;
 	area?: SafeAreaOptions;
+	/** Override the default max headline size (the square card uses a larger default). */
+	maxFontPx?: number;
 };
 
 /** Full text layout: footer first (it is small), then the headline gets the remaining height. */
@@ -420,6 +461,7 @@ export function layoutCard(input: LayoutCardInput): CardLayout {
 	const headline = fitHeadline(input.headline, input.measureHeadline, {
 		maxWidthPx: area.textRegion.width,
 		maxHeightPx: availableHeight - footer.blockHeightPx - FOOTER_TOP_GAP_PX,
+		...(input.maxFontPx !== undefined ? { maxFontPx: input.maxFontPx } : {}),
 	});
 	const stackHeightPx = headline.blockHeightPx + FOOTER_TOP_GAP_PX + footer.blockHeightPx;
 	return { area, headline, footer, stackHeightPx, stackTopPx: area.anchorBottom - stackHeightPx };
