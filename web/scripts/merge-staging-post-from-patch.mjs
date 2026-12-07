@@ -113,13 +113,24 @@ async function main() {
 	const tmpFile = join(tmpDir, `merge-push-${collection}-${slug}-data.json`);
 	writeFileSync(tmpFile, JSON.stringify(mergedData), "utf8");
 
-	await emdashMcpToolsCall(baseUrl, token, "content_update", {
+	const updated = await emdashMcpToolsCall(baseUrl, token, "content_update", {
 		collection,
 		id: slug,
 		data: mergedData,
 		_rev: String(rev),
 	});
-	await emdashMcpToolsCall(baseUrl, token, "content_publish", { collection, id: slug });
+	// content_publish requires the _rev content_update returned; fall back to a fresh content_get.
+	let publishRev = updated?._rev ?? updated?.item?._rev;
+	if (!publishRev) {
+		const fresh = await emdashMcpContentGet(baseUrl, token, { collection, id: slug });
+		publishRev = fresh._rev;
+	}
+	if (!publishRev) throw new Error("Could not resolve _rev for content_publish");
+	await emdashMcpToolsCall(baseUrl, token, "content_publish", {
+		collection,
+		id: slug,
+		_rev: String(publishRev),
+	});
 
 	console.log(JSON.stringify({ ok: true, baseUrl, collection, slug, patchPath }, null, 2));
 }
