@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { emdashMcpContentGet, emdashMcpToolsCall } from "./emdash-mcp-client.mjs";
+import { resolvePublishRev } from "./lib/promote-content-helpers.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const webDir = join(__dirname, "..");
@@ -120,16 +121,13 @@ async function main() {
 		_rev: String(rev),
 	});
 	// content_publish requires the _rev content_update returned; fall back to a fresh content_get.
-	let publishRev = updated?._rev ?? updated?.item?._rev;
-	if (!publishRev) {
-		const fresh = await emdashMcpContentGet(baseUrl, token, { collection, id: slug });
-		publishRev = fresh._rev;
-	}
-	if (!publishRev) throw new Error("Could not resolve _rev for content_publish");
+	const publishRev = await resolvePublishRev(updated, () =>
+		emdashMcpContentGet(baseUrl, token, { collection, id: slug }),
+	);
 	await emdashMcpToolsCall(baseUrl, token, "content_publish", {
 		collection,
 		id: slug,
-		_rev: String(publishRev),
+		_rev: publishRev,
 	});
 
 	console.log(JSON.stringify({ ok: true, baseUrl, collection, slug, patchPath }, null, 2));

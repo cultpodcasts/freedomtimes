@@ -15,6 +15,7 @@ import {
 	normalizeCardText,
 } from './lib/og-card-cli.ts';
 import { SEO_IMAGE_SQUARE_FIELD } from '../src/lib/seo/og-images';
+import { isUnknownFieldError } from './lib/unknown-field-error';
 import {
 	readEmDashPublishedAt,
 	readEmDashUpdatedAt,
@@ -943,42 +944,50 @@ async function generateSocialImageForSlug(
 		await emdashContentPutRest(apiUrl, apiToken, slug, body);
 	}
 
-	try {
-		await putWith(dataPayload, _rev);
-	} catch (e) {
-		const msg = e instanceof Error ? e.message : String(e);
-		if (!/social_image|seo_image_square|Unknown field|unknown field|VALIDATION_ERROR/i.test(msg)) {
-			throw e;
-		}
-		// Retry without unknown collection fields (social_image may already be gone; seo_image_square may not be applied yet).
-		const { _rev: rev2 } = await emdashContentGetRest(apiUrl, apiToken, slug);
-		const withoutSocial = { [SEO_IMAGE_SQUARE_FIELD]: squareRef.path };
+	// Retry only on an explicit "unknown field" error for a field we are sending, dropping that one field.
+	// Any other failure (including a generic VALIDATION_ERROR) is a real problem and is rethrown.
+	const fields: Record<string, unknown> = { ...dataPayload };
+	let squareDropped = false;
+	let rev: string = _rev;
+	for (;;) {
 		try {
-			console.warn('Retrying PUT without data.social_image (field may be removed from schema)...');
-			await putWith(withoutSocial, rev2);
-		} catch (e2) {
-			const msg2 = e2 instanceof Error ? e2.message : String(e2);
-			if (!/seo_image_square|Unknown field|unknown field|VALIDATION_ERROR/i.test(msg2)) {
-				throw e2;
+			await putWith(fields, rev);
+			break;
+		} catch (e) {
+			const msg = e instanceof Error ? e.message : String(e);
+			if (SEO_IMAGE_SQUARE_FIELD in fields && isUnknownFieldError(msg, SEO_IMAGE_SQUARE_FIELD)) {
+				delete fields[SEO_IMAGE_SQUARE_FIELD];
+				squareDropped = true;
+				console.warn(
+					`Retrying PUT without data.${SEO_IMAGE_SQUARE_FIELD} (apply schema migration 2026-12-07-posts-seo-image-square on staging first; square media was still uploaded as ${squareRef.path}).`,
+				);
+			} else if ('social_image' in fields && isUnknownFieldError(msg, 'social_image')) {
+				delete fields.social_image;
+				console.warn('Retrying PUT without data.social_image (field may be removed from schema)...');
+			} else {
+				throw e;
 			}
-			console.warn(
-				`Retrying PUT without data.${SEO_IMAGE_SQUARE_FIELD} (apply schema migration 2026-12-07-posts-seo-image-square on staging first; square media was still uploaded as ${squareRef.path}).`,
-			);
-			const { _rev: rev3 } = await emdashContentGetRest(apiUrl, apiToken, slug);
-			const fallback = options.omitSocialImageClear ? null : { social_image: null };
-			try {
-				await putWith(fallback, rev3);
-			} catch (e3) {
-				const msg3 = e3 instanceof Error ? e3.message : String(e3);
-				if (!/social_image|Unknown field|unknown field|VALIDATION_ERROR/i.test(msg3)) throw e3;
-				const { _rev: rev4 } = await emdashContentGetRest(apiUrl, apiToken, slug);
-				await putWith(null, rev4);
-			}
+			rev = (await emdashContentGetRest(apiUrl, apiToken, slug))._rev;
 		}
 	}
 	console.log('REST content PUT completed');
 
 	await maybePublishAfterContentPut(apiUrl, apiToken, slug, options);
+
+	if (squareDropped) {
+		const banner = '='.repeat(72);
+		console.error(
+			`${banner}
+INCOMPLETE: the square share card was NOT attached to "${slug}".
+` +
+				`The collection has no data.${SEO_IMAGE_SQUARE_FIELD} field, so only the wide seo.image was set.
+` +
+				`Apply the posts seo_image_square schema migration, then re-run this command.
+${banner}`,
+		);
+		process.exitCode = 1;
+		return;
+	}
 
 	console.log('Success!');
 }

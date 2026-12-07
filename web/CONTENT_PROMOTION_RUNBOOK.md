@@ -300,6 +300,14 @@ Notes:
 - For updates, MCP `content_update` requires `_rev` from `content_get` (or REST `GET /_emdash/api/content/...`); the scripted promoter handles this.
 - **In-place production edits:** when the operator asks to change / fix / update a live production post, after backup + `content_update` also run **`content_publish`** on the same slug (unless they say draft-only). `content_update` alone leaves an unpublished draft; warn that publish may notify subscribers, then still publish. See root **`AGENTS.md`** §5.
 
+### Square share card (`seo_image_square`) ordering
+
+Posts can carry a companion square card in `data.seo_image_square` (see `docs/SOCIAL_IMAGES_AND_FAVICONS.md`). The field is defined by `.emdash/schema-migrations/2026-12-07-posts-seo-image-square.json`, which is **not** applied to production by promote.
+
+- **Order:** apply that migration to production first (backup, then MCP `schema_create_field`, operator-approved), *then* promote a post that carries the square card.
+- **Safety net:** before any media upload or write, the promote script reads production `schema_get_collection` (read-only). If production lacks the field it drops `seo_image_square` from the payload and prints a `WARNING` (the wide `seo.image` still promotes); re-promote after the migration. If the schema cannot be read, promote stops before writing anything.
+- **Publish `_rev`:** `promote-post-staging-to-production.mjs` and `merge-staging-post-from-patch.mjs` pass the `_rev` from the preceding `content_update` (or a fresh `content_get`) to `content_publish`; EmDash rejects a publish without it. Logic and tests: `scripts/lib/promote-content-helpers.mjs`, `scripts/test-promote-content-helpers.mts`.
+
 ### Featured media and bylines (posts)
 
 
