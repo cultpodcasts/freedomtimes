@@ -376,8 +376,9 @@ const showNotificationsCallout = await notificationsEnabled();
 	}
 
 	:global(.legacy-details) {
+		--translate-fold-pad: 0.85rem;
 		margin: 1.25rem 0;
-		padding: 0.85rem 1rem;
+		padding: var(--translate-fold-pad) 1rem;
 		border: 1px solid #d8d8d8;
 		border-radius: 8px;
 		background: #f7f7f7;
@@ -389,8 +390,9 @@ const showNotificationsCallout = await notificationsEnabled();
 		font-weight: 600;
 	}
 
+	/* Zero here as a baseline; the winning rule is after .content-card p. */
 	:global(.legacy-details p) {
-		margin: 0.9rem 0 0;
+		margin: 0;
 	}
 
 	/* Translation fold-out: not a blockquote (no left bar); keep distinct from body copy. */
@@ -640,6 +642,21 @@ const showNotificationsCallout = await notificationsEnabled();
 	.content-card :global(p) {
 		margin: 0 0 1.5rem;
 		max-width: 65ch;
+	}
+
+	/*
+	 * .content-card p (1.5rem bottom margin, 0 top) is equally specific to
+	 * .legacy-details p and comes later, so it used to win and leave the
+	 * open fold bottom-heavy. These selectors beat it. Closed state is
+	 * unchanged: non-summary children are not displayed.
+	 */
+	.content-card :global(.legacy-details p) {
+		margin: 0;
+	}
+
+	.content-card :global(.legacy-details[open] summary + *),
+	.content-card :global(.legacy-details[open] p + p) {
+		margin-top: var(--translate-fold-pad);
 	}
 
 	.content-card :global(h2),
