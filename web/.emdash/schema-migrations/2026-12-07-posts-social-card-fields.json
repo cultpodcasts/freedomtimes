@@ -1,0 +1,18 @@
+{
+  "id": "2026-12-07-posts-social-card-fields",
+  "collection": "posts",
+  "description": "Optional per-post inputs for the social (OG) card generator (web/scripts/generate-social-images.ts): a short card headline and a background focal point. Both optional; empty = previous behaviour (post title, centred background). NOT applied automatically: apply via EmDash MCP schema_create_field (AGENTS.md §3), staging first, after a Turso backup (§2). See web/docs/SOCIAL_IMAGES_AND_FAVICONS.md#text-safe-area-square-crops.",
+  "target": "staging",
+  "fields": [
+    {
+      "slug": "social_card_title",
+      "label": "Social card headline",
+      "type": "string"
+    },
+    {
+      "slug": "social_card_focal",
+      "label": "Social card focal point (x,y fractions, e.g. 0.42,0.2)",
+      "type": "string"
+    }
+  ]
+}
