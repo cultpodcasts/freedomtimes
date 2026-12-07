@@ -10,6 +10,8 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import sharp from 'sharp';
 
+import { OG_SQUARE_HEIGHT, OG_SQUARE_WIDTH, OG_WIDE_HEIGHT, OG_WIDE_WIDTH } from '../src/lib/seo/og-images.ts';
+
 import {
 	DEFAULT_SAFE_SIZE,
 	FOOTER_ONE_LINE_MIN_FONT_PX,
@@ -323,6 +325,18 @@ describe('renderSocialCard (offline end to end)', () => {
 		assert.equal(out.titleLines.length, 4);
 		assert.ok(out.titleLines[3]!.endsWith('...'));
 		assert.equal(out.width, OG_WIDTH);
+	});
+
+	it('renders PNGs at exactly the sizes the head tags advertise (shared og-images constants)', async () => {
+		assert.equal(OG_WIDTH, OG_WIDE_WIDTH);
+		assert.equal(OG_HEIGHT, OG_WIDE_HEIGHT);
+		assert.equal(SQUARE_SIZE, OG_SQUARE_WIDTH);
+		assert.equal(SQUARE_SIZE, OG_SQUARE_HEIGHT);
+		const base = { headline: 'Short headline', footerSegments: ['freedom times', 'freedomtimes.news'], fonts };
+		const wide = await sharp((await renderSocialCard({ ...base, format: 'wide' })).png).metadata();
+		const square = await sharp((await renderSocialCard({ ...base, format: 'square' })).png).metadata();
+		assert.deepEqual([wide.width, wide.height], [OG_WIDE_WIDTH, OG_WIDE_HEIGHT]);
+		assert.deepEqual([square.width, square.height], [OG_SQUARE_WIDTH, OG_SQUARE_HEIGHT]);
 	});
 
 	it('renders a 1200x1200 square card with a larger independent wrap, no avoidable orphans', async () => {

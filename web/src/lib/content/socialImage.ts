@@ -295,11 +295,14 @@ export async function resolveSocialImageSrcWith(
 
 /**
  * Square SEO card from `data.seo_image_square` (file path or media reference). Sync, no Turso.
- * Returns null when the field is missing — the head then emits only the wide `seo.image`.
+ *
+ * The value is normalised with {@link normalizeToPublicMediaFilePath} exactly like the wide card, so only
+ * a same-origin `/_emdash/api/media/file/<storageKey>` path is ever emitted. A bare media id (no file
+ * extension), a foreign path or an off-origin URL yields null rather than a broken second `og:image`.
+ * Returns null when the field is missing: the head then emits only the wide `seo.image`.
  */
 export function readSquareSocialImageSrc(data: Record<string, unknown> | null | undefined): string | null {
 	if (!data) return null;
-	return readFeaturedImageSrc(data[SEO_IMAGE_SQUARE_FIELD])
-		?? readFeaturedImageSrc(data.seoImageSquare)
-		?? null;
+	const raw = readFeaturedImageSrc(data[SEO_IMAGE_SQUARE_FIELD]) ?? readFeaturedImageSrc(data.seoImageSquare);
+	return raw ? normalizeToPublicMediaFilePath(raw) : null;
 }

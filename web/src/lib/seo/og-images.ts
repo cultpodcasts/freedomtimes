@@ -11,6 +11,10 @@
 /** Posts data field holding the square card's admin file path (`/_emdash/api/media/file/<storageKey>`). */
 export const SEO_IMAGE_SQUARE_FIELD = 'seo_image_square';
 
+/**
+ * Single source of truth for card pixel sizes. The generator (`scripts/lib/og-card.ts`) renders to these
+ * and the head tags advertise them, so they must never be redeclared elsewhere.
+ */
 export const OG_WIDE_WIDTH = 1200;
 export const OG_WIDE_HEIGHT = 675;
 export const OG_SQUARE_WIDTH = 1200;
@@ -34,8 +38,8 @@ export function buildOgImageList(wide: OgImageSpec | null, square: OgImageSpec |
 	return list;
 }
 
-/** The image X and Bluesky should use: always the wide card, never the square. */
-export function twitterImageSrc(wide: OgImageSpec | null, _square?: OgImageSpec | null): string | null {
+/** The image X and Bluesky should use: always the wide card, never the square, so it takes only the wide spec. */
+export function twitterImageSrc(wide: OgImageSpec | null): string | null {
 	const src = wide?.src.trim() ?? '';
 	return src.length > 0 ? src : null;
 }

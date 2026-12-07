@@ -49,9 +49,8 @@ describe('buildOgImageList', () => {
 
 describe('twitterImageSrc', () => {
 	it('always uses the wide card, never the square, so X and Bluesky keep the 1200x675 preview', () => {
-		assert.equal(twitterImageSrc(wide, square), wide.src);
-		assert.equal(twitterImageSrc(wide, null), wide.src);
-		assert.equal(twitterImageSrc(null, square), null);
+		assert.equal(twitterImageSrc(wide), wide.src);
+		assert.equal(twitterImageSrc(null), null);
 	});
 });
 
@@ -64,5 +63,36 @@ describe('readSquareSocialImageSrc', () => {
 		);
 		assert.equal(readSquareSocialImageSrc({}), null);
 		assert.equal(readSquareSocialImageSrc(null), null);
+	});
+
+	it('normalises like the wide card: a bare storage key and a same-origin URL become the file path', () => {
+		assert.equal(readSquareSocialImageSrc({ seo_image_square: '01SQUARE.png' }), '/_emdash/api/media/file/01SQUARE.png');
+		assert.equal(
+			readSquareSocialImageSrc({ seo_image_square: 'https://freedomtimes.news/_emdash/api/media/file/01SQUARE.png' }),
+			'/_emdash/api/media/file/01SQUARE.png',
+		);
+		assert.equal(
+			readSquareSocialImageSrc({ seoImageSquare: '/_emdash/api/media/file/01CAMEL.png' }),
+			'/_emdash/api/media/file/01CAMEL.png',
+		);
+	});
+
+	it('rejects a bare media id (no file extension) instead of emitting a broken og:image', () => {
+		assert.equal(readSquareSocialImageSrc({ seo_image_square: '01KQ3Z8M5N7P9R2T4V6X8Y0AB1' }), null);
+	});
+
+	it('rejects an off-origin URL and a foreign path', () => {
+		assert.equal(readSquareSocialImageSrc({ seo_image_square: 'https://evil.example/square.png' }), null);
+		assert.equal(readSquareSocialImageSrc({ seo_image_square: '/uploads/square.png' }), null);
+		assert.equal(readSquareSocialImageSrc({ seo_image_square: '   ' }), null);
+	});
+
+	it('accepts a media-reference object that resolves to a file, and rejects one that is only an id', () => {
+		assert.equal(
+			readSquareSocialImageSrc({ seo_image_square: { src: '/_emdash/api/media/file/01OBJ.png' } }),
+			'/_emdash/api/media/file/01OBJ.png',
+		);
+		assert.equal(readSquareSocialImageSrc({ seo_image_square: { id: '01KQ3Z8M5N7P9R2T4V6X8Y0AB1' } }), null);
+		assert.equal(readSquareSocialImageSrc({ seo_image_square: { src: 'https://evil.example/x.png' } }), null);
 	});
 });

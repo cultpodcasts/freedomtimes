@@ -1,7 +1,15 @@
 ---
 import Footer from '../components/Footer.astro';
 import { serializeJsonLd } from '../lib/seo/article-seo';
-import { buildOgImageList, twitterImageSrc, type OgImageSpec } from '../lib/seo/og-images';
+import {
+	OG_SQUARE_HEIGHT,
+	OG_SQUARE_WIDTH,
+	OG_WIDE_HEIGHT,
+	OG_WIDE_WIDTH,
+	buildOgImageList,
+	twitterImageSrc,
+	type OgImageSpec,
+} from '../lib/seo/og-images';
 import { SITE_DISPLAY_NAME } from '../lib/site-brand';
 import '../styles/global.css';
 
@@ -46,12 +54,12 @@ const {
 	canonicalUrl,
 	ogType = 'website',
 	ogImage,
-	ogImageWidth = 1200,
-	ogImageHeight = 630,
+	ogImageWidth = OG_WIDE_WIDTH,
+	ogImageHeight = OG_WIDE_HEIGHT,
 	ogImageAlt,
 	ogImageSquare,
-	ogImageSquareWidth = 1200,
-	ogImageSquareHeight = 1200,
+	ogImageSquareWidth = OG_SQUARE_WIDTH,
+	ogImageSquareHeight = OG_SQUARE_HEIGHT,
 	socialTitle,
 	twitterTitle,
 	publishedTime,
@@ -83,7 +91,7 @@ const squareSpec: OgImageSpec | null = absoluteOgImageSquare
 	? { src: absoluteOgImageSquare, width: ogImageSquareWidth, height: ogImageSquareHeight, alt: resolvedOgImageAlt }
 	: null;
 const ogImages = buildOgImageList(wideSpec, squareSpec);
-const absoluteTwitterImage = twitterImageSrc(wideSpec, squareSpec);
+const absoluteTwitterImage = twitterImageSrc(wideSpec);
 ---
 
 <!doctype html>

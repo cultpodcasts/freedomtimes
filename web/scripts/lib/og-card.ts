@@ -10,10 +10,17 @@
  * cannot fit at the minimum font size we throw `OgCardLayoutError`.
  */
 
-export const OG_WIDTH = 1200;
-export const OG_HEIGHT = 675;
-/** Published square card (Reddit, WhatsApp, iMessage). Independent wrap and a larger type size than the wide card. */
-export const SQUARE_SIZE = 1200;
+import { OG_SQUARE_HEIGHT, OG_SQUARE_WIDTH, OG_WIDE_HEIGHT, OG_WIDE_WIDTH } from '../../src/lib/seo/og-images';
+
+/**
+ * Card pixel sizes are owned by `src/lib/seo/og-images.ts` (the head tags advertise the same numbers);
+ * these aliases keep the generator's names. The square card (Reddit, WhatsApp, iMessage) has an
+ * independent wrap and a larger type size than the wide card.
+ */
+export const OG_WIDTH = OG_WIDE_WIDTH;
+export const OG_HEIGHT = OG_WIDE_HEIGHT;
+/** The square card is `SQUARE_SIZE` x `SQUARE_SIZE`; the shared constants must stay equal. */
+export const SQUARE_SIZE = OG_SQUARE_WIDTH;
 
 /** Side margins on the classic (main) full-width text layout (wide card, and the square card's insets). */
 export const CLASSIC_INSET_PX = 60;
