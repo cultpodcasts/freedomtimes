@@ -1,5 +1,5 @@
 /**
- * EmDash 1.6.0 loads FTS column order with
+ * EmDash 1.6.0 and 1.7.0 load FTS column order with
  * `json_group_array(name ORDER BY cid)`. Turso's parser rejects that
  * (`SQL string could not be parsed: near ORDER, "None"`), so /search returns
  * 500. D1 is SQLite and accepts the ordered aggregate; Turso does not.
