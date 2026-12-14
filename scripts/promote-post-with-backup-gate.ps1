@@ -10,10 +10,17 @@
   local .db, or a wrangler d1 export --remote .sql when production is on D1.
   Then runs promote-post-staging-to-production.mjs.
 
-  -NoWorkerProxy (agents: no production wrangler): the backup runs with
-  -NoWorkerProxy -SkipFileExport, so the source is proven by the live provenance hash
-  (/api/deploy-provenance.json, #148) instead of wrangler, and no .db is exported. The gate
-  accepts a fresh verified backup proven either way (web/scripts/lib/backup-metadata-gate.mjs).
+  Weekly slug guard first: before any backup, runs promote-post-staging-to-production.mjs
+  --slug-guard-only (read-only on production), so a refused slug costs no backup.
+
+  Backup path (no production wrangler for agents):
+  - Default on Linux/macOS (the agent box, Cloud Agents, CI) and whenever $env:CI or
+    $env:CURSOR_AGENT is set: -NoWorkerProxy -SkipFileExport. The source is proven by the live
+    provenance hash (/api/deploy-provenance.json, #148) instead of wrangler, and no .db is exported.
+  - Default on Windows (Jon's MSI): unchanged, the production Worker proxy (wrangler).
+  - -NoWorkerProxy forces the no-wrangler path anywhere; -UseWorkerProxy forces the wrangler
+    path (Jon only). The gate accepts a fresh verified backup proven either way
+    (web/scripts/lib/backup-metadata-gate.mjs).
 
 .EXAMPLE
   pwsh ./scripts/promote-post-with-backup-gate.ps1 -Collection posts -Slug weekly-summary-6-september-2026 -AllowProduction
@@ -28,7 +35,8 @@ param(
     [switch]$AllowProduction,
     [switch]$SkipBackupRefresh,
     [switch]$DraftOnly,
-    [switch]$NoWorkerProxy
+    [switch]$NoWorkerProxy,
+    [switch]$UseWorkerProxy
 )
 
 Set-StrictMode -Version Latest
@@ -38,9 +46,21 @@ if (-not $AllowProduction) {
     throw "Refusing production promote without -AllowProduction."
 }
 
+if ($NoWorkerProxy -and $UseWorkerProxy) {
+    throw "Pass -NoWorkerProxy or -UseWorkerProxy, not both."
+}
+$agentShaped = (-not $IsWindows) -or ($env:CI -eq "true") -or (-not [string]::IsNullOrWhiteSpace($env:CURSOR_AGENT))
+$useNoWorkerProxy = $NoWorkerProxy -or ($agentShaped -and -not $UseWorkerProxy)
+
 $repoRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $repoRoot
 try {
+    # Slug guard before any backup (read-only on production).
+    & node (Join-Path $repoRoot "web/scripts/promote-post-staging-to-production.mjs") $Collection $Slug "--slug-guard-only"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Weekly slug guard refused $Collection/$Slug (see above). No backup was made and nothing was promoted."
+    }
+
     $verifyScript = Join-Path $repoRoot "web/scripts/verify-production-emdash-backup.mjs"
     $gate = & node $verifyScript --check-metadata auto --max-age-hours 24
     $gateExit = $LASTEXITCODE
@@ -57,9 +77,13 @@ try {
         if (-not $IsWindows) {
             $backupArgs += "-UseNativeTurso"
         }
-        if ($NoWorkerProxy) {
+        if ($useNoWorkerProxy) {
             # No production wrangler; proven by the live provenance hash; no .db export.
+            Write-Host "Backup path: -NoWorkerProxy (no production wrangler; live provenance hash must match)." -ForegroundColor Cyan
             $backupArgs += @("-NoWorkerProxy", "-SkipFileExport")
+        }
+        else {
+            Write-Warning "Backup path: production Worker proxy (wrangler). Agents must not use this; they get -NoWorkerProxy by default (or pass it)."
         }
         & (Join-Path $PSScriptRoot "backup-production-emdash.ps1") @backupArgs
         if ($LASTEXITCODE -ne 0) {

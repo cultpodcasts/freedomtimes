@@ -37,7 +37,10 @@
  *   pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction
  * or the wrapper (add -NoWorkerProxy for the no-wrangler path):
  *   pwsh ./scripts/promote-post-with-backup-gate.ps1 -Collection posts -Slug <slug> -AllowProduction
- * Emergency only: --skip-backup-verify (prints a loud banner before and after the write)
+ * Emergency only: --skip-backup-verify="<reason>" (or FT_SKIP_BACKUP_REASON); refused without a reason
+ * and on GitHub Actions; prints a loud banner before and after the write and writes
+ * .release/rollback-branches/<stamp>-SKIPPED-<collection>-<slug>.json, which the gate output lists.
+ * Slug guard only (read-only): node web/scripts/promote-post-staging-to-production.mjs posts <slug> --slug-guard-only
  *
  * Credentials (env first; ~/.config/emdash/auth.json only if that file exists):
  *   production: EMDASH_PRODUCTION_PAT, EMDASH_PRODUCTION_TOKEN, or
@@ -59,8 +62,10 @@ import {
 	remapSeoImageSquare,
 	SEO_IMAGE_SQUARE_FIELD,
 	storageKeyFromMediaPath,
-	weeklyEditionIdCreateRefusal,
+	weeklySlugCreateRefusal,
 } from "./lib/promote-content-helpers.mjs";
+import { buildSkipRecord, parseSkipBackupArg } from "./lib/backup-metadata-gate.mjs";
+import { weeklyEditionIdForPublicSlug } from "../../shared/weekly-slug.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -69,6 +74,8 @@ const PROD_DEFAULT = "https://freedomtimes.news";
 const PRODUCTION_FLAG = "--i-understand-production";
 const SKIP_BACKUP_VERIFY_FLAG = "--skip-backup-verify";
 const DRAFT_ONLY_FLAG = "--draft-only";
+/** Run only the weekly slug guard (read-only on production) and exit; the wrapper runs it before any backup. */
+const SLUG_GUARD_ONLY_FLAG = "--slug-guard-only";
 const SKIP_BACKUP_BANNER = [
 	"",
 	"!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
@@ -300,34 +307,74 @@ async function remapSeoImageString(stagingUrl, prodUrl, prodToken, payloadSeo, c
 	payloadSeo.image = prodPath;
 }
 
+/** Slug guard inputs from production (the guard itself is pure: weeklySlugCreateRefusal). */
+async function weeklySlugGuard(prodUrl, prodToken, collection, slug) {
+	const existsOnProduction = await prodEntryExists(prodUrl, prodToken, collection, slug);
+	const editionId = existsOnProduction ? null : weeklyEditionIdForPublicSlug(slug);
+	const editionIdExistsOnProduction = editionId ? await prodEntryExists(prodUrl, prodToken, collection, editionId) : false;
+	return weeklySlugCreateRefusal({ collection, slug, existsOnProduction, editionIdExistsOnProduction });
+}
+
 async function main() {
 	const rawArgs = process.argv.slice(2);
-	if (!rawArgs.includes(PRODUCTION_FLAG)) {
+	const slugGuardOnly = rawArgs.includes(SLUG_GUARD_ONLY_FLAG);
+	const skip = parseSkipBackupArg(rawArgs, process.env);
+	const draftOnly = rawArgs.includes(DRAFT_ONLY_FLAG);
+	const positional = rawArgs.filter(
+		(a) => a !== PRODUCTION_FLAG && a !== DRAFT_ONLY_FLAG && a !== SLUG_GUARD_ONLY_FLAG && !skip.consumed.includes(a),
+	);
+	const collection = positional[0] || "posts";
+	const slug = positional[1];
+	const usage = `Usage: node web/scripts/promote-post-staging-to-production.mjs <collection> <slug> ${PRODUCTION_FLAG} [${DRAFT_ONLY_FLAG}] | <collection> <slug> ${SLUG_GUARD_ONLY_FLAG}`;
+	if (!slug) {
+		console.error(usage);
+		process.exit(1);
+	}
+	if (!slugGuardOnly && !rawArgs.includes(PRODUCTION_FLAG)) {
 		console.error(
 			`REFUSED: production promote writes to ${PROD_DEFAULT} (publish may notify subscribers).\n` +
 				`Pass ${PRODUCTION_FLAG} only when the operator explicitly requested a production content write.\n` +
 				`Add ${DRAFT_ONLY_FLAG} to skip content_publish.\n` +
-				`Usage: node web/scripts/promote-post-staging-to-production.mjs <collection> <slug> ${PRODUCTION_FLAG} [${DRAFT_ONLY_FLAG}]`,
-		);
-		process.exit(1);
-	}
-	const skipBackupVerify = rawArgs.includes(SKIP_BACKUP_VERIFY_FLAG);
-	const draftOnly = rawArgs.includes(DRAFT_ONLY_FLAG);
-	const positional = rawArgs.filter(
-		(a) => a !== PRODUCTION_FLAG && a !== SKIP_BACKUP_VERIFY_FLAG && a !== DRAFT_ONLY_FLAG,
-	);
-	const collection = positional[0] || "posts";
-	const slug = positional[1];
-	if (!slug) {
-		console.error(
-			`Usage: node web/scripts/promote-post-staging-to-production.mjs <collection> <slug> ${PRODUCTION_FLAG} [${DRAFT_ONLY_FLAG}]`,
+				usage,
 		);
 		process.exit(1);
 	}
 
+	if (skip.error) {
+		console.error(skip.error);
+		process.exit(1);
+	}
+
+	const stagingUrl = process.env.EMDASH_STAGING_URL || STAGING_DEFAULT;
+	const prodUrl = process.env.EMDASH_PRODUCTION_URL || PROD_DEFAULT;
+	const prodAuth = resolveEmDashBearer(prodUrl);
+	const prodToken = prodAuth.token;
+
+	// Weekly slug guard FIRST: before the backup gate (a refusal costs no backup), any staging
+	// read, media upload or production write. Read-only on production.
+	{
+		const refusal = await weeklySlugGuard(prodUrl, prodToken, collection, slug);
+		if (refusal) {
+			console.error(refusal);
+			process.exit(1);
+		}
+	}
+	if (slugGuardOnly) {
+		console.log(`PASS: weekly slug guard for ${collection}/${slug} (production token from ${prodAuth.source}).`);
+		return;
+	}
+
 	const repoRootForGate = join(__dirname, "..", "..");
-	if (skipBackupVerify) {
+	if (skip.skip) {
 		console.error(SKIP_BACKUP_BANNER);
+		console.error(`Reason: ${skip.reason}`);
+		const metaDir = join(repoRootForGate, ".release", "rollback-branches");
+		mkdirSync(metaDir, { recursive: true });
+		const record = buildSkipRecord({ collection, slug, reason: skip.reason ?? "", draftOnly });
+		const stamp = record.createdAtUtc.replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+		const recordPath = join(metaDir, `${stamp}-SKIPPED-${collection}-${slug}.json`);
+		writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+		console.error(`Skip record written: ${recordPath}`);
 	} else {
 		const verifyScript = join(__dirname, "verify-production-emdash-backup.mjs");
 		const gate = spawnSync(
@@ -344,29 +391,15 @@ async function main() {
 					"   (with production wrangler: pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction)\n" +
 					"Then commit freedomtimes-agents/data/backups/prod-emdash-YYYYMMDD-HHMMSS.json\n" +
 					"Or use: pwsh ./scripts/promote-post-with-backup-gate.ps1 -Collection posts -Slug <slug> -AllowProduction\n" +
-					`Emergency only: add ${SKIP_BACKUP_VERIFY_FLAG}`,
+					`Emergency only: ${SKIP_BACKUP_VERIFY_FLAG}="<why the backup cannot run>" (writes a skip record)`,
 			);
 			process.exit(1);
 		}
 	}
 
-	const stagingUrl = process.env.EMDASH_STAGING_URL || STAGING_DEFAULT;
-	const prodUrl = process.env.EMDASH_PRODUCTION_URL || PROD_DEFAULT;
 	const stagingAuth = resolveEmDashBearer(stagingUrl);
-	const prodAuth = resolveEmDashBearer(prodUrl);
 	const stagingToken = stagingAuth.token;
-	const prodToken = prodAuth.token;
 	console.log(`Staging token from ${stagingAuth.source}; production token from ${prodAuth.source}.`);
-
-	// Weekly slug guard (before any staging read, media upload or production write).
-	{
-		const existsOnProduction = await prodEntryExists(prodUrl, prodToken, collection, slug);
-		const refusal = weeklyEditionIdCreateRefusal({ collection, slug, existsOnProduction });
-		if (refusal) {
-			console.error(refusal);
-			process.exit(1);
-		}
-	}
 
 	const repoRoot = join(__dirname, "..", "..");
 	const webDir = join(repoRoot, "web");
@@ -488,7 +521,7 @@ async function main() {
 	// 3) Create or update production (MCP). Re-check existence (the guard above ran earlier).
 	const exists = await prodEntryExists(prodUrl, prodToken, collection, slug);
 	{
-		const refusal = weeklyEditionIdCreateRefusal({ collection, slug, existsOnProduction: exists });
+		const refusal = await weeklySlugGuard(prodUrl, prodToken, collection, slug);
 		if (refusal) {
 			console.error(refusal);
 			process.exit(1);
@@ -568,7 +601,7 @@ async function main() {
 			2,
 		),
 	);
-	if (skipBackupVerify) {
+	if (skip.skip) {
 		console.error(SKIP_BACKUP_BANNER);
 		console.error("Promote finished WITHOUT a verified production backup (--skip-backup-verify). Record this in the run log.");
 	}

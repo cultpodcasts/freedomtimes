@@ -8,7 +8,7 @@ import {
 	resolvePublishRev,
 	schemaFieldSlugs,
 	storageKeyFromMediaPath,
-	weeklyEditionIdCreateRefusal,
+	weeklySlugCreateRefusal,
 } from './lib/promote-content-helpers.mjs';
 
 describe('storageKeyFromMediaPath', () => {
@@ -110,24 +110,38 @@ describe('resolvePublishRev', () => {
 	});
 });
 
-describe('weeklyEditionIdCreateRefusal (promote slug guard)', () => {
+describe('weeklySlugCreateRefusal (promote slug guard)', () => {
 	it('refuses to CREATE a production weekly at an edition-id slug', () => {
-		const msg = weeklyEditionIdCreateRefusal({ collection: 'posts', slug: 'weekly-summary-13-december-2026', existsOnProduction: false });
+		const msg = weeklySlugCreateRefusal({ collection: 'posts', slug: 'weekly-summary-13-december-2026', existsOnProduction: false });
 		assert.ok(msg);
 		assert.match(msg!, /REFUSED/);
 		assert.match(msg!, /weekly-summary-13-december-2026/);
 		assert.match(msg!, /cult-news-\{d\}-\{month\}-\{yyyy\}/);
 	});
 	it('allows updating a production weekly that already lives at an edition-id slug', () => {
-		assert.equal(weeklyEditionIdCreateRefusal({ collection: 'posts', slug: 'weekly-summary-1-november-2026', existsOnProduction: true }), null);
+		assert.equal(weeklySlugCreateRefusal({ collection: 'posts', slug: 'weekly-summary-1-november-2026', existsOnProduction: true }), null);
 	});
 	it('allows public weekly slugs and ordinary posts, created or updated', () => {
 		for (const existsOnProduction of [false, true]) {
-			assert.equal(weeklyEditionIdCreateRefusal({ collection: 'posts', slug: 'vivarium-novum-reiki-sspx-resistance-belief-coding-cult-news-13-december-2026', existsOnProduction }), null);
-			assert.equal(weeklyEditionIdCreateRefusal({ collection: 'posts', slug: 'opus-dei-spain-investigation', existsOnProduction }), null);
+			assert.equal(weeklySlugCreateRefusal({ collection: 'posts', slug: 'vivarium-novum-reiki-sspx-resistance-belief-coding-cult-news-13-december-2026', existsOnProduction }), null);
+			assert.equal(weeklySlugCreateRefusal({ collection: 'posts', slug: 'opus-dei-spain-investigation', existsOnProduction }), null);
 		}
 	});
 	it('only applies to posts', () => {
-		assert.equal(weeklyEditionIdCreateRefusal({ collection: 'pages', slug: 'weekly-summary-x', existsOnProduction: false }), null);
+		assert.equal(weeklySlugCreateRefusal({ collection: 'pages', slug: 'weekly-summary-x', existsOnProduction: false }), null);
+	});
+});
+
+describe('weeklySlugCreateRefusal: duplicate edition', () => {
+	const PUB = 'vivarium-novum-novara-bestie-cult-news-6-december-2026';
+	it('refuses creating a public-slug weekly when production has the same week at its edition id', () => {
+		const msg = weeklySlugCreateRefusal({ collection: 'posts', slug: PUB, existsOnProduction: false, editionIdExistsOnProduction: true });
+		assert.ok(msg);
+		assert.match(msg!, /weekly-summary-6-december-2026/);
+		assert.match(msg!, /second weekly/);
+	});
+	it('allows it when the edition id is not on production, or when updating the public slug', () => {
+		assert.equal(weeklySlugCreateRefusal({ collection: 'posts', slug: PUB, existsOnProduction: false, editionIdExistsOnProduction: false }), null);
+		assert.equal(weeklySlugCreateRefusal({ collection: 'posts', slug: PUB, existsOnProduction: true, editionIdExistsOnProduction: true }), null);
 	});
 });

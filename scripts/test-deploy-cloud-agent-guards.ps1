@@ -1002,6 +1002,19 @@ Assert-True ($backupScriptText -match 'resolveMode\s*=') "backup-production-emda
 $noProxyIdx = $backupScriptText.IndexOf('if ($NoWorkerProxy -and $liveProvenance -ne "match")')
 $branchCreateIdx = $backupScriptText.IndexOf('"db", "create", $branchName')
 Assert-True ($noProxyIdx -gt 0 -and ($branchCreateIdx -lt 0 -or $noProxyIdx -lt $branchCreateIdx)) "backup-production-emdash.ps1 -NoWorkerProxy provenance refusal comes before any branch"
+# PR #213 review round 1.
+Assert-True ($backupScriptText -match 'if \(\$NoWorkerProxy -and -not \[string\]::IsNullOrWhiteSpace\(\$DatabaseNameOverride\)\) \{\s*throw') "backup-production-emdash.ps1 refuses -NoWorkerProxy with -DatabaseNameOverride"
+Assert-True ($backupScriptText -match 'if \(\$NoWorkerProxy -and -not \$SkipFileExport\) \{\s*\$SkipFileExport = \$true') "backup-production-emdash.ps1 -NoWorkerProxy implies -SkipFileExport"
+$d1RefuseIdx = $backupScriptText.IndexOf('if ($NoWorkerProxy -and $productionBackend.backend -eq "d1")')
+$d1CallIdx = $backupScriptText.IndexOf('Invoke-FtProductionD1Backup -ProductionDecision')
+Assert-True ($d1RefuseIdx -gt 0 -and $d1CallIdx -gt 0 -and $d1RefuseIdx -lt $d1CallIdx) "backup-production-emdash.ps1 refuses -NoWorkerProxy on D1 before any wrangler d1 export"
+$hostDbIdx = $backupScriptText.IndexOf('elseif ($sourceDatabase -ne $hostDatabase)')
+Assert-True ($hostDbIdx -gt 0 -and ($branchCreateIdx -lt 0 -or $hostDbIdx -lt $branchCreateIdx)) "backup-production-emdash.ps1: on a provenance match the branch source must be the database the proven host names (before any branch)"
+Assert-True ($backupScriptText -match 're-run with -NoWorkerProxy') "backup-production-emdash.ps1 warns agent-shaped runs off the wrangler path"
+Assert-True ($wrapperText -match '\$agentShaped = \(-not \$IsWindows\)' -and $wrapperText -match '\$useNoWorkerProxy = \$NoWorkerProxy -or \(\$agentShaped -and -not \$UseWorkerProxy\)') "promote-post-with-backup-gate.ps1 defaults agents (non-Windows, CI, CURSOR_AGENT) to -NoWorkerProxy; -UseWorkerProxy keeps Jon's path"
+$guardIdx = $wrapperText.IndexOf('"--slug-guard-only"')
+$wrapperBackupIdx = $wrapperText.IndexOf('backup-production-emdash.ps1") @backupArgs')
+Assert-True ($guardIdx -gt 0 -and $wrapperBackupIdx -gt 0 -and $guardIdx -lt $wrapperBackupIdx) "promote-post-with-backup-gate.ps1 runs the weekly slug guard before any backup"
 Assert-True ($backupScriptText -match 'liveProvenanceCheck\s*=\s*\$liveProvenance') "backup metadata records liveProvenanceCheck"
 $agentsLogPayloadText = [regex]::Match($tursoPathText, '(?s)\$logPayload\s*=\s*\[ordered\]@\{.*?\n\s{8}\}').Value
 Assert-True ($agentsLogPayloadText -match 'liveProvenanceCheck\s*=\s*\$liveProvenance') "agents backup log payload records liveProvenanceCheck (#154)"
