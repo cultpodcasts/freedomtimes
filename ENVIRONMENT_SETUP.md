@@ -310,6 +310,7 @@ If you also need GitHub Actions to hold the same values, run:
 - `AUTH0_LOGIN_APP_CLIENT_SECRET_PRODUCTION`
 - `TURSO_TOKEN` (production Turso Platform API token, mapped to `TF_VAR_turso_api_token`; first non-empty of `TURSO_PLATFORM_API_TOKEN`, `TF_VAR_turso_api_token`, `TURSO_TOKEN`)
 - `TURSO_TOKEN_STAGING` (staging Turso Platform API token, mapped to `TF_VAR_turso_api_token`; first non-empty of `TURSO_TOKEN_STAGING`, `TURSO_PLATFORM_API_TOKEN`, `TF_VAR_turso_api_token`, `TURSO_TOKEN`)
+- `TURSO_STAGING_EMDASH_DB_URL` (`staging` environment secret) and `TURSO_STAGING_EMDASH_DB_TOKEN` (repo secret): the staging EmDash DB URL and token, mirroring `TURSO_PRODUCTION_EMDASH_DB_URL` / `TURSO_PRODUCTION_EMDASH_DB_TOKEN`. When both are set, **Deploy Worker to Staging** (`deploy-worker.yml`) skips its Terraform setup and init and uses them, so staging deploys do not depend on HCP Terraform Cloud; otherwise it reads the Terraform outputs as before.
   - Both lists come from `Get-TursoPlatformApiTokenCandidateNames` in `scripts/terraform-turso-env.ps1`, the order Terraform uses locally. Before uploading either one, the script probes it against the Turso Platform API and warns on a 401 (it still uploads, and never prints the value).
 - `TURSO_PRODUCTION_EMDASH_DB_TOKEN` (production EmDash DB JWT). This is the single source of the production EmDash token: `terraform-production.yml` fails with a clear error when the secret is missing, and `Resolve-ProductionEmdashTursoToken` in `resolve-turso-build-credentials.ps1` reads the same key from `.env.dev` locally (Cloud Agents may instead pair the process `TURSO_AUTH_TOKEN`, AGENTS.md CA-14 and CA-21). Terraform no longer mints this token: `turso_database_token.emdash` and its `turso_database_auth_token` output were retired after Turso rejected the minted JWT ([#137](https://github.com/cultpodcasts/freedomtimes/issues/137)).
 - `PUSH_PRODUCTION_ANDROID_FCM_PROJECT_ID`, `PUSH_PRODUCTION_ANDROID_FCM_CLIENT_EMAIL`, `PUSH_PRODUCTION_ANDROID_FCM_PRIVATE_KEY` (required by the production workflow's scheduler secret check, even on plan-only runs)
@@ -419,7 +420,7 @@ Freedom Times deploys from the operator machine with `scripts/deploy-staging-loc
 
 #### Staging: pull requests and pushes (plan-only)
 
-Pull requests to `main` and pushes to `feat/11-editorial-api-cosmos` that touch `infra/terraform/**`, `functions/editorial-api/**`, `web/**` or the workflow file run `terraform-staging.yml` **plan-only**: Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`, or on this workflow when `staging_worker_deploy=true`). Pull requests also get the plan posted as a comment.
+Pull requests to `main` that touch `infra/terraform/**` (which includes `*.tf`, `*.tfvars` and `.terraform.lock.hcl`) or the Worker-script plan guard `scripts/terraform-plan-guard-worker-script-upload.ps1`, and pushes to `feat/11-editorial-api-cosmos` that touch those or the workflow file, run `terraform-staging.yml` **plan-only**. A PR that changes only `web/`, docs or other scripts does not start it, so an HCP Terraform outage cannot fail unrelated PRs (`deploy-worker.yml` does not depend on this workflow, and no required status check points at it). The PR trigger does not list the workflow file itself; to test an edit to it, run it with `workflow_dispatch`. When it runs it is Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`, or on this workflow when `staging_worker_deploy=true`). Pull requests also get the plan posted as a comment.
 
 #### Staging: manual dispatch
 
@@ -435,7 +436,7 @@ For a real staging deploy, including any Terraform change that touches the Worke
 
 #### Production: push to `main` (plan-only)
 
-A push to `main` runs `terraform-production.yml` **plan-only**: Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`).
+A push to `main` that touches `infra/terraform/**`, the plan guard script or `terraform-production.yml` runs `terraform-production.yml` **plan-only** (a push that changes only `web/` or docs does not start it): Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`).
 
 #### Production: manual dispatch
 

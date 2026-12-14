@@ -1,12 +1,15 @@
 name: Terraform - Production
 
+# Terraform only runs when Terraform inputs change (infra/terraform/** covers *.tf, *.tfvars and
+# .terraform.lock.hcl). A push to main that touches only web/ or docs does not start this workflow.
+# deploy-worker.yml does not depend on it (no needs:/workflow_run) and no required status check
+# points at it, so a skipped run blocks nothing. Real Terraform changes still plan with the same guards.
 on:
   push:
     branches: [main]
     paths:
       - "infra/terraform/**"
-      - "functions/editorial-api/**"
-      - "web/**"
+      - "scripts/terraform-plan-guard-worker-script-upload.ps1"
       - ".github/workflows/terraform-production.yml"
   workflow_dispatch:
     inputs:

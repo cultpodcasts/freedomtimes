@@ -50,7 +50,7 @@
 
 **Concurrency:** the staging job uses group `staging-emdash-migrate` and production uses `production-emdash-migrate`. `terraform-*.yml` joins those groups only for a `workflow_dispatch` that can mutate (apply or worker deploy); push and PR plan runs use their own group, so they never displace a deploy. A running deploy is never cancelled. GitHub keeps one **pending** run per group and cancels the older pending one, so with several PRs open the most recent push owns staging; a `deploy-worker` run shown as cancelled was superseded and must be re-run if its commit still needs deploying.
 
-**Secrets and vars it reads** (names only; set from `.env.dev` with `scripts/set-github-secrets.ps1` or `gh secret set` via stdin). Each is passed only to the step that uses it: `TF_TOKEN_APP_TERRAFORM_IO` (staging Terraform init + deploy), `TF_VAR_CLOUDFLARE_API_TOKEN`, `TF_VAR_CLOUDFLARE_ACCOUNT_ID` (deploy + deployments list), `TURSO_TOKEN_STAGING` (staging deploy step: backup branch), `TURSO_TOKEN` (production backup step), `TURSO_PRODUCTION_EMDASH_DB_URL` (`production` environment secret), `TURSO_PRODUCTION_EMDASH_DB_TOKEN` (production backup + deploy steps), optional `DEPLOY_PROVENANCE_TOKEN` (production deploy step; see Provenance endpoint), `PUSH_STAGING_*` / `PUSH_PRODUCTION_*` (VAPID + FCM, deploy steps); vars `TF_VAR_TURSO_ORGANIZATION`, `TF_VAR_TURSO_DATABASE_GROUP_STAGING`, `TF_VAR_TURSO_DATABASE_GROUP_PRODUCTION`, `TF_VAR_TURSO_DATABASE_NAME_PRODUCTION`, `TF_VAR_WORKER_NAME_*`. CI does not pass `EMDASH_TARGET_FINGERPRINT_*`: the script pins the fingerprint from same-run `emdash migrate --status`, as it does locally. The job summary drops the `Author:` lines of `wrangler deployments list` (Cloudflare account email; the logs are public).
+**Secrets and vars it reads** (names only; set from `.env.dev` with `scripts/set-github-secrets.ps1` or `gh secret set` via stdin). Each is passed only to the step that uses it: `TF_TOKEN_APP_TERRAFORM_IO` (staging Terraform init + deploy), `TF_VAR_CLOUDFLARE_API_TOKEN`, `TF_VAR_CLOUDFLARE_ACCOUNT_ID` (deploy + deployments list), `TURSO_TOKEN_STAGING` (staging deploy step: backup branch), `TURSO_STAGING_EMDASH_DB_URL` (`staging` environment secret) and `TURSO_STAGING_EMDASH_DB_TOKEN` (repo secret): staging EmDash DB credentials, mirroring the production pair. When both are set, **Deploy Worker to Staging** skips `Setup Terraform` and `Terraform init` and passes them to the deploy script as `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN`, so a staging deploy does not need HCP Terraform Cloud; when either is missing it falls back to the Terraform outputs. `TURSO_TOKEN` (production backup step), `TURSO_PRODUCTION_EMDASH_DB_URL` (`production` environment secret), `TURSO_PRODUCTION_EMDASH_DB_TOKEN` (production backup + deploy steps), optional `DEPLOY_PROVENANCE_TOKEN` (production deploy step; see Provenance endpoint), `PUSH_STAGING_*` / `PUSH_PRODUCTION_*` (VAPID + FCM, deploy steps); vars `TF_VAR_TURSO_ORGANIZATION`, `TF_VAR_TURSO_DATABASE_GROUP_STAGING`, `TF_VAR_TURSO_DATABASE_GROUP_PRODUCTION`, `TF_VAR_TURSO_DATABASE_NAME_PRODUCTION`, `TF_VAR_WORKER_NAME_*`. CI does not pass `EMDASH_TARGET_FINGERPRINT_*`: the script pins the fingerprint from same-run `emdash migrate --status`, as it does locally. The job summary drops the `Author:` lines of `wrangler deployments list` (Cloudflare account email; the logs are public).
 
 ### Backups are never public
 
@@ -250,6 +250,7 @@ Dot-sourced by `deploy-staging-local.ps1` and `deploy-production-local.ps1` only
 - [EmDash 1.5.0 upgrade (migrations 092–097)](#emdash-150-upgrade-migrations-092097)
 - [EmDash 1.6.0 upgrade (migration 098 + media repair-usage)](#emdash-160-upgrade-migration-098--media-repair-usage)
 - [EmDash 1.7.0 upgrade (migration 099 editorial comments)](#emdash-170-upgrade-migration-099-editorial-comments)
+- [EmDash 1.7.1 upgrade (migration 100 options prefix index)](#emdash-171-upgrade-migration-100-options-prefix-index)
 - [For AI agents](#for-ai-agents)
 - [Local deploy scripts](#local-deploy-scripts)
 - [When NOT to use these scripts](#when-not-to-use-these-scripts) *(in Local deploy scripts section)*
@@ -366,6 +367,42 @@ Source: `node_modules/emdash/src/database/migrations/099_editorial_comments.ts`.
 - `web/src/lib/content/homepage-entries.ts` mirrors the collection loader query. `loader.ts` 1.6.0 to 1.7.0 differs only by a `__proto__` key guard in the draft-copy helper and a locale-first ORDER BY on the translation-group id lookup. The plain collection query (deleted_at IS NULL, status, locale, ORDER BY) is unchanged, so the verified range is widened to `>=1.4.0 <1.8.0`.
 - `scripts/patch-emdash-turso-search-sql.mjs` still matches the 1.7.0 FTS SQL (build fails if not).
 - Bundle patch registry: the required publish-error patch still matches once; the obsolete entries' regression needles are absent from 1.7.0 and their verified range is widened to `<1.8`.
+
+---
+
+## EmDash 1.7.1 upgrade (migration 100 options prefix index)
+
+EmDash 1.7.1 is a patch release. `emdash` and `@emdash-cms/cloudflare` (1.7.1, peer-pinned to `emdash` 1.7.1) and `@emdash-cms/plugin-embeds` (0.1.62) move together; `@cloudflare/kumo` stays on 2.19.0 because the adapter peer pin is still 2.19.0. Release notes: https://github.com/emdash-cms/emdash/releases/tag/emdash%401.7.1
+
+### Migration 100
+
+Source: `node_modules/emdash/src/database/migrations/100_options_prefix_index.ts`.
+
+- Creates one index, `idx_options_name_nocase`, on `options(name COLLATE NOCASE)` with `ifNotExists` (SQLite/libSQL/D1 only). Idempotent.
+- No table or data change. It lets prefix lookups of plugin settings and other options avoid a full-table scan.
+- The site runs EmDash migrations in `runtime: 'check'` mode. In that mode the upgraded Worker refuses to initialise while a migration is pending, so the deploy must apply 100 (backup, `emdash migrate`, `wrangler deploy`, the standard order) before the new Worker serves traffic. No maintenance window.
+- Rollback: restore the pre-migrate backup, or drop the index (1.7.0 code does not use it).
+
+### Behaviour changes worth knowing
+
+- The EmDash CLI and `EmDashClient` now follow redirects only when they stay on the same origin, and no longer forward the stored token across a redirect to another scheme, host or port. If a site URL redirects (for example `http` to `https` or bare host to `www`), pass the final URL with `--url` / `EMDASH_URL` and log in again for it.
+- CLI logins for `localhost` / `127.0.0.1` are now stored per exact scheme, host and port.
+- Media uploads (`POST /_emdash/api/media`, `PUT /_emdash/api/media/{id}/replace`) now count the whole multipart body against `maxUploadSize` (50 MB default) plus 64 KB, and return 413 above it. Official OG cards (200–600 KB) are far below this.
+- On Cloudflare, client IP for rate limits now comes from `CF-Connecting-IP` (or `trustedProxyHeaders`), not implicitly from `X-Forwarded-For`. Requests through Cloudflare's edge always carry `CF-Connecting-IP`.
+- Cloudflare image renditions now honour Astro `fit` and single-keyword `position`; cached renditions refresh by ETag.
+
+### Two wrangler copies after the 1.7.1 refresh
+
+- Build: `@cloudflare/vite-plugin` 1.72.2 pins its own `wrangler` 4.171.0 (with `miniflare` 5.20261201.0-beta and `workerd` 1.20261201.1).
+- Deploy: `npx wrangler` (including `wrangler deployments list`) resolves to the hoisted `wrangler` 4.173.1 (`miniflare` 5.20261208.1, `workerd` 1.20261208.1). Both `workerd` versions are in the `allowScripts` list in `web/package.json`; add the new one whenever a bump nests another.
+- wrangler 4.173 needs Node >= 22.19 (Undici 8). `engines.node` (>=22.23.5) and the CI workflows already meet this; an older Node 22 on a developer machine would fail at deploy time, not at build time.
+- Do not assume a single wrangler version in the next bump; check both with `npm ls wrangler`.
+
+### Site code re-verified for 1.7.1
+
+- `node_modules/emdash/src/loader.ts` is byte-identical between 1.7.0 and 1.7.1, so the homepage mirror (`web/src/lib/content/homepage-entries.ts`) needs no change; 1.7.1 is inside the verified range `>=1.4.0 <1.8.0`.
+- `scripts/patch-emdash-turso-search-sql.mjs` still matches the 1.7.1 FTS SQL.
+- Bundle patch registry: the required publish-error patch still matches once; the obsolete entries are still obsolete on 1.7.1.
 
 ---
 ## EmDash MCP failure (AI agents)
