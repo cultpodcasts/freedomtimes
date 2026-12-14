@@ -4,6 +4,9 @@
  *   (never `npx emdash content get`, which can stringify PT in JSON).
  * - Production: **MCP** `content_create` / `content_update` / `content_publish` (not CLI).
  * - **Same slug on staging and production** — this script never renames; `<slug>` must match staging.
+ * - **Weekly slug guard:** refuses to CREATE a production post at a weekly edition id
+ *   (`weekly-summary-…`). Rename staging to the public slug `<groups>-cult-news-{d}-{month}-{yyyy}`
+ *   first. Updating a production post that already lives at an edition-id slug is allowed.
  * - featured_image / social_image: if production lacks staging media id, download from
  *   staging public file URL, upload to production, patch `data`.
  * - Inline Portable Text media paths (images, embed video/audio, captions VTT, PDF/mp3
@@ -26,12 +29,15 @@
  *   node web/scripts/promote-post-staging-to-production.mjs posts <slug> --i-understand-production --draft-only
  *
  * Backup gate (Step 0): refuses unless `.release/rollback-branches/*.json` has
- * verification.pass=true newer than 24h. Refresh with:
+ * verification.pass=true, is newer than 24h, and its source is proven to be the live Worker's DB
+ * (production wrangler, or the live provenance hash match; web/scripts/lib/backup-metadata-gate.mjs).
+ * Refresh without production wrangler (agents):
+ *   pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction -NoWorkerProxy -UseNativeTurso -SkipFileExport
+ * or with production wrangler (Jon's machine):
  *   pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction
- *   (creates Turso prod-rollback-YYYYMMDD-HHMMSS of the Worker-resolved DB)
- * or the wrapper:
+ * or the wrapper (add -NoWorkerProxy for the no-wrangler path):
  *   pwsh ./scripts/promote-post-with-backup-gate.ps1 -Collection posts -Slug <slug> -AllowProduction
- * Emergency only: --skip-backup-verify
+ * Emergency only: --skip-backup-verify (prints a loud banner before and after the write)
  *
  * Credentials (env first; ~/.config/emdash/auth.json only if that file exists):
  *   production: EMDASH_PRODUCTION_PAT, EMDASH_PRODUCTION_TOKEN, or
@@ -53,6 +59,7 @@ import {
 	remapSeoImageSquare,
 	SEO_IMAGE_SQUARE_FIELD,
 	storageKeyFromMediaPath,
+	weeklyEditionIdCreateRefusal,
 } from "./lib/promote-content-helpers.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -62,6 +69,18 @@ const PROD_DEFAULT = "https://freedomtimes.news";
 const PRODUCTION_FLAG = "--i-understand-production";
 const SKIP_BACKUP_VERIFY_FLAG = "--skip-backup-verify";
 const DRAFT_ONLY_FLAG = "--draft-only";
+const SKIP_BACKUP_BANNER = [
+	"",
+	"!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+	"!!  EMERGENCY: --skip-backup-verify. NO verified production backup is    !!",
+	"!!  checked before this production write. If it goes wrong there may be  !!",
+	"!!  no rollback point. Use only when the backup itself cannot run, and   !!",
+	"!!  tell Jon it was skipped. Normal path, no production wrangler:        !!",
+	"!!  backup-production-emdash.ps1 -AllowProduction -NoWorkerProxy         !!",
+	"!!    -UseNativeTurso -SkipFileExport                                    !!",
+	"!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+	"",
+].join("\n");
 
 function apiUrl(base, path) {
 	return `${base.replace(/\/$/, "")}/_emdash/api${path}`;
@@ -308,9 +327,7 @@ async function main() {
 
 	const repoRootForGate = join(__dirname, "..", "..");
 	if (skipBackupVerify) {
-		console.warn(
-			"WARNING: --skip-backup-verify is set. Promote will not check a verified Worker-resolved production backup.",
-		);
+		console.error(SKIP_BACKUP_BANNER);
 	} else {
 		const verifyScript = join(__dirname, "verify-production-emdash-backup.mjs");
 		const gate = spawnSync(
@@ -322,8 +339,9 @@ async function main() {
 		if (gate.stderr) process.stderr.write(gate.stderr);
 		if (gate.status !== 0) {
 			console.error(
-				"REFUSED: no fresh verified production EmDash backup (Worker-resolved, not the named thin DB).\n" +
-					"Step 0: pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction\n" +
+				"REFUSED: no fresh verified production EmDash backup proven to be the live Worker's DB.\n" +
+					"Step 0 (no production wrangler): pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction -NoWorkerProxy -UseNativeTurso -SkipFileExport\n" +
+					"   (with production wrangler: pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction)\n" +
 					"Then commit freedomtimes-agents/data/backups/prod-emdash-YYYYMMDD-HHMMSS.json\n" +
 					"Or use: pwsh ./scripts/promote-post-with-backup-gate.ps1 -Collection posts -Slug <slug> -AllowProduction\n" +
 					`Emergency only: add ${SKIP_BACKUP_VERIFY_FLAG}`,
@@ -339,6 +357,16 @@ async function main() {
 	const stagingToken = stagingAuth.token;
 	const prodToken = prodAuth.token;
 	console.log(`Staging token from ${stagingAuth.source}; production token from ${prodAuth.source}.`);
+
+	// Weekly slug guard (before any staging read, media upload or production write).
+	{
+		const existsOnProduction = await prodEntryExists(prodUrl, prodToken, collection, slug);
+		const refusal = weeklyEditionIdCreateRefusal({ collection, slug, existsOnProduction });
+		if (refusal) {
+			console.error(refusal);
+			process.exit(1);
+		}
+	}
 
 	const repoRoot = join(__dirname, "..", "..");
 	const webDir = join(repoRoot, "web");
@@ -457,8 +485,15 @@ async function main() {
 
 	writeFileSync(dataPath, JSON.stringify(payloadData), "utf8");
 
-	// 3) Create or update production (MCP)
+	// 3) Create or update production (MCP). Re-check existence (the guard above ran earlier).
 	const exists = await prodEntryExists(prodUrl, prodToken, collection, slug);
+	{
+		const refusal = weeklyEditionIdCreateRefusal({ collection, slug, existsOnProduction: exists });
+		if (refusal) {
+			console.error(refusal);
+			process.exit(1);
+		}
+	}
 	if (!exists) {
 		await emdashMcpToolsCall(prodUrl, prodToken, "content_create", {
 			collection,
@@ -533,6 +568,10 @@ async function main() {
 			2,
 		),
 	);
+	if (skipBackupVerify) {
+		console.error(SKIP_BACKUP_BANNER);
+		console.error("Promote finished WITHOUT a verified production backup (--skip-backup-verify). Record this in the run log.");
+	}
 }
 
 main().catch((e) => {
