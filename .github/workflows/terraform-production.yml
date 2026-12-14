@@ -1,16 +1,17 @@
 name: Terraform - Production
 
-# Terraform only runs when Terraform inputs change (infra/terraform/** covers *.tf, *.tfvars and
-# .terraform.lock.hcl). A push to main that touches only web/ or docs does not start this workflow.
-# deploy-worker.yml does not depend on it (no needs:/workflow_run) and no required status check
-# points at it, so a skipped run blocks nothing. Real Terraform changes still plan with the same guards.
+# Terraform only runs when Terraform code changes: infra/terraform/** (which covers *.tf, *.tfvars and
+# .terraform.lock.hcl). Nothing else starts it on push, not web/, docs, scripts (including the plan
+# guards) or this workflow file, so a merge with no Terraform change never calls HCP Terraform Cloud
+# (#209's merge did, and failed while app.terraform.io was down). deploy-worker.yml does not depend on
+# this workflow (no needs:/workflow_run) and no required status check points at it (ruleset
+# protect-main has none), so a skipped run blocks nothing. To verify an edit to this file or to a plan
+# guard script, run it with workflow_dispatch (plan-only by default).
 on:
   push:
     branches: [main]
     paths:
       - "infra/terraform/**"
-      - "scripts/terraform-plan-guard-worker-script-upload.ps1"
-      - ".github/workflows/terraform-production.yml"
   workflow_dispatch:
     inputs:
       production_terraform_apply:

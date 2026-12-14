@@ -420,7 +420,7 @@ Freedom Times deploys from the operator machine with `scripts/deploy-staging-loc
 
 #### Staging: pull requests and pushes (plan-only)
 
-Pull requests to `main` that touch `infra/terraform/**` (which includes `*.tf`, `*.tfvars` and `.terraform.lock.hcl`) or the Worker-script plan guard `scripts/terraform-plan-guard-worker-script-upload.ps1`, and pushes to `feat/11-editorial-api-cosmos` that touch those or the workflow file, run `terraform-staging.yml` **plan-only**. A PR that changes only `web/`, docs or other scripts does not start it, so an HCP Terraform outage cannot fail unrelated PRs (`deploy-worker.yml` does not depend on this workflow, and no required status check points at it). The PR trigger does not list the workflow file itself; to test an edit to it, run it with `workflow_dispatch`. When it runs it is Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`, or on this workflow when `staging_worker_deploy=true`). Pull requests also get the plan posted as a comment.
+Pull requests to `main`, and pushes to `feat/11-editorial-api-cosmos`, that touch `infra/terraform/**` (which includes `*.tf`, `*.tfvars` and `.terraform.lock.hcl`) run `terraform-staging.yml` **plan-only**. Nothing else starts it: a change to `web/`, docs, other scripts (including the plan guard scripts) or the workflow file itself does not, so an HCP Terraform outage cannot fail unrelated PRs (`deploy-worker.yml` does not depend on this workflow, and no required status check points at it). To test an edit to the workflow or a plan guard script, run it with `workflow_dispatch`. When it runs it is Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`, or on this workflow when `staging_worker_deploy=true`). Pull requests also get the plan posted as a comment.
 
 #### Staging: manual dispatch
 
@@ -436,7 +436,7 @@ For a real staging deploy, including any Terraform change that touches the Worke
 
 #### Production: push to `main` (plan-only)
 
-A push to `main` that touches `infra/terraform/**`, the plan guard script or `terraform-production.yml` runs `terraform-production.yml` **plan-only** (a push that changes only `web/` or docs does not start it): Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`).
+A push to `main` that touches `infra/terraform/**` runs `terraform-production.yml` **plan-only** (nothing else starts it: a push that changes only `web/`, docs, scripts, the plan guards or the workflow file does not; test those with `workflow_dispatch`): Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`).
 
 #### Production: manual dispatch
 

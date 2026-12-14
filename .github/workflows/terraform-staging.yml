@@ -1,23 +1,20 @@
 name: Terraform - Staging
 
-# Terraform only runs when Terraform inputs change. A PR or push that touches only web/, scripts/
-# (other than the plan guard) or docs does not start this workflow, so an HCP Terraform outage
-# cannot fail unrelated PRs. No other job needs this workflow (no needs:/workflow_run), and no
-# required status check points at it (ruleset protect-main has none), so a skipped run blocks nothing.
-# The PR trigger deliberately does NOT list this workflow file: a PR that only edits it would run a
-# plan against HCP just to test the filter. Edit it, then run it with workflow_dispatch to verify.
+# Terraform only runs when Terraform code changes: infra/terraform/** (which covers *.tf, *.tfvars and
+# .terraform.lock.hcl). A PR or push that touches only web/, docs, scripts (including the plan guards)
+# or this workflow file does not start it, so an HCP Terraform outage cannot fail unrelated PRs. No
+# other job needs this workflow (no needs:/workflow_run), and no required status check points at it
+# (ruleset protect-main has none), so a skipped run blocks nothing. To verify an edit to this file or
+# to a plan guard script, run it with workflow_dispatch (plan-only by default).
 on:
   push:
     branches: [feat/11-editorial-api-cosmos]
     paths:
       - "infra/terraform/**"
-      - "scripts/terraform-plan-guard-worker-script-upload.ps1"
-      - ".github/workflows/terraform-staging.yml"
   pull_request:
     branches: [main]
     paths:
       - "infra/terraform/**"
-      - "scripts/terraform-plan-guard-worker-script-upload.ps1"
   workflow_dispatch:
     inputs:
       staging_terraform_apply:
