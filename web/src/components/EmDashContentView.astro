@@ -492,6 +492,88 @@ const showNotificationsCallout = await notificationsEnabled();
 		text-decoration: none;
 	}
 
+	/* Full-viewport image viewer (src/lib/content/imageLightbox.ts). Pinned to the viewport and
+	   sized from it, never from the image's natural pixel size, so it cannot overflow a phone. */
+	:global(dialog.ft-lightbox) {
+		position: fixed;
+		inset: 0;
+		box-sizing: border-box;
+		width: 100vw;
+		height: 100vh;
+		height: 100dvh;
+		max-width: 100vw;
+		max-height: 100vh;
+		max-height: 100dvh;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		overflow: hidden;
+		background: rgba(0, 0, 0, 0.92);
+		color: #ffffff;
+	}
+
+	:global(dialog.ft-lightbox[open]) {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+	}
+
+	:global(dialog.ft-lightbox::backdrop) {
+		background: rgba(0, 0, 0, 0.92);
+	}
+
+	:global(.ft-lightbox__figure) {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		box-sizing: border-box;
+		min-height: 0;
+		max-width: 100%;
+		max-height: 100%;
+		margin: 0;
+		padding: 0.5rem;
+	}
+
+	:global(.ft-lightbox__img) {
+		display: block;
+		min-height: 0;
+		max-width: 100%;
+		max-height: calc(100dvh - 5rem);
+		width: auto;
+		height: auto;
+		object-fit: contain;
+		border: 0;
+	}
+
+	:global(.ft-lightbox__caption) {
+		max-width: 65ch;
+		margin: 0.5rem 0 0;
+		font-family: "Inter", sans-serif;
+		font-size: 0.8rem;
+		line-height: 1.4;
+		color: #dddddd;
+		text-align: left;
+		overflow-wrap: anywhere;
+		max-height: 3.5rem;
+		overflow-y: auto;
+	}
+
+	:global(.ft-lightbox__close) {
+		position: absolute;
+		top: env(safe-area-inset-top, 0px);
+		right: env(safe-area-inset-right, 0px);
+		width: 2.75rem;
+		height: 2.75rem;
+		border: 0;
+		background: transparent;
+		color: #ffffff;
+		font-size: 2rem;
+		line-height: 1;
+		cursor: pointer;
+	}
+
 	.content-card :global(.emdash-image figcaption) {
 		margin: 0.75rem 0 0;
 		font-family: "Inter", sans-serif;
