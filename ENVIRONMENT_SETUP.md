@@ -466,7 +466,7 @@ For a real production deploy, including any Terraform change that touches the Wo
 12. **Fetch Auth0 App Secret**: Query Auth0 Management API for client secret
 13. **Build Worker**: Always (read-only build; plan-only does not run EmDash migrate `--check`)
 14. **Mutating steps** (Turso SQL, EmDash migrate, wrangler deploy, Worker secrets, then EmDash migrate `--check`): Only on manual dispatch with `production_worker_deploy=true`
-15. **Cleanup** (`scripts/ci-tfc-workspace-lock.sh cleanup`): unlock the workspace if a lock is still held. Runs only when the preflight succeeded (an unreachable HCP Terraform leaves no lock of ours), with the same 3-minute cap. A failed unlock POST only warns; the next preflight clears a stale lock. In both steps an unlock answered with HTTP 409 means the workspace is already unlocked (for example a retried POST whose first attempt landed) and counts as success.
+15. **Cleanup** (`scripts/ci-tfc-workspace-lock.sh cleanup`): unlock the workspace if a lock is still held. Runs only when the preflight succeeded (an unreachable HCP Terraform leaves no lock of ours), with the same 3-minute cap. A failed unlock POST only warns; the next preflight clears a stale lock. In both steps an unlock answered with HTTP 409 triggers one re-read of the workspace: unlocked means a retried POST had already landed and counts as success; still locked means another user or run holds the lock, so the preflight fails with `HCP Terraform workspace locked` and cleanup warns and leaves that lock alone.
 
 ### Retired: 2-pass API CNAME proxying
 

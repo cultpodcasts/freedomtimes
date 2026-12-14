@@ -74,39 +74,52 @@ describe_failure() {
 WS_ID=""
 LOCKED=""
 
+# read_workspace [LEVEL]: sets WS_ID and LOCKED; on failure prints one ::LEVEL:: line (default error).
 read_workspace() {
+  local level="${1:-error}"
   tfc_request GET "$API_BASE/organizations/$TFC_ORG/workspaces/$TFC_WORKSPACE"
   if [ "$CURL_EXIT" -ne 0 ]; then
-    describe_failure "GET workspace $TFC_ORG/$TFC_WORKSPACE"
+    describe_failure "GET workspace $TFC_ORG/$TFC_WORKSPACE" "$level"
     return 1
   fi
   WS_ID="$(jq -r '.data.id // empty' "$BODY_FILE" 2>/dev/null || true)"
   LOCKED="$(jq -r '.data.attributes.locked | if . == null then "" else tostring end' "$BODY_FILE" 2>/dev/null || true)"
   if ! [[ "$WS_ID" =~ ^ws-[A-Za-z0-9]+$ ]]; then
-    echo "::error title=HCP Terraform API error::GET workspace $TFC_ORG/$TFC_WORKSPACE returned HTTP $HTTP_STATUS without a valid workspace id (.data.id is '${WS_ID:-null}')."
+    echo "::$level title=HCP Terraform API error::GET workspace $TFC_ORG/$TFC_WORKSPACE returned HTTP $HTTP_STATUS without a valid workspace id (.data.id is '${WS_ID:-null}')."
     return 1
   fi
   if [ "$LOCKED" != "true" ] && [ "$LOCKED" != "false" ]; then
-    echo "::error title=HCP Terraform API error::GET workspace $TFC_ORG/$TFC_WORKSPACE returned locked='${LOCKED:-null}', expected true or false."
+    echo "::$level title=HCP Terraform API error::GET workspace $TFC_ORG/$TFC_WORKSPACE returned locked='${LOCKED:-null}', expected true or false."
     return 1
   fi
   echo "workspace_id=$WS_ID locked=$LOCKED"
 }
 
+# unlock_workspace REASON LEVEL: 0 unlocked; 1 the unlock call failed (caller reports it);
+# 2 still locked by another user or run; 3 the re-read after a 409 failed (already reported at LEVEL).
 unlock_workspace() {
-  local reason="$1"
+  local reason="$1" level="$2"
   tfc_request POST "$API_BASE/workspaces/$WS_ID/actions/unlock" "{\"reason\":\"$reason\"}"
   if [ "$CURL_EXIT" -eq 0 ]; then
     return 0
   fi
-  # 409 Conflict = the workspace is not locked any more. With --retry-all-errors a POST whose first
-  # attempt unlocked it but lost its response (e.g. --max-time) is retried and gets 409: that is
-  # the outcome we wanted, not a failure (PR #212 review).
-  if [ "$HTTP_STATUS" = "409" ]; then
-    echo "Unlock answered HTTP 409: workspace $WS_ID is already unlocked."
+  if [ "$HTTP_STATUS" != "409" ]; then
+    return 1
+  fi
+  # HCP Terraform answers 409 for "already unlocked" (e.g. a retried POST whose first attempt
+  # landed, --retry-all-errors) and for "locked by a different user" (another user or an active
+  # run). Re-read once to tell them apart (PR #212 review).
+  echo "Unlock answered HTTP 409; re-reading workspace $WS_ID to check its lock state."
+  read_workspace "$level" || return 3
+  if [ "$LOCKED" = "false" ]; then
+    echo "Workspace $WS_ID is confirmed unlocked."
     return 0
   fi
-  return 1
+  return 2
+}
+
+locked_by_other_message() {
+  echo "::$1 title=HCP Terraform workspace locked::workspace $WS_ID is locked by another user or run (unlock answered 409)$2"
 }
 
 read_workspace || exit 1
@@ -114,10 +127,14 @@ read_workspace || exit 1
 if [ "$MODE" = "preflight" ]; then
   if [ "$LOCKED" = "true" ]; then
     echo "Stale lock detected, submitting unlock before terraform init"
-    if ! unlock_workspace "Auto-unlock stale lock before $RUN_LABEL workflow run"; then
-      describe_failure "POST unlock workspace $WS_ID"
-      exit 1
-    fi
+    rc=0
+    unlock_workspace "Auto-unlock stale lock before $RUN_LABEL workflow run" error || rc=$?
+    case "$rc" in
+      0) ;;
+      1) describe_failure "POST unlock workspace $WS_ID"; exit 1 ;;
+      2) locked_by_other_message error ". Wait for that run to finish or unlock it in HCP Terraform, then re-run."; exit 1 ;;
+      *) exit 1 ;;
+    esac
     sleep "$SETTLE_SECONDS"
   fi
   exit 0
@@ -126,10 +143,15 @@ fi
 # cleanup
 if [ "$LOCKED" = "true" ]; then
   echo "Workspace lock still present at job end, submitting cleanup unlock"
-  if ! unlock_workspace "Auto-unlock cleanup after $RUN_LABEL workflow run"; then
-    # Best effort, as before (|| true): the next run's preflight unlocks a stale lock.
-    describe_failure "POST cleanup unlock workspace $WS_ID" warning
-  fi
+  rc=0
+  unlock_workspace "Auto-unlock cleanup after $RUN_LABEL workflow run" warning || rc=$?
+  # Best effort, as before (|| true): the next run's preflight unlocks a stale lock.
+  case "$rc" in
+    0) ;;
+    1) describe_failure "POST cleanup unlock workspace $WS_ID" warning ;;
+    2) locked_by_other_message warning "; leaving that lock alone." ;;
+    *) ;;
+  esac
 else
   echo "Workspace already unlocked"
 fi

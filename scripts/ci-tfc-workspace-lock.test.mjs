@@ -132,11 +132,31 @@ describe('ci-tfc-workspace-lock.sh preflight', () => {
 		assert.match(r.out, /::error title=HCP Terraform unreachable::POST unlock workspace ws-AbC123/);
 	});
 
-	it('treats HTTP 409 on the unlock (already unlocked, e.g. a retried POST) as success', () => {
-		const r = run('preflight', [{ status: '200', body: ws(true) }, { status: '409', exit: 22, body: JSON.stringify({ errors: [{ status: '409', title: 'conflict' }] }) }]);
+	it('409 on the unlock, then the re-read shows unlocked (a retried POST that landed): passes', () => {
+		const r = run('preflight', [
+			{ status: '200', body: ws(true) },
+			{ status: '409', exit: 22, body: JSON.stringify({ errors: [{ status: '409', title: 'conflict' }] }) },
+			{ status: '200', body: ws(false) },
+		]);
 		assert.equal(r.code, 0, r.out);
-		assert.match(r.out, /HTTP 409: workspace ws-AbC123 is already unlocked/);
-		assert.doesNotMatch(r.out, /::error/);
+		assert.equal(r.argv.length, 3);
+		assert.match(r.argv[2], /-X GET/);
+		assert.match(r.out, /HTTP 409; re-reading workspace ws-AbC123/);
+		assert.match(r.out, /Workspace ws-AbC123 is confirmed unlocked/);
+		assert.doesNotMatch(r.out, /::error|::warning/);
+	});
+
+	it('409 on the unlock, then still locked (another user or run): preflight fails fast and says so', () => {
+		const r = run('preflight', [{ status: '200', body: ws(true) }, { status: '409', exit: 22, body: '{}' }, { status: '200', body: ws(true) }]);
+		assert.equal(r.code, 1);
+		assert.match(r.out, /::error title=HCP Terraform workspace locked::workspace ws-AbC123 is locked by another user or run \(unlock answered 409\)/);
+		assert.doesNotMatch(r.out, /confirmed unlocked/);
+	});
+
+	it('409 on the unlock, then the re-read fails: preflight fails with that error', () => {
+		const r = run('preflight', [{ status: '200', body: ws(true) }, { status: '409', exit: 22, body: '{}' }, { status: '000', exit: 28 }]);
+		assert.equal(r.code, 1);
+		assert.match(r.out, /::error title=HCP Terraform unreachable::GET workspace/);
 	});
 
 	it('still fails on other unlock HTTP errors (403)', () => {
@@ -177,11 +197,26 @@ describe('ci-tfc-workspace-lock.sh cleanup', () => {
 		assert.match(r.out, /::warning title=HCP Terraform unreachable::POST cleanup unlock/);
 	});
 
-	it('treats HTTP 409 on the cleanup unlock as already unlocked (no warning)', () => {
-		const r = run('cleanup', [{ status: '200', body: ws(true) }, { status: '409', exit: 22, body: '{}' }]);
+	it('409 on the cleanup unlock, then the re-read shows unlocked: passes with no warning', () => {
+		const r = run('cleanup', [{ status: '200', body: ws(true) }, { status: '409', exit: 22, body: '{}' }, { status: '200', body: ws(false) }]);
 		assert.equal(r.code, 0, r.out);
-		assert.match(r.out, /already unlocked/);
+		assert.match(r.out, /confirmed unlocked/);
 		assert.doesNotMatch(r.out, /::warning|::error/);
+	});
+
+	it('409 on the cleanup unlock, then still locked: warns and leaves the lock alone', () => {
+		const r = run('cleanup', [{ status: '200', body: ws(true) }, { status: '409', exit: 22, body: '{}' }, { status: '200', body: ws(true) }]);
+		assert.equal(r.code, 0, r.out);
+		assert.match(r.out, /::warning title=HCP Terraform workspace locked::workspace ws-AbC123 is locked by another user or run \(unlock answered 409\); leaving that lock alone\./);
+		assert.doesNotMatch(r.out, /::error/);
+		assert.equal(r.argv.filter((a) => /-X POST/.test(a)).length, 1, 'no second unlock attempt');
+	});
+
+	it('409 on the cleanup unlock, then the re-read fails: only warns', () => {
+		const r = run('cleanup', [{ status: '200', body: ws(true) }, { status: '409', exit: 22, body: '{}' }, { status: '000', exit: 28 }]);
+		assert.equal(r.code, 0, r.out);
+		assert.match(r.out, /::warning title=HCP Terraform unreachable::GET workspace/);
+		assert.doesNotMatch(r.out, /::error/);
 	});
 
 	it('fails when the lock state cannot be read', () => {
