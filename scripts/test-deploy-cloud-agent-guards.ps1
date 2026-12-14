@@ -975,6 +975,7 @@ Assert-True ($backupScriptText -match 'Get-FtContentBackendDecision -EnvName "pr
 Assert-True ($backupScriptText -match 'Invoke-FtProductionD1Backup' -and $backupScriptText -match 'wrangler d1 export' -and $backupScriptText -match '--remote') "backup-production-emdash.ps1 exports D1 with wrangler d1 export --remote when production is d1"
 $wrapperText = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "promote-post-with-backup-gate.ps1")
 Assert-True ($wrapperText -match 'if \(-not \$IsWindows\)' -and $wrapperText -match '-UseNativeTurso') "promote-post-with-backup-gate.ps1 passes -UseNativeTurso on non-Windows"
+Assert-True ($wrapperText -match '\[switch\]\$NoWorkerProxy' -and $wrapperText -match '"-NoWorkerProxy", "-SkipFileExport"') "promote-post-with-backup-gate.ps1 -NoWorkerProxy backs up without wrangler and without a .db export"
 $tursoMarker = "Resolving production Worker Turso database"
 $tursoIdx = $backupScriptText.IndexOf($tursoMarker)
 Assert-True ($tursoIdx -gt 0) "backup-production-emdash.ps1 still has the Turso resolve path"
@@ -992,6 +993,15 @@ Assert-True ($backupScriptText -notmatch '\$verification = \$null') "backup-prod
 Assert-True ($backupScriptText -notmatch [regex]::Escape('throw "PRODUCTION BACKUP VERIFY FAILED.')) "backup-production-emdash.ps1 verify failure names its cause (#161)"
 Assert-True ($backupScriptText -notmatch '(?m)^\s*Write-Warning \$w\s*$' -and $backupScriptText -notmatch 'Write-Warning "Source is the named production DB') "backup-production-emdash.ps1 has no unconditional resolver-caveat warnings left"
 Assert-True ($backupScriptText -match 'SkipLiveProvenanceCheck -and \$env:GITHUB_ACTIONS -eq "true"\)\s*\{\s*throw') "backup-production-emdash.ps1 refuses -SkipLiveProvenanceCheck on GitHub Actions"
+# 14 Dec 2026: no-wrangler backup path for the promote gate (agents must not run production wrangler).
+Assert-True ($backupScriptText -match '\[switch\]\$NoWorkerProxy') "backup-production-emdash.ps1 has a -NoWorkerProxy switch"
+Assert-True ($backupScriptText -match 'if \(\$NoWorkerProxy -and \$SkipLiveProvenanceCheck\) \{\s*throw') "backup-production-emdash.ps1 refuses -NoWorkerProxy with -SkipLiveProvenanceCheck"
+Assert-True ($backupScriptText -match 'if \(\$NoWorkerProxy -and \$liveProvenance -ne "match"\) \{\s*throw') "backup-production-emdash.ps1 -NoWorkerProxy requires a live provenance hash match (bootstrap refused)"
+Assert-True ($backupScriptText -match '\$resolveArgs \+= "--no-worker-proxy"' -and $backupScriptText -match '\$env:FT_RESOLVE_NO_WORKER_PROXY = "1"') "backup-production-emdash.ps1 -NoWorkerProxy keeps the resolver and the verify child off wrangler"
+Assert-True ($backupScriptText -match 'resolveMode\s*=') "backup-production-emdash.ps1 records resolveMode in the backup metadata"
+$noProxyIdx = $backupScriptText.IndexOf('if ($NoWorkerProxy -and $liveProvenance -ne "match")')
+$branchCreateIdx = $backupScriptText.IndexOf('"db", "create", $branchName')
+Assert-True ($noProxyIdx -gt 0 -and ($branchCreateIdx -lt 0 -or $noProxyIdx -lt $branchCreateIdx)) "backup-production-emdash.ps1 -NoWorkerProxy provenance refusal comes before any branch"
 Assert-True ($backupScriptText -match 'liveProvenanceCheck\s*=\s*\$liveProvenance') "backup metadata records liveProvenanceCheck"
 $agentsLogPayloadText = [regex]::Match($tursoPathText, '(?s)\$logPayload\s*=\s*\[ordered\]@\{.*?\n\s{8}\}').Value
 Assert-True ($agentsLogPayloadText -match 'liveProvenanceCheck\s*=\s*\$liveProvenance') "agents backup log payload records liveProvenanceCheck (#154)"

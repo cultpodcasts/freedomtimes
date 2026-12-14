@@ -6,6 +6,12 @@
  * Fallback: TURSO_PRODUCTION_EMDASH_DB_URL + TURSO_PRODUCTION_EMDASH_DB_TOKEN (or TURSO_DATABASE_URL
  * when that URL is production EmDash), with an explicit warning that Worker resolve failed.
  *
+ * No-wrangler mode (--no-worker-proxy, or env FT_RESOLVE_NO_WORKER_PROXY=1): skip
+ * getPlatformProxy entirely and use the env pair above. For agents, which must not run
+ * production wrangler. The env source is unproven on its own: backup-production-emdash.ps1
+ * -NoWorkerProxy then REQUIRES the live provenance hash match (#148) before any branch, and the
+ * promote gate only accepts such a backup when liveProvenanceCheck is "match".
+ *
  * NEVER silently assume freedomtimes-emdash-production — that named DB can be a stale thin corpus
  * while the Worker points at a working branch (incident 2026-09-07).
  *
@@ -19,7 +25,6 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getPlatformProxy } from "wrangler";
 import {
 	NAMED_PRODUCTION_DB_DEFAULT,
 	libsqlHostname,
@@ -44,18 +49,22 @@ function parseArgs(argv) {
 		databaseName: "",
 		organization: resolveTursoOrganization(),
 		allowEnvFallback: true,
+		noWorkerProxy: process.env.FT_RESOLVE_NO_WORKER_PROXY === "1",
 	};
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i];
 		if (a === "--json") out.json = true;
 		else if (a === "--inventory") out.inventory = true;
 		else if (a === "--no-env-fallback") out.allowEnvFallback = false;
+		else if (a === "--no-worker-proxy") out.noWorkerProxy = true;
 		else if (a === "--out" && argv[i + 1]) out.outPath = argv[++i];
 		else if (a === "--database-name" && argv[i + 1]) out.databaseName = argv[++i];
 		else if (a === "--organization" && argv[i + 1]) out.organization = argv[++i];
 		else if (a === "--help" || a === "-h") {
 			console.log(`Usage: node resolve-production-worker-turso.mjs [--inventory] [--out path] [--database-name name]
-  --no-env-fallback   Fail if Worker proxy resolve fails (do not use .env / process TURSO_*)`);
+  --no-env-fallback   Fail if Worker proxy resolve fails (do not use .env / process TURSO_*)
+  --no-worker-proxy   Never run production wrangler; use TURSO_PRODUCTION_EMDASH_DB_URL/TOKEN
+                      (also FT_RESOLVE_NO_WORKER_PROXY=1). Prove it with the live provenance check.`);
 			process.exit(0);
 		}
 	}
@@ -74,6 +83,8 @@ function looksProductionEmdashUrl(url) {
 
 async function resolveFromWorkerProxy() {
 	const configPath = path.join(webDir, "wrangler.jsonc");
+	// Imported here so --no-worker-proxy never loads wrangler at all.
+	const { getPlatformProxy } = await import("wrangler");
 	const { env, dispose } = await getPlatformProxy({
 		configPath,
 		environment: "production",
@@ -117,7 +128,27 @@ async function main() {
 	let resolved;
 	let warnings = [];
 
-	try {
+	if (args.noWorkerProxy) {
+		if (!args.allowEnvFallback) {
+			console.error(JSON.stringify({ ok: false, error: "usage", message: "--no-worker-proxy and --no-env-fallback leave nothing to resolve from." }));
+			process.exit(2);
+		}
+		resolved = resolveFromEnv();
+		if (!resolved) {
+			console.error(
+				JSON.stringify({
+					ok: false,
+					error: "resolve_failed",
+					message: "No-wrangler mode: TURSO_PRODUCTION_EMDASH_DB_URL + TURSO_PRODUCTION_EMDASH_DB_TOKEN are not set (or do not name a production EmDash DB).",
+					hint: "Fill them from .env.dev (backup-production-emdash.ps1 does this), then prove the host with the live provenance check.",
+				}),
+			);
+			process.exit(2);
+		}
+		warnings.push(
+			`No-wrangler mode: using ${resolved.source} without asking the Worker. Only trust this backup source after the live provenance hash matches (#148).`,
+		);
+	} else try {
 		resolved = await resolveFromWorkerProxy();
 	} catch (e) {
 		const msg = String(e?.message ?? e);
@@ -180,6 +211,7 @@ async function main() {
 	const result = {
 		ok: true,
 		source: resolved.source,
+		resolveMode: args.noWorkerProxy ? "env-no-worker-proxy" : resolved.source.startsWith("wrangler-") ? "worker-proxy" : "env-fallback",
 		workerTursoHost: host,
 		databaseName,
 		organization: args.organization,

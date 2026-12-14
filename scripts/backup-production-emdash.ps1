@@ -64,6 +64,17 @@
   backup (Cloudflare D1 Time Travel remains the cloud snapshot). If production is turso
   (the default, and the current ship state), the Turso path below is used unchanged.
 
+  -NoWorkerProxy (no production wrangler; the agent path, since agents must not run production
+  wrangler): the resolver skips getPlatformProxy and reads TURSO_PRODUCTION_EMDASH_DB_URL/TOKEN
+  (from the process or .env.dev). That source is unproven on its own, so -NoWorkerProxy REQUIRES
+  the live provenance check (#148) to return a hash match before any branch: a bootstrap (404)
+  outcome or -SkipLiveProvenanceCheck is refused. The metadata records resolveMode
+  env-no-worker-proxy and liveProvenanceCheck match, which the promote gate accepts
+  (web/scripts/lib/backup-metadata-gate.mjs). Pair it with -SkipFileExport so nothing is exported:
+    pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction -NoWorkerProxy -UseNativeTurso -SkipFileExport
+  Needs the Turso CLI login (branch + read-only branch token) and the staging token, as before;
+  no wrangler, no Cloudflare token, no new secret.
+
   Linux / Cloud Agent box: native `turso` is the default. -UseNativeTurso is still
   accepted but is not required. On Windows, WSL remains the default unless
   -UseNativeTurso is passed. promote-post-with-backup-gate.ps1 does not need the flag
@@ -86,7 +97,8 @@ param(
     [int]$VerifyMaxAgeHours = 24,
     [string]$AgentsRepo,
     [switch]$SkipAgentsLog,
-    [switch]$SkipLiveProvenanceCheck
+    [switch]$SkipLiveProvenanceCheck,
+    [switch]$NoWorkerProxy
 )
 
 Set-StrictMode -Version Latest
@@ -124,6 +136,9 @@ $script:ProductionBackupEnvDevKeys = @(
 
 if (-not $AllowProduction) {
     throw "Refusing production EmDash backup without -AllowProduction."
+}
+if ($NoWorkerProxy -and $SkipLiveProvenanceCheck) {
+    throw "Refusing -NoWorkerProxy with -SkipLiveProvenanceCheck: without production wrangler, the live provenance hash match (#148) is the only proof the backup source is the live Worker's DB."
 }
 if ($SkipLiveProvenanceCheck -and $env:GITHUB_ACTIONS -eq "true") {
     throw "Refusing -SkipLiveProvenanceCheck on GitHub Actions (#148): CI must prove the backup source is the live Worker's DB."
@@ -503,6 +518,12 @@ try {
     $resolveScript = Join-Path $repoRoot "web/scripts/resolve-production-worker-turso.mjs"
     $resolveOut = Join-Path $backupDir "_tmp-resolve-$timestampUtc.json"
     $resolveArgs = @($resolveScript, "--inventory", "--emit-env-file", "--out", $resolveOut)
+    if ($NoWorkerProxy) {
+        # No production wrangler: resolver and the verify child (which re-resolves) read the env pair.
+        $resolveArgs += "--no-worker-proxy"
+        $env:FT_RESOLVE_NO_WORKER_PROXY = "1"
+        Write-Host "-NoWorkerProxy: resolving from TURSO_PRODUCTION_EMDASH_DB_URL (no wrangler); the live provenance hash must match." -ForegroundColor Cyan
+    }
     # Explicit DB name skips hostname parsing (the resolver strips "-<org>" from
     # libsql://<db>-<org>.<region>.turso.io and refuses if it cannot).
     if (-not [string]::IsNullOrWhiteSpace($DatabaseNameOverride)) {
@@ -544,6 +565,9 @@ try {
     else {
         $liveOutcome = Assert-DeployLiveWorkerTursoHostMatchesBackup -Phase PreBackup -ExpectedTursoHost $workerHost
         $liveProvenance = if ($liveOutcome -eq "Match") { "match" } else { "bootstrap" }
+    }
+    if ($NoWorkerProxy -and $liveProvenance -ne "match") {
+        throw "Refusing -NoWorkerProxy backup: live provenance check returned '$liveProvenance', not a hash match, so the env source is not proven to be the live Worker's DB. Nothing was backed up."
     }
     $resolverWarnings = if ($resolved.PSObject.Properties["warnings"] -and $resolved.warnings) { [string[]]@($resolved.warnings) } else { [string[]]@() }
     Write-DeployBackupSourceCaveats -LiveProvenance $liveProvenance -ResolverWarnings $resolverWarnings `
@@ -718,6 +742,9 @@ try {
         if ($verifyAgainstBranch) {
             Remove-Item Env:TURSO_BACKUP_DATABASE_URL, Env:TURSO_BACKUP_AUTH_TOKEN -ErrorAction SilentlyContinue
         }
+        if ($NoWorkerProxy) {
+            Remove-Item Env:FT_RESOLVE_NO_WORKER_PROXY -ErrorAction SilentlyContinue
+        }
     }
     if ($env:GITHUB_ACTIONS -eq "true") {
         Write-BackupVerifySummaryForCi -ReportPath $verifyReportPath -ExitCode $verifyRun.ExitCode -Output $verifyRun.Output
@@ -746,6 +773,7 @@ try {
         backupFile         = $backupFileRel
         workerTursoHost    = $workerHost
         resolveSource      = [string]$resolved.source
+        resolveMode        = $(if ($NoWorkerProxy) { "env-no-worker-proxy" } elseif (([string]$resolved.source).StartsWith("wrangler-")) { "worker-proxy" } else { "env-fallback" })
         # #148: match = live Worker host hash proved the source; bootstrap / skipped = unproven.
         liveProvenanceCheck = $liveProvenance
         postCount          = $postCount

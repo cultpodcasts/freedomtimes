@@ -124,6 +124,15 @@ Read **`AGENTS.md`** first, then [§ Standard path](#standard-path-github-action
 4. **EmDash content/schema** — Deploy scripts do not promote CMS content. Use EmDash MCP for stored PT JSON; see `AGENTS.md` § EmDash MCP.
 5. **CLI auth** — On wrangler, gh, terraform, or turso auth failure: **STOP**, name the CLI and auth command, wait for operator.
 
+### Promote backup gate without production wrangler
+
+Agents must not run production wrangler, and the promote gate used to accept only a backup whose source came from the production Worker proxy (wrangler `getPlatformProxy`), so on 14 Dec 2026 promote ran with `--skip-backup-verify`. The gate now accepts a fresh (24h), verified backup whose source is **proven** either way ([`web/scripts/lib/backup-metadata-gate.mjs`](../scripts/lib/backup-metadata-gate.mjs)):
+
+- `resolveSource` `wrangler-getPlatformProxy-production` (Jon's machine), or
+- `liveProvenanceCheck: match`: the backed-up host hash equals `tursoHostSha256` from the public `/api/deploy-provenance.json` ([#148](https://github.com/cultpodcasts/freedomtimes/issues/148)).
+
+The agent path is `pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction -NoWorkerProxy -UseNativeTurso -SkipFileExport` (or `promote-post-with-backup-gate.ps1 ... -NoWorkerProxy`). `-NoWorkerProxy` resolves from `TURSO_PRODUCTION_EMDASH_DB_URL`/`TOKEN` (see [Local backup credentials](#local-backup-credentials-envdev)), refuses `-SkipLiveProvenanceCheck` and a `bootstrap` outcome, records `resolveMode: env-no-worker-proxy`, and with `-SkipFileExport` exports nothing: the Turso branch is the backup ([§ Backups are never public](#backups-are-never-public)). No Cloudflare token, no new secret. `--skip-backup-verify` stays for emergencies only and prints a boxed banner before and after the write. Runbook: [`CONTENT_PROMOTION_RUNBOOK.md` § Production backup verify](../CONTENT_PROMOTION_RUNBOOK.md#production-backup-verify-promote-gate).
+
 ### Which script for which goal
 
 ```

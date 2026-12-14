@@ -36,6 +36,7 @@ import {
 	openSqliteReadonly,
 	weeklySlugsSample,
 } from "./lib/production-emdash-inventory.mjs";
+import { pickPromoteBackup, evaluateBackupMetadata } from "./lib/backup-metadata-gate.mjs";
 import {
 	STAGING_DEFAULT_URL,
 	StagingAuthError,
@@ -141,26 +142,27 @@ async function resolveWorkerLive() {
 	};
 }
 
+/**
+ * Newest record that passes the promote gate (verification.pass, fresh, and a source proven
+ * to be the live Worker's DB: Worker proxy or a live provenance match; see
+ * lib/backup-metadata-gate.mjs), plus the newest fresh record that failed, for the message.
+ */
 function findNewestVerifiedMetadata(metaDir, maxAgeHours) {
-	if (!existsSync(metaDir)) return null;
-	const cutoff = Date.now() - maxAgeHours * 3600 * 1000;
-	const files = readdirSync(metaDir)
-		.filter((f) => f.endsWith(".json"))
-		.map((f) => path.join(metaDir, f))
-		.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-	for (const file of files) {
+	if (!existsSync(metaDir)) return { found: null, rejected: null };
+	const candidates = [];
+	for (const f of readdirSync(metaDir)) {
+		if (!f.endsWith(".json")) continue;
+		const file = path.join(metaDir, f);
 		try {
 			const meta = JSON.parse(readFileSync(file, "utf8"));
-			const created = Date.parse(meta.createdAtUtc || meta.verification?.verifiedAtUtc || "");
-			if (!Number.isFinite(created) || created < cutoff) continue;
-			if (meta.verification?.pass === true) {
-				return { file, meta };
-			}
+			// Skip verify reports (<stamp>-verify.json): only backup records have kind/createdAtUtc.
+			if (!meta || typeof meta !== "object" || (!meta.kind && !meta.createdAtUtc)) continue;
+			candidates.push({ file, meta, mtimeMs: statSync(file).mtimeMs });
 		} catch {
 			/* skip */
 		}
 	}
-	return null;
+	return pickPromoteBackup(candidates, { maxAgeHours });
 }
 
 async function loadBackupPosts(args) {
@@ -228,7 +230,7 @@ async function main() {
 	if (args.checkMetadata) {
 		const metaPath = path.resolve(repoRoot, args.checkMetadata);
 		if (args.checkMetadata === "newest" || args.checkMetadata === "auto") {
-			const found = findNewestVerifiedMetadata(
+			const { found, rejected } = findNewestVerifiedMetadata(
 				path.join(repoRoot, ".release", "rollback-branches"),
 				args.maxAgeHours,
 			);
@@ -238,7 +240,13 @@ async function main() {
 						{
 							pass: false,
 							error: "no_fresh_verified_backup",
-							message: `No .release/rollback-branches/*.json with verification.pass=true newer than ${args.maxAgeHours}h. Run: pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction`,
+							message:
+								`No .release/rollback-branches/*.json with verification.pass=true, newer than ${args.maxAgeHours}h, ` +
+								`and a source proven to be the live Worker's DB. ` +
+								`No production wrangler needed: pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction -NoWorkerProxy -UseNativeTurso -SkipFileExport`,
+							rejected: rejected
+								? { metadataFile: rejected.file, failures: rejected.result.failures }
+								: null,
 						},
 						null,
 						2,
@@ -255,6 +263,9 @@ async function main() {
 				backupDatabase: found.meta.backupDatabase ?? found.meta.rollbackDatabase,
 				rollbackDatabase: found.meta.rollbackDatabase ?? found.meta.backupDatabase,
 				workerTursoHost: found.meta.workerTursoHost,
+				resolveSource: found.meta.resolveSource,
+				liveProvenanceCheck: found.meta.liveProvenanceCheck,
+				provenance: found.result.provenance.how,
 				postCount: found.meta.postCount ?? found.meta.verification?.backupCount,
 				verification: found.meta.verification,
 			};
@@ -267,10 +278,9 @@ async function main() {
 			process.exit(1);
 		}
 		const meta = JSON.parse(readFileSync(metaPath, "utf8"));
-		const created = Date.parse(meta.createdAtUtc || "");
-		const ageOk =
-			Number.isFinite(created) && Date.now() - created <= args.maxAgeHours * 3600 * 1000;
-		const pass = meta.verification?.pass === true && ageOk;
+		const gate = evaluateBackupMetadata(meta, { maxAgeHours: args.maxAgeHours });
+		const ageOk = !gate.failures.some((f) => f.startsWith("metadata older than") || f.startsWith("createdAtUtc"));
+		const pass = gate.pass;
 		const report = {
 			pass,
 			mode: "check-metadata",
@@ -279,12 +289,8 @@ async function main() {
 			maxAgeHours: args.maxAgeHours,
 			verificationPass: meta.verification?.pass === true,
 			createdAtUtc: meta.createdAtUtc,
-			failures: pass
-				? []
-				: [
-						!meta.verification?.pass ? "verification.pass is not true" : null,
-						!ageOk ? `metadata older than ${args.maxAgeHours}h` : null,
-					].filter(Boolean),
+			provenance: gate.provenance.how,
+			failures: gate.failures,
 			meta: {
 				sourceDatabase: meta.sourceDatabase,
 				backupDatabase: meta.backupDatabase ?? meta.rollbackDatabase,
