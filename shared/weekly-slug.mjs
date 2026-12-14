@@ -8,8 +8,17 @@
  * - Public slug (from 8 Nov 2026): <groups>-cult-news-{d}-{month}-{yyyy}
  *     e.g. vivarium-novum-novara-bestie-cult-news-6-december-2026
  *
+ * The public slug shape alone is not enough on the site: a midweek post in house style
+ * (e.g. opus-dei-cult-news-10-december-2026) would match it. So the site uses
+ * isWeeklyEntry(), which also requires coverage_start AND coverage_end for a public-slug
+ * match (every weekly carries both; midweeks don't). isWeeklySlug() is the slug-only rule
+ * (promote guard, backup inventory sample).
+ *
+ * MIRROR: freedomtimes-agents/src/weeklyTitleSlug.ts keeps its own copy of the public-slug
+ * regex for the pipeline. This file is canonical; change both together.
+ *
  * Plain ESM with JSDoc so Astro/TS (allowJs) and node scripts (.mjs) import the same file.
- * Tests: shared/weekly-slug.test.mjs (node --test) and web/scripts/test-weekly-slug.mts.
+ * Tests: shared/weekly-slug.test.mjs (node --test, CI Guards) and web/scripts/test-weekly-list.mts.
  */
 
 /** Edition-id prefix ("weekly-summary-"). */
@@ -31,9 +40,12 @@ export const WEEKLY_SLUG_MONTHS = Object.freeze([
 	"december",
 ]);
 
-/** Public weekly slug: <groups>-cult-news-{d}-{month}-{yyyy}. */
+/**
+ * Public weekly slug: <groups>-cult-news-{d}-{month}-{yyyy}. Groups are hyphen-separated
+ * [a-z0-9] words (no leading, trailing or doubled hyphen). Captures: 1 day, 2 month, 3 year.
+ */
 export const WEEKLY_PUBLIC_SLUG_PATTERN = new RegExp(
-	"^[a-z0-9-]+-cult-news-\\d{1,2}-(" + WEEKLY_SLUG_MONTHS.join("|") + ")-\\d{4}$",
+	"^[a-z0-9]+(?:-[a-z0-9]+)*-cult-news-(\\d{1,2})-(" + WEEKLY_SLUG_MONTHS.join("|") + ")-(\\d{4})$",
 );
 
 /**
@@ -61,4 +73,29 @@ export function isWeeklyPublicSlug(slug) {
  */
 export function isWeeklySlug(slug) {
 	return isWeeklyEditionIdSlug(slug) || isWeeklyPublicSlug(slug);
+}
+
+/**
+ * Site rule: edition-id slug, or public slug WITH coverage_start and coverage_end set.
+ * @param {unknown} slug
+ * @param {{ coverageStart?: unknown, coverageEnd?: unknown }} [coverage]
+ * @returns {boolean}
+ */
+export function isWeeklyEntry(slug, coverage = {}) {
+	if (isWeeklyEditionIdSlug(slug)) return true;
+	if (!isWeeklyPublicSlug(slug)) return false;
+	const filled = (/** @type {unknown} */ v) => typeof v === "string" && v.trim().length > 0;
+	return filled(coverage.coverageStart) && filled(coverage.coverageEnd);
+}
+
+/**
+ * The edition id for the same week as a public weekly slug (same date tail), else null.
+ * vivarium-novum-cult-news-6-december-2026 -> weekly-summary-6-december-2026
+ * @param {unknown} slug
+ * @returns {string | null}
+ */
+export function weeklyEditionIdForPublicSlug(slug) {
+	if (typeof slug !== "string") return null;
+	const m = WEEKLY_PUBLIC_SLUG_PATTERN.exec(slug);
+	return m ? WEEKLY_EDITION_SLUG_PREFIX + m[1] + "-" + m[2] + "-" + m[3] : null;
 }

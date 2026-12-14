@@ -13,7 +13,7 @@
 
 export const PUBLISHER_LOGO_PATH = '/social/avatar-ft-400.png';
 export const PUBLISHER_LOGO_SIZE = 400;
-import { WEEKLY_EDITION_SLUG_PREFIX, isWeeklySlug } from '../../../../shared/weekly-slug.mjs';
+import { WEEKLY_EDITION_SLUG_PREFIX, isWeeklyEntry, isWeeklySlug } from '../../../../shared/weekly-slug.mjs';
 
 /** Edition-id prefix (`weekly-summary-`). Weeklies also use public slugs; see `isWeeklySummarySlug`. */
 export const WEEKLY_SUMMARY_SLUG_PREFIX: string = WEEKLY_EDITION_SLUG_PREFIX;
@@ -335,6 +335,18 @@ export function serializeJsonLd(value: unknown): string {
  */
 export function isWeeklySummarySlug(slug: string | null | undefined): boolean {
 	return isWeeklySlug(slug);
+}
+
+/**
+ * Site rule for "this entry is a weekly": an edition-id slug, or a public weekly slug with
+ * coverage_start AND coverage_end (so a midweek in house slug style is not a weekly).
+ */
+export function isWeeklySummaryEntry(
+	slug: string | null | undefined,
+	coverageStart: string | null | undefined,
+	coverageEnd: string | null | undefined,
+): boolean {
+	return isWeeklyEntry(slug, { coverageStart, coverageEnd });
 }
 
 export interface WeeklyListItem {

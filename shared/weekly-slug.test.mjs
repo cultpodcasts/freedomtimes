@@ -4,8 +4,10 @@ import { describe, it } from "node:test";
 import {
 	WEEKLY_EDITION_SLUG_PREFIX,
 	isWeeklyEditionIdSlug,
+	isWeeklyEntry,
 	isWeeklyPublicSlug,
 	isWeeklySlug,
+	weeklyEditionIdForPublicSlug,
 } from "./weekly-slug.mjs";
 
 const PUBLIC = [
@@ -49,9 +51,37 @@ describe("weekly slug detection", () => {
 			"vivarium-novum-cult-news-6-december-2026-extra",
 			"vivarium novum-cult-news-6-december-2026",
 			"opus-dei-spain-investigation",
+			"-vivarium-cult-news-6-december-2026",
+			"vivarium--novum-cult-news-6-december-2026",
+			"vivarium-novum--cult-news-6-december-2026",
 		]) {
 			assert.ok(!isWeeklySlug(s), JSON.stringify(s));
 		}
 		for (const v of [null, undefined, 42, {}]) assert.ok(!isWeeklySlug(v));
+	});
+});
+
+describe("isWeeklyEntry (site rule)", () => {
+	const cov = { coverageStart: "2026-11-30", coverageEnd: "2026-12-06" };
+	it("public slug needs both coverage dates; edition ids never do", () => {
+		assert.ok(isWeeklyEntry("vivarium-novum-novara-bestie-cult-news-6-december-2026", cov));
+		assert.ok(!isWeeklyEntry("opus-dei-cult-news-10-december-2026", {}));
+		assert.ok(!isWeeklyEntry("opus-dei-cult-news-10-december-2026", { coverageStart: "2026-12-01" }));
+		assert.ok(!isWeeklyEntry("opus-dei-cult-news-10-december-2026", { coverageStart: " ", coverageEnd: "2026-12-07" }));
+		assert.ok(isWeeklyEntry("weekly-summary-1-november-2026"));
+		assert.ok(!isWeeklyEntry("opus-dei-spain-investigation", cov));
+	});
+});
+
+describe("weeklyEditionIdForPublicSlug", () => {
+	it("derives the edition id from the date tail", () => {
+		assert.equal(weeklyEditionIdForPublicSlug("vivarium-novum-novara-bestie-cult-news-6-december-2026"), "weekly-summary-6-december-2026");
+		assert.equal(
+			weeklyEditionIdForPublicSlug("vivarium-novum-reiki-sspx-resistance-belief-coding-cult-news-13-december-2026"),
+			"weekly-summary-13-december-2026",
+		);
+		assert.equal(weeklyEditionIdForPublicSlug("weekly-summary-6-december-2026"), null);
+		assert.equal(weeklyEditionIdForPublicSlug("opus-dei-spain-investigation"), null);
+		assert.equal(weeklyEditionIdForPublicSlug(null), null);
 	});
 });
