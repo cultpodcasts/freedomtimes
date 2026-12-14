@@ -540,6 +540,8 @@ const showNotificationsCallout = await notificationsEnabled();
 		display: block;
 		min-height: 0;
 		max-width: 100%;
+		/* vh first: older Android WebView (Capacitor) and iOS Safari before 15.4 drop the dvh line. */
+		max-height: calc(100vh - 5rem);
 		max-height: calc(100dvh - 5rem);
 		width: auto;
 		height: auto;

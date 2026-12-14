@@ -21,7 +21,7 @@ This guide documents how to manage Freedom Times environments locally and in CI/
 - **Staging**: `staging.freedomtimes.news`
   - Auth0 API: `https://api-staging.freedomtimes.news`
   - Cloudflare Worker: `freedomtimes-staging`
-  - Branched deployment: `feat/11-editorial-api-cosmos`
+  - Deployed from pull requests to `main` (`deploy-worker.yml`)
 
 - **Production**: `freedomtimes.news`
   - Auth0 API: `https://api.freedomtimes.news`
@@ -310,7 +310,7 @@ If you also need GitHub Actions to hold the same values, run:
 - `AUTH0_LOGIN_APP_CLIENT_SECRET_PRODUCTION`
 - `TURSO_TOKEN` (production Turso Platform API token, mapped to `TF_VAR_turso_api_token`; first non-empty of `TURSO_PLATFORM_API_TOKEN`, `TF_VAR_turso_api_token`, `TURSO_TOKEN`)
 - `TURSO_TOKEN_STAGING` (staging Turso Platform API token, mapped to `TF_VAR_turso_api_token`; first non-empty of `TURSO_TOKEN_STAGING`, `TURSO_PLATFORM_API_TOKEN`, `TF_VAR_turso_api_token`, `TURSO_TOKEN`)
-- `TURSO_STAGING_EMDASH_DB_URL` (`staging` environment secret) and `TURSO_STAGING_EMDASH_DB_TOKEN` (repo secret): the staging EmDash DB URL and token, mirroring `TURSO_PRODUCTION_EMDASH_DB_URL` / `TURSO_PRODUCTION_EMDASH_DB_TOKEN`. When both are set, **Deploy Worker to Staging** (`deploy-worker.yml`) skips its Terraform setup and init and uses them, so staging deploys do not depend on HCP Terraform Cloud; otherwise it reads the Terraform outputs as before.
+- `TURSO_STAGING_EMDASH_DB_URL` and `TURSO_STAGING_EMDASH_DB_TOKEN`: the staging EmDash DB URL and token, mirroring `TURSO_PRODUCTION_EMDASH_DB_URL` / `TURSO_PRODUCTION_EMDASH_DB_TOKEN`. When both are set, **Deploy Worker to Staging** (`deploy-worker.yml`) skips its Terraform setup and init and uses them, so staging deploys do not depend on HCP Terraform Cloud; otherwise it reads the Terraform outputs as before. **Both are `staging` environment secrets** (`gh secret set NAME --env staging`), never repo secrets: only the staging job (`environment: staging`) needs them. The token is minted **with an expiry** and rotated before it lapses; see [Staging EmDash Turso secrets: scope, expiry and rotation](web/docs/DEPLOY.md#staging-emdash-turso-secrets-scope-expiry-and-rotation). (When these were added on 14 Dec 2026, in #209, the token was a repo secret minted without expiry; PR #212's post-merge checklist moves it.)
   - Both lists come from `Get-TursoPlatformApiTokenCandidateNames` in `scripts/terraform-turso-env.ps1`, the order Terraform uses locally. Before uploading either one, the script probes it against the Turso Platform API and warns on a 401 (it still uploads, and never prints the value).
 - `TURSO_PRODUCTION_EMDASH_DB_TOKEN` (production EmDash DB JWT). This is the single source of the production EmDash token: `terraform-production.yml` fails with a clear error when the secret is missing, and `Resolve-ProductionEmdashTursoToken` in `resolve-turso-build-credentials.ps1` reads the same key from `.env.dev` locally (Cloud Agents may instead pair the process `TURSO_AUTH_TOKEN`, AGENTS.md CA-14 and CA-21). Terraform no longer mints this token: `turso_database_token.emdash` and its `turso_database_auth_token` output were retired after Turso rejected the minted JWT ([#137](https://github.com/cultpodcasts/freedomtimes/issues/137)).
 - `PUSH_PRODUCTION_ANDROID_FCM_PROJECT_ID`, `PUSH_PRODUCTION_ANDROID_FCM_CLIENT_EMAIL`, `PUSH_PRODUCTION_ANDROID_FCM_PRIVATE_KEY` (required by the production workflow's scheduler secret check, even on plan-only runs)
@@ -418,9 +418,9 @@ Freedom Times deploys from the operator machine with `scripts/deploy-staging-loc
 
 ### Triggering runs
 
-#### Staging: pull requests and pushes (plan-only)
+#### Staging: pull requests (plan-only)
 
-Pull requests to `main` that touch `infra/terraform/**` (which includes `*.tf`, `*.tfvars` and `.terraform.lock.hcl`) or the Worker-script plan guard `scripts/terraform-plan-guard-worker-script-upload.ps1`, and pushes to `feat/11-editorial-api-cosmos` that touch those or the workflow file, run `terraform-staging.yml` **plan-only**. A PR that changes only `web/`, docs or other scripts does not start it, so an HCP Terraform outage cannot fail unrelated PRs (`deploy-worker.yml` does not depend on this workflow, and no required status check points at it). The PR trigger does not list the workflow file itself; to test an edit to it, run it with `workflow_dispatch`. When it runs it is Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`, or on this workflow when `staging_worker_deploy=true`). Pull requests also get the plan posted as a comment.
+Pull requests to `main` that touch `infra/terraform/**` (which includes `*.tf`, `*.tfvars` and `.terraform.lock.hcl`) run `terraform-staging.yml` **plan-only**. Nothing else starts it: a change to `web/`, docs, other scripts (including the plan guard scripts and `scripts/ci-tfc-workspace-lock.sh`) or the workflow file itself does not, so an HCP Terraform outage cannot fail unrelated PRs. There is no push trigger (`deploy-worker.yml` does not depend on this workflow, and no required status check points at it). To test an edit to the workflow, a plan guard script or `scripts/ci-tfc-workspace-lock.sh`, run it with `workflow_dispatch`. When it runs it is Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`, or on this workflow when `staging_worker_deploy=true`). Pull requests also get the plan posted as a comment.
 
 #### Staging: manual dispatch
 
@@ -436,7 +436,7 @@ For a real staging deploy, including any Terraform change that touches the Worke
 
 #### Production: push to `main` (plan-only)
 
-A push to `main` that touches `infra/terraform/**`, the plan guard script or `terraform-production.yml` runs `terraform-production.yml` **plan-only** (a push that changes only `web/` or docs does not start it): Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`).
+A push to `main` that touches `infra/terraform/**` runs `terraform-production.yml` **plan-only** (nothing else starts it: a push that changes only `web/`, docs, scripts, the plan guards or the workflow file does not; test those with `workflow_dispatch`): Terraform plan and the plan guards. Nothing is applied or deployed (no EmDash migrate `--check`; that stays on `deploy-worker.yml`).
 
 #### Production: manual dispatch
 
@@ -456,7 +456,7 @@ For a real production deploy, including any Terraform change that touches the Wo
 2. **Resolve run mode**: Work out once whether this run applies Terraform (`apply`) and mutates the Worker (`deploy`), from the dispatch inputs. Every later step reads `steps.mode.outputs.*`.
 3. **Setup Terraform**: Install TF 1.14.8 (`hashicorp/setup-terraform@v4`)
 4. **Validate Environment**: Check all required secrets/vars present (including `TF_VAR_cloudflare_analytics_api_token`)
-5. **Preflight Unlock**: Unlock TF Cloud workspace if stale lock exists
+5. **Preflight Unlock** (`scripts/ci-tfc-workspace-lock.sh preflight`, step id `tfc_preflight`): read the HCP Terraform workspace and unlock a stale lock. Every call is bounded (10 s connect, 20 s per attempt, 3 attempts, 3-minute step cap). It fails the run with `HCP Terraform unreachable` (no HTTP response, e.g. app.terraform.io down) or `HCP Terraform API error` (401/403/404, or a workspace JSON without an `ws-` id or a true/false lock state), never silently. On `HCP Terraform unreachable`, check https://status.hashicorp.com/ and re-run once it is healthy.
 6. **Terraform Init**: Initialize remote state
 7. **Terraform Validate**: Check syntax
 8. **Terraform Plan**: Generate execution plan. The workflows no longer run `terraform import` / `terraform state rm` steps; adopting or forgetting resources is done with config-level `import {}` / `removed {}` / `moved {}` blocks.
@@ -466,7 +466,7 @@ For a real production deploy, including any Terraform change that touches the Wo
 12. **Fetch Auth0 App Secret**: Query Auth0 Management API for client secret
 13. **Build Worker**: Always (read-only build; plan-only does not run EmDash migrate `--check`)
 14. **Mutating steps** (Turso SQL, EmDash migrate, wrangler deploy, Worker secrets, then EmDash migrate `--check`): Only on manual dispatch with `production_worker_deploy=true`
-15. **Cleanup**: Unlock TF Cloud workspace
+15. **Cleanup** (`scripts/ci-tfc-workspace-lock.sh cleanup`): unlock the workspace if a lock is still held. Runs only when the preflight succeeded (an unreachable HCP Terraform leaves no lock of ours), with the same 3-minute cap. A failed unlock POST only warns; the next preflight clears a stale lock. In both steps an unlock answered with HTTP 409 triggers one re-read of the workspace: unlocked means a retried POST had already landed and counts as success; still locked means another user or run holds the lock, so the preflight fails with `HCP Terraform workspace locked` and cleanup warns and leaves that lock alone.
 
 ### Retired: 2-pass API CNAME proxying
 

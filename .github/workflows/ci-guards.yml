@@ -6,7 +6,9 @@ name: CI Guards
 #     dumps/prints a database, and git tracks no database or dump file.
 #   - scripts/test-deploy-cloud-agent-guards.ps1: deploy/backup guard unit tests (incl. #142).
 #   - scripts/test-path-entry.ps1: native-Turso ~/.turso fallback sets $env:PATH on Linux (#114).
-# deploy-worker.yml repeats both before its first secret-bearing step.
+#   - scripts/ci-tfc-workspace-lock.test.mjs: the bounded HCP Terraform lock preflight/cleanup used by
+#     terraform-*.yml (PR #212), against a fake curl (no network, no secrets).
+# deploy-worker.yml repeats the backup guard and the deploy guard tests before its first secret-bearing step.
 #
 # content-export-restore (PR #198 merge gate): the /admin/content-export dump format restores from
 # scratch into a LOCAL Turso (`turso dev`, pinned turso CLI + sqld) and a LOCAL D1 (`wrangler d1
@@ -42,6 +44,7 @@ jobs:
         run: |
           node --test scripts/ci-check-no-public-backups.test.mjs
           node --test scripts/turso-backup-retention.test.mjs
+          node --test scripts/ci-tfc-workspace-lock.test.mjs
           node --test web/scripts/lib/staging-emdash-auth.test.mjs
           node --test web/scripts/lib/emdash-mcp-auth.test.mjs
           node scripts/ci-check-no-public-backups.mjs

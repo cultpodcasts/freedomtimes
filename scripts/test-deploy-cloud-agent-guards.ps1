@@ -1196,6 +1196,68 @@ Assert-True ($prodText -match '(?s)if \(\$script:DeployTursoBypass\) \{.*?\$UseF
 $wfText2 = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "../.github/workflows/deploy-worker.yml")
 Assert-True ($wfText2 -match "(?s)Verified production EmDash backup.*?if: steps\.content_backend\.outputs\.skip_turso != 'true'") "deploy-worker.yml skips the production Turso backup step under a bypass"
 
+Write-Host "=== Staging deploy from the staging GitHub secrets, no Terraform (#209 / PR #212) ==="
+# deploy-worker.yml maps TURSO_STAGING_EMDASH_DB_URL / _TOKEN onto process TURSO_DATABASE_URL /
+# TURSO_AUTH_TOKEN and skips Terraform. The resolver must then take the process pair, and must still
+# refuse a process URL that is production EmDash.
+$savedSecretsUrl = [Environment]::GetEnvironmentVariable("TURSO_DATABASE_URL", "Process")
+$savedSecretsToken = [Environment]::GetEnvironmentVariable("TURSO_AUTH_TOKEN", "Process")
+$savedSecretsProdHint = [Environment]::GetEnvironmentVariable("TURSO_PRODUCTION_EMDASH_DB_URL", "Process")
+$noEnvDev = Join-Path ([System.IO.Path]::GetTempPath()) ("ft-guard-no-env-dev-" + [guid]::NewGuid().ToString("N") + ".env")
+$stagingTfDir = Join-Path $PSScriptRoot "../infra/terraform/environments/staging"
+try {
+    $env:TURSO_PRODUCTION_EMDASH_DB_URL = $prodUrl
+    $env:TURSO_DATABASE_URL = $stagingUrl
+    $env:TURSO_AUTH_TOKEN = "secret-staging-jwt-0005"
+    $capture = Invoke-GuardCapturingWarnings { Resolve-StagingEmdashTursoUrl -EnvDevPath $noEnvDev -TerraformExe "" -TerraformEnvDir $stagingTfDir }
+    $secretsUrl = $capture.Output
+    Assert-True ($secretsUrl.Value -eq $stagingUrl -and $secretsUrl.Source -eq "TURSO_DATABASE_URL (process)") "no Terraform outputs and no .env.dev: uses the process URL mapped from TURSO_STAGING_EMDASH_DB_URL"
+    Assert-True (@($capture.Warnings).Count -eq 0 -and $secretsUrl.IgnoredProcessProductionShadow -eq $false) "the staging secrets URL is not treated as a production shadow"
+    $secretsToken = Resolve-StagingEmdashTursoToken -EnvDevPath $noEnvDev -TerraformExe "" -TerraformEnvDir $stagingTfDir -IgnoredProcessProductionShadow ([bool]$secretsUrl.IgnoredProcessProductionShadow)
+    Assert-True ($secretsToken.Value -eq "secret-staging-jwt-0005" -and $secretsToken.Source -eq "TURSO_AUTH_TOKEN (process)") "no Terraform outputs and no .env.dev: uses the process token mapped from TURSO_STAGING_EMDASH_DB_TOKEN"
+    Assert-True ($null -eq $secretsToken.Fallback) "the secrets path has no fallback token (an expired secret fails closed, #140)"
+
+    foreach ($case in @(
+            @{ Url = $prodUrl; Hint = $prodUrl; Label = "a production-named process URL" },
+            @{ Url = "libsql://example-prod-rollback-20261214-abc123.aws-eu-west-1.turso.io"; Hint = "libsql://example-prod-rollback-20261214-abc123.aws-eu-west-1.turso.io"; Label = "a process URL equal to TURSO_PRODUCTION_EMDASH_DB_URL (DR branch name)" }
+        )) {
+        $env:TURSO_DATABASE_URL = $case.Url
+        $env:TURSO_PRODUCTION_EMDASH_DB_URL = $case.Hint
+        $prodGuardThrew = $false
+        $prodGuardValue = $null
+        try {
+            $prodGuardValue = (Invoke-GuardCapturingWarnings { Resolve-StagingEmdashTursoUrl -EnvDevPath $noEnvDev -TerraformExe "" -TerraformEnvDir $stagingTfDir }).Output
+        }
+        catch {
+            $prodGuardThrew = $true
+        }
+        Assert-True ($prodGuardThrew -and $null -eq $prodGuardValue) "secrets path: $($case.Label) still throws (production-DB guard)"
+    }
+}
+finally {
+    [Environment]::SetEnvironmentVariable("TURSO_DATABASE_URL", $savedSecretsUrl, "Process")
+    [Environment]::SetEnvironmentVariable("TURSO_AUTH_TOKEN", $savedSecretsToken, "Process")
+    [Environment]::SetEnvironmentVariable("TURSO_PRODUCTION_EMDASH_DB_URL", $savedSecretsProdHint, "Process")
+}
+
+Write-Host "=== deploy-worker.yml staging secrets wiring (#209 / PR #212) ==="
+$dwText = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "../.github/workflows/deploy-worker.yml")
+$stagingJob = [regex]::Match($dwText, '(?s)^.*?(?=\n  production:)').Value
+Assert-True ($stagingJob.Length -gt 0) "found the staging job in deploy-worker.yml"
+$secretsStep = [regex]::Match($stagingJob, '(?s)- name: Staging EmDash Turso credentials from secrets.*?(?=\n      - name: )').Value
+Assert-True ($secretsStep -match 'TURSO_STAGING_EMDASH_DB_URL: \$\{\{ secrets\.TURSO_STAGING_EMDASH_DB_URL \}\}' -and $secretsStep -match 'TURSO_STAGING_EMDASH_DB_TOKEN: \$\{\{ secrets\.TURSO_STAGING_EMDASH_DB_TOKEN \}\}') "the secrets step reads TURSO_STAGING_EMDASH_DB_URL / _TOKEN from secrets"
+Assert-True ($secretsStep -match 'id: staging_turso_secrets' -and $secretsStep -match 'use_secrets=true' -and $secretsStep -match 'use_secrets=false') "the secrets step sets use_secrets"
+foreach ($stepName in @("Setup Terraform", "Terraform init")) {
+    $step = [regex]::Match($stagingJob, '(?s)- name: ' + [regex]::Escape($stepName) + '.*?(?=\n      - name: )').Value
+    Assert-True ($step -match "if: steps\.staging_turso_secrets\.outputs\.use_secrets != 'true'") "$stepName is skipped on the secrets path"
+}
+$deployStep = [regex]::Match($stagingJob, '(?s)- name: Deploy staging Worker.*?(?=\n      - name: )').Value
+Assert-True ($deployStep -match "TURSO_DATABASE_URL: \$\{\{ steps\.staging_turso_secrets\.outputs\.use_secrets == 'true' && secrets\.TURSO_STAGING_EMDASH_DB_URL \|\| '' \}\}") "the deploy step maps TURSO_STAGING_EMDASH_DB_URL to TURSO_DATABASE_URL only on the secrets path"
+Assert-True ($deployStep -match "TURSO_AUTH_TOKEN: \$\{\{ steps\.staging_turso_secrets\.outputs\.use_secrets == 'true' && secrets\.TURSO_STAGING_EMDASH_DB_TOKEN \|\| '' \}\}") "the deploy step maps TURSO_STAGING_EMDASH_DB_TOKEN to TURSO_AUTH_TOKEN only on the secrets path"
+Assert-True ($deployStep -match "TF_TOKEN_app_terraform_io: \$\{\{ steps\.staging_turso_secrets\.outputs\.use_secrets != 'true' && secrets\.TF_TOKEN_APP_TERRAFORM_IO \|\| '' \}\}") "the deploy step gets the HCP Terraform token only on the Terraform path (least privilege)"
+$tfTokenUses = [regex]::Matches($stagingJob, 'secrets\.TF_TOKEN_APP_TERRAFORM_IO').Count
+Assert-True ($tfTokenUses -eq 2) "the staging job reads TF_TOKEN_APP_TERRAFORM_IO only in the gated init and deploy steps (found $tfTokenUses)"
+
 Write-Host "passed=$script:Passed failed=$script:Failed"
 if ($script:Failed -gt 0) {
     exit 1

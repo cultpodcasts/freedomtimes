@@ -122,6 +122,9 @@ jobs:
       # steps below are skipped and the deploy script reads these values from the process env
       # (scripts/resolve-turso-build-credentials.ps1 falls back to TURSO_DATABASE_URL / TURSO_AUTH_TOKEN
       # when terraform output is unavailable). Otherwise the Terraform path below runs as before.
+      # Both secrets live in the staging environment and the token is minted with an expiry
+      # (web/docs/DEPLOY.md, Staging EmDash Turso secrets). scripts/test-deploy-cloud-agent-guards.ps1
+      # pins this wiring.
       - name: Staging EmDash Turso credentials from secrets (skip Terraform when present)
         id: staging_turso_secrets
         env:
@@ -161,7 +164,8 @@ jobs:
           # Set only when the staging secrets exist; read as the fallback when Terraform is not initialised.
           TURSO_DATABASE_URL: ${{ steps.staging_turso_secrets.outputs.use_secrets == 'true' && secrets.TURSO_STAGING_EMDASH_DB_URL || '' }}
           TURSO_AUTH_TOKEN: ${{ steps.staging_turso_secrets.outputs.use_secrets == 'true' && secrets.TURSO_STAGING_EMDASH_DB_TOKEN || '' }}
-          TF_TOKEN_app_terraform_io: ${{ secrets.TF_TOKEN_APP_TERRAFORM_IO }}
+          # Least privilege: the HCP Terraform token only when the Terraform path runs (terraform output).
+          TF_TOKEN_app_terraform_io: ${{ steps.staging_turso_secrets.outputs.use_secrets != 'true' && secrets.TF_TOKEN_APP_TERRAFORM_IO || '' }}
           TF_VAR_CLOUDFLARE_API_TOKEN: ${{ secrets.TF_VAR_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.TF_VAR_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.TF_VAR_CLOUDFLARE_ACCOUNT_ID }}
