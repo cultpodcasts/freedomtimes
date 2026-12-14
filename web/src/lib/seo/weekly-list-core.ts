@@ -1,6 +1,6 @@
 /** Pure helpers for the weekly-summary list (unit tested; no emdash runtime import). */
 import { readEmDashPublishedAt } from '../content/emdashTimestamps';
-import { WEEKLY_SUMMARY_SLUG_PREFIX, isWeeklySummarySlug, readIsoDate, sortWeeklies } from './article-seo';
+import { isWeeklySummarySlug, readIsoDate, sortWeeklies } from './article-seo';
 
 export interface WeeklySummaryRecord {
 	slug: string;
@@ -13,13 +13,11 @@ export interface WeeklySummaryRecord {
 	excerpt: string | null;
 }
 
-/** Slug range for the prefix filter ('.' is the next code point after '-'). */
-export function weeklySlugRange(): { gte: string; lt: string } {
-	const prefix = WEEKLY_SUMMARY_SLUG_PREFIX;
-	const last = prefix.charCodeAt(prefix.length - 1);
-	return { gte: prefix, lt: prefix.slice(0, -1) + String.fromCharCode(last + 1) };
-}
-
+/**
+ * Keep only weeklies (edition-id or public slug, via the shared rule) and sort
+ * oldest → newest. Entries are every published post; the filter is here, not in SQL,
+ * because public weekly slugs share no prefix.
+ */
 export function toWeeklyRecords(entries: Array<{ id: string; data: Record<string, unknown> }>): WeeklySummaryRecord[] {
 	const out: WeeklySummaryRecord[] = [];
 	for (const entry of entries) {

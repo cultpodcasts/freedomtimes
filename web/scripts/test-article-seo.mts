@@ -7,6 +7,7 @@ import {
 	buildNewsArticleJsonLd,
 	contentCanonicalPath,
 	findWeeklyNeighbours,
+	isWeeklySummarySlug,
 	organisationSchemaType,
 	readArticleStructuredFields,
 	readIsoDate,
@@ -185,6 +186,18 @@ describe('buildBreadcrumbJsonLd', () => {
 			{ '@type': 'ListItem', position: 2, name: 'Section', item: `${ORIGIN}/section` },
 			{ '@type': 'ListItem', position: 3, name: 'Post', item: `${ORIGIN}/posts/x` },
 		]);
+	});
+});
+
+describe('isWeeklySummarySlug', () => {
+	it('detects edition-id and public weekly slugs, and nothing else', () => {
+		assert.equal(isWeeklySummarySlug('weekly-summary-1-november-2026'), true);
+		assert.equal(isWeeklySummarySlug('vivarium-novum-novara-bestie-cult-news-6-december-2026'), true);
+		assert.equal(isWeeklySummarySlug('vivarium-novum-reiki-sspx-resistance-belief-coding-cult-news-13-december-2026'), true);
+		assert.equal(isWeeklySummarySlug('opus-dei-spain-investigation'), false);
+		assert.equal(isWeeklySummarySlug('about-us'), false);
+		assert.equal(isWeeklySummarySlug(null), false);
+		assert.equal(isWeeklySummarySlug(undefined), false);
 	});
 });
 

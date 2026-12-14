@@ -2,9 +2,12 @@
  * Shared, cached list of published weekly summaries (prev/next links on
  * weekly summary articles).
  *
- * - The query is filtered in SQL to the `weekly-summary-` slug prefix
- *   (`slug >= 'weekly-summary-' AND slug < 'weekly-summary.'`), so it never
- *   scans unrelated posts.
+ * - Weeklies have two slug shapes: the edition id (`weekly-summary-…`) and the
+ *   public slug (`<groups>-cult-news-{d}-{month}-{yyyy}`, from 8 Nov 2026). They
+ *   share no prefix and EmDash `where` has no LIKE, so the query reads published
+ *   posts and `toWeeklyRecords` keeps weeklies with the shared rule
+ *   (`shared/weekly-slug.mjs`). Before this, the SQL prefix range hid every
+ *   public-slug weekly (no prev/next, no articleSection).
  * - The sorted result is cached server-side in `caches.default` for
  *   WEEKLY_LIST_TTL_SECONDS (internal key, never served to clients), so most
  *   renders cost no DB read.
@@ -12,7 +15,7 @@
  */
 import { getEmDashCollection } from 'emdash';
 
-import { toWeeklyRecords, weeklySlugRange, type WeeklySummaryRecord } from './weekly-list-core';
+import { toWeeklyRecords, type WeeklySummaryRecord } from './weekly-list-core';
 export type { WeeklySummaryRecord };
 
 export const WEEKLY_LIST_TTL_SECONDS = 300;
@@ -25,7 +28,8 @@ function edgeCache(): Cache | null {
 	return g.caches?.default ?? null;
 }
 
-const CACHE_KEY = 'https://ft-internal.invalid/__ft-weekly-list/v1';
+// v2: list includes public-slug weeklies (v1 held edition-id slugs only).
+const CACHE_KEY = 'https://ft-internal.invalid/__ft-weekly-list/v2';
 
 /** Oldest → newest. Throws on query error (callers decide how to degrade). */
 export async function getWeeklySummaries(): Promise<WeeklySummaryRecord[]> {
@@ -41,7 +45,6 @@ export async function getWeeklySummaries(): Promise<WeeklySummaryRecord[]> {
 	const { entries, error } = await getEmDashCollection('posts', {
 		status: 'published',
 		limit: WEEKLY_LIST_QUERY_LIMIT,
-		where: { slug: weeklySlugRange() },
 		orderBy: { published_at: 'desc' },
 	} as never);
 	if (error) throw error;

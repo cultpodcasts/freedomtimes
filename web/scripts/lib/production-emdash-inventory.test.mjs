@@ -99,6 +99,25 @@ describe("compareInventories", () => {
 	});
 });
 
+describe("public-slug weeklies (cult-news slugs)", () => {
+	const PUB = "vivarium-novum-novara-bestie-cult-news-6-december-2026";
+	const live = [
+		{ slug: "weekly-summary-1-november-2026", status: "published" },
+		{ slug: PUB, status: "published" },
+		{ slug: "introducing-freedom-times-uk-europe-survivor-advocacy", status: "published" },
+	];
+	it("samples public-slug weeklies too", () => {
+		assert.ok(weeklySlugsSample(live).includes(PUB));
+		assert.ok(!weeklySlugsSample(live).includes("introducing-freedom-times-uk-europe-survivor-advocacy"));
+	});
+	it("FAIL when a live public-slug weekly on staging is missing from backup", () => {
+		const backup = live.filter((p) => p.slug !== PUB);
+		const r = compareInventories(backup, live, { stagingPublishedSlugs: live.map((p) => p.slug) });
+		assert.equal(r.pass, false);
+		assert.deepEqual(r.missingRecentWeekliesVsStaging, [PUB]);
+	});
+});
+
 describe("Turso org suffix (prod backup DB-name bug)", () => {
 	const HOST = "freedomtimes-emdash-production-freedomtimes.aws-eu-west-1.turso.io";
 
