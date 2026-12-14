@@ -36,7 +36,7 @@ import {
 	openSqliteReadonly,
 	weeklySlugsSample,
 } from "./lib/production-emdash-inventory.mjs";
-import { pickPromoteBackup, evaluateBackupMetadata } from "./lib/backup-metadata-gate.mjs";
+import { evaluateBackupMetadata, partitionRollbackRecords, pickPromoteBackup } from "./lib/backup-metadata-gate.mjs";
 import {
 	STAGING_DEFAULT_URL,
 	StagingAuthError,
@@ -148,21 +148,23 @@ async function resolveWorkerLive() {
  * lib/backup-metadata-gate.mjs), plus the newest fresh record that failed, for the message.
  */
 function findNewestVerifiedMetadata(metaDir, maxAgeHours) {
-	if (!existsSync(metaDir)) return { found: null, rejected: null };
-	const candidates = [];
+	if (!existsSync(metaDir)) return { found: null, rejected: null, recentSkips: [] };
+	const files = [];
 	for (const f of readdirSync(metaDir)) {
 		if (!f.endsWith(".json")) continue;
 		const file = path.join(metaDir, f);
 		try {
-			const meta = JSON.parse(readFileSync(file, "utf8"));
-			// Skip verify reports (<stamp>-verify.json): only backup records have kind/createdAtUtc.
-			if (!meta || typeof meta !== "object" || (!meta.kind && !meta.createdAtUtc)) continue;
-			candidates.push({ file, meta, mtimeMs: statSync(file).mtimeMs });
+			files.push({ file, meta: JSON.parse(readFileSync(file, "utf8")), mtimeMs: statSync(file).mtimeMs });
 		} catch {
-			/* skip */
+			/* skip unreadable */
 		}
 	}
-	return pickPromoteBackup(candidates, { maxAgeHours });
+	const { backups, skips } = partitionRollbackRecords(files);
+	const weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
+	const recentSkips = skips
+		.filter((s) => Date.parse(s.meta.createdAtUtc || "") >= weekAgo)
+		.map((s) => ({ file: s.file, slug: s.meta.slug, createdAtUtc: s.meta.createdAtUtc, reason: s.meta.reason }));
+	return { ...pickPromoteBackup(backups, { maxAgeHours }), recentSkips };
 }
 
 async function loadBackupPosts(args) {
@@ -230,7 +232,7 @@ async function main() {
 	if (args.checkMetadata) {
 		const metaPath = path.resolve(repoRoot, args.checkMetadata);
 		if (args.checkMetadata === "newest" || args.checkMetadata === "auto") {
-			const { found, rejected } = findNewestVerifiedMetadata(
+			const { found, rejected, recentSkips } = findNewestVerifiedMetadata(
 				path.join(repoRoot, ".release", "rollback-branches"),
 				args.maxAgeHours,
 			);
@@ -247,6 +249,7 @@ async function main() {
 							rejected: rejected
 								? { metadataFile: rejected.file, failures: rejected.result.failures }
 								: null,
+							recentBackupSkips: recentSkips,
 						},
 						null,
 						2,
@@ -266,6 +269,7 @@ async function main() {
 				resolveSource: found.meta.resolveSource,
 				liveProvenanceCheck: found.meta.liveProvenanceCheck,
 				provenance: found.result.provenance.how,
+				recentBackupSkips: recentSkips,
 				postCount: found.meta.postCount ?? found.meta.verification?.backupCount,
 				verification: found.meta.verification,
 			};

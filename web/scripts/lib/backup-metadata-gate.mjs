@@ -20,6 +20,10 @@
  */
 
 export const WORKER_PROXY_RESOLVE_SOURCE_PREFIX = "wrangler-getPlatformProxy";
+/** A backup record dated more than this far in the future (clock skew) is refused. */
+export const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+/** kind of the record promote writes when --skip-backup-verify is used. */
+export const SKIP_RECORD_KIND = "promote-backup-skip";
 
 /**
  * @param {Record<string, any> | null | undefined} meta
@@ -61,6 +65,7 @@ export function evaluateBackupMetadata(meta, opts = {}) {
 	if (meta?.verification?.pass !== true) failures.push("verification.pass is not true");
 	if (createdMs === null) failures.push("createdAtUtc missing or unparseable");
 	else if (nowMs - createdMs > maxAgeHours * 3600 * 1000) failures.push("metadata older than " + maxAgeHours + "h");
+	else if (createdMs - nowMs > MAX_FUTURE_SKEW_MS) failures.push("createdAtUtc is in the future (clock skew)");
 	const provenance = backupSourceProvenance(meta);
 	if (!provenance.proven && provenance.reason) failures.push(provenance.reason);
 	return { pass: failures.length === 0, failures, createdMs, provenance };
@@ -82,4 +87,66 @@ export function pickPromoteBackup(candidates, opts = {}) {
 		if (!firstRejected && !tooOld) firstRejected = { ...c, result };
 	}
 	return { found: null, rejected: firstRejected };
+}
+
+/**
+ * Which files in .release/rollback-branches are backup records. Skips verify reports
+ * (`<stamp>-verify.json`: no kind, no createdAtUtc) and promote skip records, which are
+ * returned separately so the gate can mention them.
+ * @param {{ file: string, meta: any, mtimeMs: number }[]} files
+ */
+export function partitionRollbackRecords(files) {
+	const backups = [];
+	const skips = [];
+	for (const f of files) {
+		const m = f.meta;
+		if (!m || typeof m !== "object") continue;
+		if (m.kind === SKIP_RECORD_KIND) skips.push(f);
+		else if (m.kind || m.createdAtUtc) backups.push(f);
+	}
+	return { backups, skips };
+}
+
+/**
+ * `--skip-backup-verify=<reason>` (or bare flag + FT_SKIP_BACKUP_REASON). A reason is required,
+ * and the skip is refused on GitHub Actions.
+ * @param {string[]} rawArgs
+ * @param {Record<string, string | undefined>} env
+ * @returns {{ skip: boolean, reason: string | null, error: string | null, consumed: string[] }}
+ */
+export function parseSkipBackupArg(rawArgs, env = {}) {
+	const consumed = rawArgs.filter((a) => a === "--skip-backup-verify" || a.startsWith("--skip-backup-verify="));
+	if (consumed.length === 0) return { skip: false, reason: null, error: null, consumed };
+	const inline = consumed.map((a) => (a.includes("=") ? a.slice(a.indexOf("=") + 1) : "")).find((v) => v.trim());
+	const reason = (inline || env.FT_SKIP_BACKUP_REASON || "").trim();
+	if (env.GITHUB_ACTIONS === "true") {
+		return { skip: true, reason: reason || null, error: "Refusing --skip-backup-verify on GitHub Actions.", consumed };
+	}
+	if (reason.length < 10) {
+		return {
+			skip: true,
+			reason: reason || null,
+			error:
+				"Refusing --skip-backup-verify without a reason (at least 10 characters): " +
+				'--skip-backup-verify="<why the backup cannot run>" or FT_SKIP_BACKUP_REASON.',
+			consumed,
+		};
+	}
+	return { skip: true, reason, error: null, consumed };
+}
+
+/**
+ * The record promote writes to .release/rollback-branches when the backup check is skipped.
+ * @param {{ collection: string, slug: string, reason: string, draftOnly: boolean, now?: Date }} input
+ */
+export function buildSkipRecord({ collection, slug, reason, draftOnly, now = new Date() }) {
+	return {
+		kind: SKIP_RECORD_KIND,
+		createdAtUtc: now.toISOString(),
+		collection,
+		slug,
+		draftOnly,
+		reason,
+		note: "Promote ran with --skip-backup-verify: no verified production backup was checked before this write.",
+	};
 }
