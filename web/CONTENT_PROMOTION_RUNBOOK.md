@@ -206,9 +206,9 @@ pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction
 node web/scripts/promote-post-staging-to-production.mjs posts <slug> --i-understand-production
 ```
 
-Agents (no production wrangler): `pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction -NoWorkerProxy -UseNativeTurso -SkipFileExport`, or the wrapper with `-NoWorkerProxy` ([Production backup verify](#production-backup-verify-promote-gate)).
+Agents (no production wrangler): `pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction -NoWorkerProxy -UseNativeTurso -SkipFileExport`, or the wrapper, which takes that path by default off Windows or when `CI`/`CURSOR_AGENT` is set ([Production backup verify](#production-backup-verify-promote-gate)).
 
-Promote **fails** without a verified metadata file newer than 24h (`verification.pass = true`) whose source is proven (Worker proxy or live provenance `match`). `--skip-backup-verify` is **emergency-only**, for when the backup itself cannot run: promote prints a boxed EMERGENCY banner before and after the write, and the skip must be recorded in the run log and told to Jon. It is not the workaround for "agents can't run wrangler"; `-NoWorkerProxy` is. Also do not promote until the export-file **Verify** (`ls -lh` / non-trivial size) in [Verify after `turso db export`](#verify-after-turso-db-export) has passed.
+Promote **fails** without a verified metadata file newer than 24h (`verification.pass = true`) whose source is proven (Worker proxy or live provenance `match`). `--skip-backup-verify="<reason>"` (or `FT_SKIP_BACKUP_REASON`) is **emergency-only**, for when the backup itself cannot run: refused without a reason (10+ characters) and on GitHub Actions; promote prints a boxed EMERGENCY banner before and after the write and writes a skip record to `.release/rollback-branches/` (listed by later gate output); tell Jon. It is not the workaround for "agents can't run wrangler"; `-NoWorkerProxy` is. Also do not promote until the export-file **Verify** (`ls -lh` / non-trivial size) in [Verify after `turso db export`](#verify-after-turso-db-export) has passed.
 
 ## 1. Step 1: Prove Production Matches Staging Before Content Promotion
 
@@ -277,7 +277,7 @@ node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_STAGING_URL content_pub
 
 When promoting a new Sunday weekly roundup:
 
-0. **Public slug first (14 Dec 2026).** A weekly has an edition id `weekly-summary-{d}-{month}-{yyyy}` (files, first staging push) and a public slug `<groups>-cult-news-{d}-{month}-{yyyy}`. Rename staging to the public slug after Jon's proof, then promote that slug. `promote-post-staging-to-production.mjs` **refuses to create** a new production post at a `weekly-summary-…` slug (updates/re-promotes of production weeklies that already live at an edition-id slug, 8 Jun – 1 Nov 2026, are still allowed). The site treats both shapes as weeklies (prev/next links, `articleSection`): one rule in `shared/weekly-slug.mjs`.
+0. **Public slug first (14 Dec 2026).** A weekly has an edition id `weekly-summary-{d}-{month}-{yyyy}` (files, first staging push) and a public slug `<groups>-cult-news-{d}-{month}-{yyyy}`. Rename staging to the public slug after Jon's proof, then promote that slug. `promote-post-staging-to-production.mjs` **refuses to create** a new production post at a `weekly-summary-…` slug (updates/re-promotes of production weeklies that already live at an edition-id slug, 8 Jun – 1 Nov 2026, are still allowed), and refuses to create a public-slug weekly when production already has that week at its edition id (rename that post instead; freedom-times-emdash-redirects). The guard runs before the backup gate, and the wrapper runs it (`--slug-guard-only`) before any backup. On the site a public slug counts as a weekly only with `coverage_start` and `coverage_end` set. The site treats both shapes as weeklies (prev/next links, `articleSection`): one rule in `shared/weekly-slug.mjs`.
 
 1. **Backup** (Step 0) → **promote new slug** → **preserve `publishedAt`** → **GSC notify** the new post + homepage.
 2. The **prior weekly stays published** for the homepage archive (ordered by `publishedAt`: new first, prior second).
