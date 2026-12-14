@@ -3,6 +3,7 @@
  * No I/O here (every side effect is injected) so the behaviour is unit-tested in
  * `scripts/test-promote-content-helpers.mts`.
  */
+import { isWeeklyEditionIdSlug, weeklyEditionIdForPublicSlug } from "../../../shared/weekly-slug.mjs";
 
 /** Posts data field holding the companion square SEO card (mirror of `SEO_IMAGE_SQUARE_FIELD` in `src/lib/seo/og-images.ts`). */
 export const SEO_IMAGE_SQUARE_FIELD = "seo_image_square";
@@ -111,4 +112,37 @@ export async function resolvePublishRev(updated, fetchFresh) {
 	if (!rev) rev = (await fetchFresh())?._rev;
 	if (!rev) throw new Error("Could not resolve _rev for content_publish");
 	return String(rev);
+}
+
+/**
+ * Promote slug guard (14 Dec 2026). A weekly has two slugs: the edition id
+ * `weekly-summary-{d}-{month}-{yyyy}` (files, first staging push) and the public slug
+ * `<groups>-cult-news-{d}-{month}-{yyyy}`. Staging is renamed to the public slug after the
+ * proof and production is CREATED at the public slug. Refuses, for a CREATE only:
+ * - a new production post at an edition-id slug (updates/re-promotes of production posts that
+ *   already live at an edition-id slug, 8 Jun – 1 Nov 2026, stay allowed);
+ * - a new public-slug weekly when production already has the same week at its edition id
+ *   (that would be a second production weekly for the same week).
+ *
+ * @param {{ collection: string, slug: string, existsOnProduction: boolean, editionIdExistsOnProduction?: boolean }} input
+ * @returns {string | null} refusal message, or null when the promote may go ahead
+ */
+export function weeklySlugCreateRefusal({ collection, slug, existsOnProduction, editionIdExistsOnProduction = false }) {
+	if (collection !== "posts" || existsOnProduction) return null;
+	if (isWeeklyEditionIdSlug(slug)) {
+		return (
+			`REFUSED: "${slug}" is a weekly edition id, not its public slug, and production has no post at it.\n` +
+			`New production weeklies are created at the public slug <groups>-cult-news-{d}-{month}-{yyyy}.\n` +
+			`Rename the staging post to its public slug first (freedomtimes-agents weekly staging rules), then promote that slug.\n` +
+			`(Updating a production weekly that already lives at an edition-id slug is still allowed.)`
+		);
+	}
+	const editionId = weeklyEditionIdForPublicSlug(slug);
+	if (editionId && editionIdExistsOnProduction) {
+		return (
+			`REFUSED: production already has this edition at "${editionId}". Creating "${slug}" would publish a second weekly for the same week.\n` +
+			`Rename the production post to the public slug instead (freedom-times-emdash-redirects skill), then promote updates to it.`
+		);
+	}
+	return null;
 }

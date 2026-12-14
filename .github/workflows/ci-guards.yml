@@ -8,6 +8,10 @@ name: CI Guards
 #   - scripts/test-path-entry.ps1: native-Turso ~/.turso fallback sets $env:PATH on Linux (#114).
 #   - scripts/ci-tfc-workspace-lock.test.mjs: the bounded HCP Terraform lock preflight/cleanup used by
 #     terraform-*.yml (PR #212), against a fake curl (no network, no secrets).
+#   - shared/weekly-slug.test.mjs: one rule for weekly slugs (edition id weekly-summary-… and public
+#     <groups>-cult-news-{d}-{month}-{yyyy}).
+#   - web/scripts/lib/backup-metadata-gate.test.mjs: the promote backup gate (verified, fresh, source proven by
+#     the Worker proxy or the live provenance hash match; no production wrangler needed).
 # deploy-worker.yml repeats the backup guard and the deploy guard tests before its first secret-bearing step.
 #
 # content-export-restore (PR #198 merge gate): the /admin/content-export dump format restores from
@@ -47,6 +51,8 @@ jobs:
           node --test scripts/ci-tfc-workspace-lock.test.mjs
           node --test web/scripts/lib/staging-emdash-auth.test.mjs
           node --test web/scripts/lib/emdash-mcp-auth.test.mjs
+          node --test shared/weekly-slug.test.mjs
+          node --test web/scripts/lib/backup-metadata-gate.test.mjs
           node scripts/ci-check-no-public-backups.mjs
 
       - name: Deploy guard tests

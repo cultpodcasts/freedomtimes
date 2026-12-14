@@ -124,6 +124,19 @@ Read **`AGENTS.md`** first, then [§ Standard path](#standard-path-github-action
 4. **EmDash content/schema** — Deploy scripts do not promote CMS content. Use EmDash MCP for stored PT JSON; see `AGENTS.md` § EmDash MCP.
 5. **CLI auth** — On wrangler, gh, terraform, or turso auth failure: **STOP**, name the CLI and auth command, wait for operator.
 
+### Promote backup gate without production wrangler
+
+Promote used to need only a fresh (24h) verified backup record (`verification.pass` and age; no provenance check). Agents couldn't make one without production wrangler, because the backup resolved its source through the production Worker proxy (wrangler `getPlatformProxy`), so on 14 Dec 2026 promote ran with `--skip-backup-verify`. The gate is now **stricter**: a fresh, verified backup also needs a **proven** source ([`web/scripts/lib/backup-metadata-gate.mjs`](../scripts/lib/backup-metadata-gate.mjs)), by one of:
+
+- `resolveSource` `wrangler-getPlatformProxy-production` (Jon's machine), or
+- `liveProvenanceCheck: match`: the backed-up host hash equals `tursoHostSha256` from the public `/api/deploy-provenance.json` ([#148](https://github.com/cultpodcasts/freedomtimes/issues/148)), and the branch source is the database that host names.
+
+**Behaviour change:** an env-fallback backup (wrangler resolve failed and fell back to `TURSO_PRODUCTION_EMDASH_DB_URL`) whose live check was `skipped` or `bootstrap` **no longer counts**, even when verified. Records dated more than 5 minutes in the future are refused too. If promote refuses on Jon's machine after a wrangler fallback, re-run the backup without `-SkipLiveProvenanceCheck` (or with `-NoWorkerProxy`).
+
+The agent path is `pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction -NoWorkerProxy -UseNativeTurso -SkipFileExport`. `promote-post-with-backup-gate.ps1` takes it **by default** on Linux/macOS and whenever `CI` or `CURSOR_AGENT` is set; on Windows (Jon's MSI) it keeps the Worker proxy path (`-NoWorkerProxy` / `-UseWorkerProxy` force either). `-NoWorkerProxy` resolves from `TURSO_PRODUCTION_EMDASH_DB_URL`/`TOKEN` (see [Local backup credentials](#local-backup-credentials-envdev)); refuses `-SkipLiveProvenanceCheck`, a `bootstrap` outcome, `-DatabaseNameOverride` (and a `TURSO_PRODUCTION_EMDASH_DB_NAME` that isn't the host's database), and a D1 production backend (that backup is `wrangler d1 export --remote`); implies `-SkipFileExport`, so it exports nothing: the Turso branch is the backup ([§ Backups are never public](#backups-are-never-public)); and records `resolveMode: env-no-worker-proxy`. No Cloudflare token, no new secret.
+
+The wrapper runs the weekly slug guard (`promote-post-staging-to-production.mjs --slug-guard-only`, read-only) **before** any backup. `--skip-backup-verify="<reason>"` (or `FT_SKIP_BACKUP_REASON`) stays for emergencies only: refused without a reason and on GitHub Actions, prints a boxed banner before and after the write, and writes `.release/rollback-branches/<stamp>-SKIPPED-<collection>-<slug>.json`, which later gate output lists (`recentBackupSkips`). Runbook: [`CONTENT_PROMOTION_RUNBOOK.md` § Production backup verify](../CONTENT_PROMOTION_RUNBOOK.md#production-backup-verify-promote-gate).
+
 ### Which script for which goal
 
 ```

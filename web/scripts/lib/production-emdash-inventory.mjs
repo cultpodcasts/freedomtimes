@@ -6,6 +6,7 @@
 import { createClient } from "@libsql/client";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { isWeeklySlug } from "../../../shared/weekly-slug.mjs";
 
 export const NAMED_PRODUCTION_DB_DEFAULT = "freedomtimes-emdash-production";
 /**
@@ -66,15 +67,15 @@ export function parseTursoHostname(hostname, opts = {}) {
 	const nameAndOrg = host.split(".")[0] || "";
 	const org = resolveTursoOrganization(opts.organization, opts.env ?? process.env);
 	if (org && nameAndOrg.endsWith(`-${org}`) && nameAndOrg.length > org.length + 1) {
-		return { databaseName: nameAndOrg.slice(0, -(org.length + 1)), organization: org, orgStripped: true };
+		return { databaseName: nameAndOrg.slice(0, -(org.length + 1)), organization: org, orgStripped: true, via: "organization" };
 	}
 	for (const known of opts.knownDatabaseNames ?? [NAMED_PRODUCTION_DB_DEFAULT]) {
 		const k = known.trim().toLowerCase();
 		if (k && nameAndOrg.startsWith(`${k}-`) && /^[a-z0-9-]+$/.test(nameAndOrg.slice(k.length + 1))) {
-			return { databaseName: k, organization: nameAndOrg.slice(k.length + 1), orgStripped: true };
+			return { databaseName: k, organization: nameAndOrg.slice(k.length + 1), orgStripped: true, via: "known-name" };
 		}
 	}
-	return { databaseName: nameAndOrg, organization: org, orgStripped: false };
+	return { databaseName: nameAndOrg, organization: org, orgStripped: false, via: "none" };
 }
 
 /**
@@ -164,7 +165,7 @@ export async function countPostInventory(db) {
 export function weeklySlugsSample(posts, limit = 12) {
 	return posts
 		.map((p) => p.slug)
-		.filter((s) => /^weekly-summary-/i.test(s))
+		.filter((s) => isWeeklySlug(s))
 		.sort()
 		.slice(-limit);
 }
@@ -205,10 +206,10 @@ export function compareInventories(backupPosts, livePosts, opts = {}) {
 
 	const stagingSlugs = opts.stagingPublishedSlugs ?? [];
 	const missingRecentWeekliesVsStaging = stagingSlugs.filter(
-		(s) => /^weekly-summary-/i.test(s) && liveMap.has(s) && !backupMap.has(s),
+		(s) => isWeeklySlug(s) && liveMap.has(s) && !backupMap.has(s),
 	);
 	const thinVsStagingWeeklies =
-		stagingSlugs.filter((s) => /^weekly-summary-/i.test(s) && liveMap.has(s)).length >
+		stagingSlugs.filter((s) => isWeeklySlug(s) && liveMap.has(s)).length >
 			weeklySlugsSample(backupPosts).length &&
 		missingRecentWeekliesVsStaging.length > 0;
 

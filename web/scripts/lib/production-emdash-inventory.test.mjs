@@ -99,13 +99,32 @@ describe("compareInventories", () => {
 	});
 });
 
+describe("public-slug weeklies (cult-news slugs)", () => {
+	const PUB = "vivarium-novum-novara-bestie-cult-news-6-december-2026";
+	const live = [
+		{ slug: "weekly-summary-1-november-2026", status: "published" },
+		{ slug: PUB, status: "published" },
+		{ slug: "introducing-freedom-times-uk-europe-survivor-advocacy", status: "published" },
+	];
+	it("samples public-slug weeklies too", () => {
+		assert.ok(weeklySlugsSample(live).includes(PUB));
+		assert.ok(!weeklySlugsSample(live).includes("introducing-freedom-times-uk-europe-survivor-advocacy"));
+	});
+	it("FAIL when a live public-slug weekly on staging is missing from backup", () => {
+		const backup = live.filter((p) => p.slug !== PUB);
+		const r = compareInventories(backup, live, { stagingPublishedSlugs: live.map((p) => p.slug) });
+		assert.equal(r.pass, false);
+		assert.deepEqual(r.missingRecentWeekliesVsStaging, [PUB]);
+	});
+});
+
 describe("Turso org suffix (prod backup DB-name bug)", () => {
 	const HOST = "freedomtimes-emdash-production-freedomtimes.aws-eu-west-1.turso.io";
 
 	it("strips the real org from TF_VAR_TURSO_ORGANIZATION", () => {
 		const env = { TF_VAR_TURSO_ORGANIZATION: "freedomtimes" };
 		assert.deepEqual(parseTursoHostname(HOST, { env }), {
-			databaseName: "freedomtimes-emdash-production", organization: "freedomtimes", orgStripped: true,
+			databaseName: "freedomtimes-emdash-production", organization: "freedomtimes", orgStripped: true, via: "organization",
 		});
 		assert.equal(
 			parseTursoHostname("prod-backup-20261014-100000-freedomtimes.aws-eu-west-1.turso.io", { env }).databaseName,
@@ -115,13 +134,14 @@ describe("Turso org suffix (prod backup DB-name bug)", () => {
 
 	it("strips the org via the known production DB name when no org is configured", () => {
 		assert.deepEqual(parseTursoHostname(`libsql://${HOST}`.replace("libsql://", ""), { env: {} }), {
-			databaseName: "freedomtimes-emdash-production", organization: "freedomtimes", orgStripped: true,
+			databaseName: "freedomtimes-emdash-production", organization: "freedomtimes", orgStripped: true, via: "known-name",
 		});
 	});
 
 	it("does not return a name with the org still attached as if it were stripped", () => {
 		const r = parseTursoHostname("prod-work-x-freedomtimes.turso.io", { env: {} });
 		assert.equal(r.orgStripped, false);
+		assert.equal(r.via, "none");
 	});
 
 	it("mismatched org falls back to the known name instead of leaving the suffix", () => {

@@ -34,7 +34,7 @@ import {
 	buildNewsArticleJsonLd,
 	contentCanonicalPath,
 	findWeeklyNeighbours,
-	isWeeklySummarySlug,
+	isWeeklySummaryEntry,
 	readArticleStructuredFields,
 	resolveArticleMeta,
 	type WeeklyListItem,
@@ -161,7 +161,7 @@ const absoluteCanonicalUrl = new URL(meta.canonical, Astro.url).toString();
 const entrySlug = typeof entry.slug === "string" ? entry.slug : String(entry.id ?? "");
 const showReaderDataProvenance = entrySlug === "privacy-policy";
 const isPost = emdashCollection === "posts";
-const isWeekly = isPost && isWeeklySummarySlug(entrySlug);
+const isWeekly = isPost && isWeeklySummaryEntry(entrySlug, structuredFields.coverageStart, structuredFields.coverageEnd);
 
 let weeklyPrevious: WeeklyListItem | null = null;
 let weeklyNext: WeeklyListItem | null = null;

@@ -13,7 +13,10 @@
 
 export const PUBLISHER_LOGO_PATH = '/social/avatar-ft-400.png';
 export const PUBLISHER_LOGO_SIZE = 400;
-export const WEEKLY_SUMMARY_SLUG_PREFIX = 'weekly-summary-';
+import { WEEKLY_EDITION_SLUG_PREFIX, isWeeklyEntry, isWeeklySlug } from '../../../../shared/weekly-slug.mjs';
+
+/** Edition-id prefix (`weekly-summary-`). Weeklies also use public slugs; see `isWeeklySummarySlug`. */
+export const WEEKLY_SUMMARY_SLUG_PREFIX: string = WEEKLY_EDITION_SLUG_PREFIX;
 /** articleSection for weekly summaries (there is no hub page; the homepage links every summary). */
 export const WEEKLY_SUMMARIES_SECTION_TITLE = 'Weekly summaries';
 /** Retired hub path: `/weekly-summaries` and `/weekly-summaries/` 301 to the homepage. */
@@ -326,8 +329,24 @@ export function serializeJsonLd(value: unknown): string {
 		.replace(/\u2029/g, '\\u2029');
 }
 
+/**
+ * True for any weekly: the edition id (`weekly-summary-…`) or the public slug
+ * (`<groups>-cult-news-{d}-{month}-{yyyy}`). One shared rule: `shared/weekly-slug.mjs`.
+ */
 export function isWeeklySummarySlug(slug: string | null | undefined): boolean {
-	return typeof slug === 'string' && slug.startsWith(WEEKLY_SUMMARY_SLUG_PREFIX);
+	return isWeeklySlug(slug);
+}
+
+/**
+ * Site rule for "this entry is a weekly": an edition-id slug, or a public weekly slug with
+ * coverage_start AND coverage_end (so a midweek in house slug style is not a weekly).
+ */
+export function isWeeklySummaryEntry(
+	slug: string | null | undefined,
+	coverageStart: string | null | undefined,
+	coverageEnd: string | null | undefined,
+): boolean {
+	return isWeeklyEntry(slug, { coverageStart, coverageEnd });
 }
 
 export interface WeeklyListItem {
