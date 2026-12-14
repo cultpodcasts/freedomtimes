@@ -9,6 +9,7 @@ import {
 	isDismissTarget,
 	isPlainPrimaryClick,
 	lightboxContentFor,
+	shouldBlockTouchMove,
 	lightboxLabelFor,
 	shouldIntercept,
 	type LightboxClickLike,
@@ -33,12 +34,21 @@ const click = (over: Partial<LightboxClickLike> = {}): LightboxClickLike => ({
  * (createElement, append, attributes, class lookups, bubbling click/close events, focus, and a
  * <dialog> whose showModal() throws when already open, as the real one does).
  */
+interface FakeEvent {
+	target: FakeElement;
+	type: string;
+	defaultPrevented: boolean;
+	preventDefault(): void;
+	touches?: { length: number };
+}
+
 class FakeElement {
 	readonly tagName: string;
 	parent: FakeElement | null = null;
 	readonly children: FakeElement[] = [];
 	readonly attributes = new Map<string, string>();
-	readonly listeners = new Map<string, Array<(event: { target: FakeElement; type: string }) => void>>();
+	readonly listeners = new Map<string, Array<(event: FakeEvent) => void>>();
+	readonly listenerOptions = new Map<string, unknown>();
 	readonly style: Record<string, string> = { overflow: '' };
 	className = '';
 	textContent: string | null = '';
@@ -113,20 +123,35 @@ class FakeElement {
 		return null;
 	}
 
-	addEventListener(type: string, listener: (event: { target: FakeElement; type: string }) => void): void {
+	addEventListener(type: string, listener: (event: FakeEvent) => void, options?: unknown): void {
+		if (options !== undefined) this.listenerOptions.set(type, options);
 		const list = this.listeners.get(type) ?? [];
 		list.push(listener);
 		this.listeners.set(type, list);
 	}
 
-	/** Dispatches an event at this element and bubbles it to its ancestors. */
-	dispatch(type: string): void {
-		const event = { target: this, type };
+	/** Dispatches an event at this element and bubbles it to its ancestors; returns the event. */
+	dispatch(type: string, extra: Record<string, unknown> = {}): FakeEvent {
+		const event: FakeEvent = {
+			target: this,
+			type,
+			defaultPrevented: false,
+			preventDefault() {
+				event.defaultPrevented = true;
+			},
+			...extra,
+		};
 		let node: FakeElement | null = this;
 		while (node) {
 			for (const listener of node.listeners.get(type) ?? []) listener(event);
 			node = node.parent;
 		}
+		return event;
+	}
+
+	/** A touchmove with the given number of fingers; true when the viewer cancelled it. */
+	touchMove(fingers: number): boolean {
+		return this.dispatch('touchmove', { touches: { length: fingers } }).defaultPrevented;
 	}
 
 	click(): void {
@@ -190,9 +215,9 @@ function imageLink(opts: { href?: string; alt?: string; caption?: string } = {})
 	return link;
 }
 
-function setup() {
+function setup(viewport = { scale: 1 }) {
 	const { doc, body, html } = fakeDocument();
-	const lightbox = createImageLightbox(doc as unknown as LightboxDocument);
+	const lightbox = createImageLightbox(doc as unknown as LightboxDocument, { viewportScale: () => viewport.scale });
 	const dialog = lightbox.dialog as unknown as FakeElement;
 	const part = (cls: string) => {
 		const el = dialog.querySelector('.' + cls);
@@ -208,6 +233,7 @@ function setup() {
 		caption: part('ft-lightbox__caption'),
 		figure: part('ft-lightbox__figure'),
 		close: part('ft-lightbox__close'),
+		viewport,
 		open: (link: FakeElement) => lightbox.open(link as unknown as HTMLAnchorElement),
 	};
 }
@@ -253,6 +279,18 @@ describe('image lightbox content', () => {
 	it('has nothing to show for a link without an href', () => {
 		assert.equal(lightboxContentFor(imageLink({ alt: 'x' })), null);
 		assert.equal(lightboxContentFor(imageLink({ href: '   ' })), null);
+	});
+
+	it('blocks only single-finger, unzoomed drags outside the caption', () => {
+		const caption = new FakeElement('figcaption');
+		const inner = new FakeElement('span');
+		caption.append(inner);
+		const other = new FakeElement('img');
+		assert.equal(shouldBlockTouchMove(1, other, caption, 1), true);
+		assert.equal(shouldBlockTouchMove(1, inner, caption, 1), false);
+		assert.equal(shouldBlockTouchMove(2, other, caption, 1), false);
+		assert.equal(shouldBlockTouchMove(1, other, caption, 1.5), false);
+		assert.equal(shouldBlockTouchMove(0, other, caption, 1), false);
 	});
 
 	it('names the dialog after the image', () => {
@@ -356,6 +394,19 @@ describe('image lightbox behaviour (fake DOM)', () => {
 		ui.img.click();
 		ui.caption.click();
 		assert.equal(ui.dialog.open, true);
+	});
+
+	it('stops one-finger drags behind the viewer (iOS < 16 rubber-banding) but not caption scrolling or pinch-zoom', () => {
+		const ui = setup();
+		ui.open(imageLink({ href: '/m/a.jpg', caption: 'A long caption' }));
+		assert.deepEqual(ui.dialog.listenerOptions.get('touchmove'), { passive: false });
+		assert.equal(ui.dialog.touchMove(1), true, 'backdrop drag cancelled');
+		assert.equal(ui.figure.touchMove(1), true, 'figure padding drag cancelled');
+		assert.equal(ui.img.touchMove(1), true, 'image drag cancelled');
+		assert.equal(ui.caption.touchMove(1), false, 'caption scroll kept');
+		assert.equal(ui.img.touchMove(2), false, 'pinch-zoom kept');
+		ui.viewport.scale = 2;
+		assert.equal(ui.img.touchMove(1), false, 'panning a pinch-zoomed page kept');
 	});
 
 	it('can be opened again after closing', () => {

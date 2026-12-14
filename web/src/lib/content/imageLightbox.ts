@@ -100,6 +100,27 @@ export function isDismissTarget(
 	return target === parts.dialog || target === parts.figure || parts.close.contains(target);
 }
 
+/**
+ * True when a touchmove inside the open viewer should be cancelled. iOS Safari before 16 ignores
+ * overflow: hidden on the root and rubber-bands the page behind a modal dialog; cancelling a
+ * one-finger drag outside the caption stops that. The caption keeps its own scrolling, two-finger
+ * pinch-zoom is never touched, and once the page is pinch-zoomed (scale > 1) one-finger panning is
+ * left alone so a zoomed image can still be explored.
+ */
+export function shouldBlockTouchMove(
+	touchCount: number,
+	target: unknown,
+	caption: ContainsLike,
+	viewportScale: number,
+): boolean {
+	return touchCount === 1 && viewportScale <= 1.01 && !caption.contains(target);
+}
+
+/** Current pinch-zoom scale of the visual viewport (1 when the browser has no visualViewport). */
+function currentViewportScale(): number {
+	return typeof visualViewport !== 'undefined' && visualViewport ? visualViewport.scale : 1;
+}
+
 /** The DOM slice createImageLightbox uses (a real Document satisfies it). */
 export type LightboxDocument = Pick<Document, 'createElement' | 'body' | 'documentElement'>;
 
@@ -114,7 +135,11 @@ export interface ImageLightbox {
 }
 
 /** Builds the viewer dialog, appends it to the body and wires its events. */
-export function createImageLightbox(doc: LightboxDocument): ImageLightbox {
+export function createImageLightbox(
+	doc: LightboxDocument,
+	options: { viewportScale?: () => number } = {},
+): ImageLightbox {
+	const viewportScale = options.viewportScale ?? currentViewportScale;
 	const dialog = doc.createElement('dialog');
 	dialog.className = LIGHTBOX_DIALOG_CLASS;
 	dialog.setAttribute('aria-label', lightboxLabelFor(''));
@@ -144,6 +169,17 @@ export function createImageLightbox(doc: LightboxDocument): ImageLightbox {
 			dialog.close();
 		}
 	});
+	// Not passive: preventDefault() must be allowed to cancel the drag (iOS < 16 rubber-banding).
+	dialog.addEventListener(
+		'touchmove',
+		(event) => {
+			const touch = event as TouchEvent;
+			if (shouldBlockTouchMove(touch.touches?.length ?? 0, touch.target, caption, viewportScale())) {
+				touch.preventDefault();
+			}
+		},
+		{ passive: false },
+	);
 	// Escape fires the dialog's native cancel then close, so it lands here too.
 	dialog.addEventListener('close', () => {
 		img.removeAttribute('src');
