@@ -1015,6 +1015,15 @@ Assert-True ($wrapperText -match '\$agentShaped = \(-not \$IsWindows\)' -and $wr
 $guardIdx = $wrapperText.IndexOf('"--slug-guard-only"')
 $wrapperBackupIdx = $wrapperText.IndexOf('backup-production-emdash.ps1") @backupArgs')
 Assert-True ($guardIdx -gt 0 -and $wrapperBackupIdx -gt 0 -and $guardIdx -lt $wrapperBackupIdx) "promote-post-with-backup-gate.ps1 runs the weekly slug guard before any backup"
+# PR #213 review round 2.
+$orgViaIdx = $backupScriptText.IndexOf('if ($hostVia -ne "organization")')
+$showUrlIdx = $backupScriptText.IndexOf('@("db", "show", $sourceDatabase, "--url")')
+Assert-True ($orgViaIdx -gt 0 -and $showUrlIdx -gt $orgViaIdx -and ($branchCreateIdx -lt 0 -or $showUrlIdx -lt $branchCreateIdx)) "backup-production-emdash.ps1 -NoWorkerProxy requires the organisation parse and checks turso db show --url against the proven host, before any branch"
+Assert-True ($backupScriptText -match 'Refusing -NoWorkerProxy backup: turso db show') "backup-production-emdash.ps1 refuses when turso db show --url is not the proven host"
+Assert-True ($backupScriptText -notmatch '"db", "(create|destroy|tokens)", \$sourceDatabase') "backup-production-emdash.ps1 never creates, destroys or mints tokens on the source database"
+Assert-True ($wrapperText -match '\$guardExit -eq 3' -and $wrapperText -match 'slug guard REFUSED' -and $wrapperText -match 'slug guard could not run') "promote-post-with-backup-gate.ps1 tells a slug-guard refusal (exit 3) from a guard error"
+$promoteScriptText = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "../web/scripts/promote-post-staging-to-production.mjs")
+Assert-True ($promoteScriptText -match 'const SLUG_GUARD_REFUSED_EXIT = 3;' -and ([regex]::Matches($promoteScriptText, 'process\.exit\(SLUG_GUARD_REFUSED_EXIT\)')).Count -eq 2) "promote-post-staging-to-production.mjs exits 3 on both slug guard refusals"
 Assert-True ($backupScriptText -match 'liveProvenanceCheck\s*=\s*\$liveProvenance') "backup metadata records liveProvenanceCheck"
 $agentsLogPayloadText = [regex]::Match($tursoPathText, '(?s)\$logPayload\s*=\s*\[ordered\]@\{.*?\n\s{8}\}').Value
 Assert-True ($agentsLogPayloadText -match 'liveProvenanceCheck\s*=\s*\$liveProvenance') "agents backup log payload records liveProvenanceCheck (#154)"

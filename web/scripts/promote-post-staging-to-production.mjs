@@ -41,6 +41,7 @@
  * and on GitHub Actions; prints a loud banner before and after the write and writes
  * .release/rollback-branches/<stamp>-SKIPPED-<collection>-<slug>.json, which the gate output lists.
  * Slug guard only (read-only): node web/scripts/promote-post-staging-to-production.mjs posts <slug> --slug-guard-only
+ *   Exit 0 pass, 3 slug guard refusal (any mode), 1 error (missing token, network, 5xx).
  *
  * Credentials (env first; ~/.config/emdash/auth.json only if that file exists):
  *   production: EMDASH_PRODUCTION_PAT, EMDASH_PRODUCTION_TOKEN, or
@@ -76,6 +77,8 @@ const SKIP_BACKUP_VERIFY_FLAG = "--skip-backup-verify";
 const DRAFT_ONLY_FLAG = "--draft-only";
 /** Run only the weekly slug guard (read-only on production) and exit; the wrapper runs it before any backup. */
 const SLUG_GUARD_ONLY_FLAG = "--slug-guard-only";
+/** Exit code for a weekly slug guard refusal (errors such as a missing token or a 5xx exit 1). */
+const SLUG_GUARD_REFUSED_EXIT = 3;
 const SKIP_BACKUP_BANNER = [
 	"",
 	"!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
@@ -356,7 +359,7 @@ async function main() {
 		const refusal = await weeklySlugGuard(prodUrl, prodToken, collection, slug);
 		if (refusal) {
 			console.error(refusal);
-			process.exit(1);
+			process.exit(SLUG_GUARD_REFUSED_EXIT);
 		}
 	}
 	if (slugGuardOnly) {
@@ -524,7 +527,7 @@ async function main() {
 		const refusal = await weeklySlugGuard(prodUrl, prodToken, collection, slug);
 		if (refusal) {
 			console.error(refusal);
-			process.exit(1);
+			process.exit(SLUG_GUARD_REFUSED_EXIT);
 		}
 	}
 	if (!exists) {

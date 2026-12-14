@@ -57,8 +57,12 @@ Push-Location $repoRoot
 try {
     # Slug guard before any backup (read-only on production).
     & node (Join-Path $repoRoot "web/scripts/promote-post-staging-to-production.mjs") $Collection $Slug "--slug-guard-only"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Weekly slug guard refused $Collection/$Slug (see above). No backup was made and nothing was promoted."
+    $guardExit = $LASTEXITCODE
+    if ($guardExit -eq 3) {
+        throw "Weekly slug guard REFUSED $Collection/$Slug (see the reason above). No backup was made and nothing was promoted."
+    }
+    if ($guardExit -ne 0) {
+        throw "Weekly slug guard could not run (exit $guardExit; see above: e.g. missing production PAT, network or 5xx). The slug was not judged. No backup was made and nothing was promoted."
     }
 
     $verifyScript = Join-Path $repoRoot "web/scripts/verify-production-emdash-backup.mjs"
