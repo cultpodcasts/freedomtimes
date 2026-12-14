@@ -126,10 +126,23 @@ describe('ci-tfc-workspace-lock.sh preflight', () => {
 		assert.match(r.argv[1], /Auto-unlock stale lock before test workflow run/);
 	});
 
-	it('fails when the stale-lock unlock fails', () => {
-		const r = run('preflight', [{ status: '200', body: ws(true) }, { status: '409', exit: 22, body: '{}' }]);
+	it('fails when the stale-lock unlock is unreachable', () => {
+		const r = run('preflight', [{ status: '200', body: ws(true) }, { status: '000', exit: 28 }]);
 		assert.equal(r.code, 1);
-		assert.match(r.out, /::error title=HCP Terraform API error::POST unlock workspace ws-AbC123: HTTP 409/);
+		assert.match(r.out, /::error title=HCP Terraform unreachable::POST unlock workspace ws-AbC123/);
+	});
+
+	it('treats HTTP 409 on the unlock (already unlocked, e.g. a retried POST) as success', () => {
+		const r = run('preflight', [{ status: '200', body: ws(true) }, { status: '409', exit: 22, body: JSON.stringify({ errors: [{ status: '409', title: 'conflict' }] }) }]);
+		assert.equal(r.code, 0, r.out);
+		assert.match(r.out, /HTTP 409: workspace ws-AbC123 is already unlocked/);
+		assert.doesNotMatch(r.out, /::error/);
+	});
+
+	it('still fails on other unlock HTTP errors (403)', () => {
+		const r = run('preflight', [{ status: '200', body: ws(true) }, { status: '403', exit: 22, body: '{}' }]);
+		assert.equal(r.code, 1);
+		assert.match(r.out, /::error title=HCP Terraform API error::POST unlock workspace ws-AbC123: HTTP 403/);
 	});
 
 	it('refuses to run without a token or with an unknown mode', () => {
@@ -164,6 +177,13 @@ describe('ci-tfc-workspace-lock.sh cleanup', () => {
 		assert.match(r.out, /::warning title=HCP Terraform unreachable::POST cleanup unlock/);
 	});
 
+	it('treats HTTP 409 on the cleanup unlock as already unlocked (no warning)', () => {
+		const r = run('cleanup', [{ status: '200', body: ws(true) }, { status: '409', exit: 22, body: '{}' }]);
+		assert.equal(r.code, 0, r.out);
+		assert.match(r.out, /already unlocked/);
+		assert.doesNotMatch(r.out, /::warning|::error/);
+	});
+
 	it('fails when the lock state cannot be read', () => {
 		const r = run('cleanup', [{ status: '000', exit: 28 }]);
 		assert.equal(r.code, 1);
@@ -179,7 +199,7 @@ describe('terraform-*.yml use the bounded lock helper', () => {
 		it(env + ': preflight runs the helper with an id and a step timeout', () => {
 			const pre = step('Preflight Unlock Stale TFC Lock');
 			assert.match(pre, /id: tfc_preflight/);
-			assert.match(pre, /timeout-minutes: [1-5]\n/);
+			assert.match(pre, /timeout-minutes: 3\n/);
 			assert.match(pre, /TFC_WORKSPACE: freedomtimes-/ );
 			assert.match(pre, /ci-tfc-workspace-lock\.sh" preflight/);
 		});
@@ -187,7 +207,8 @@ describe('terraform-*.yml use the bounded lock helper', () => {
 		it(env + ': cleanup runs only after a successful preflight', () => {
 			const post = step('Cleanup Unlock TFC Workspace');
 			assert.match(post, /if: always\(\) && steps\.tfc_preflight\.outcome == 'success'/);
-			assert.match(post, /timeout-minutes: [1-5]\n/);
+			// Cleanup can make the same GET + unlock POST as the preflight, so the same cap.
+			assert.match(post, /timeout-minutes: 3\n/);
 			assert.match(post, /ci-tfc-workspace-lock\.sh" cleanup/);
 		});
 

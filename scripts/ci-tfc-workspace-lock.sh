@@ -96,7 +96,17 @@ read_workspace() {
 unlock_workspace() {
   local reason="$1"
   tfc_request POST "$API_BASE/workspaces/$WS_ID/actions/unlock" "{\"reason\":\"$reason\"}"
-  [ "$CURL_EXIT" -eq 0 ]
+  if [ "$CURL_EXIT" -eq 0 ]; then
+    return 0
+  fi
+  # 409 Conflict = the workspace is not locked any more. With --retry-all-errors a POST whose first
+  # attempt unlocked it but lost its response (e.g. --max-time) is retried and gets 409: that is
+  # the outcome we wanted, not a failure (PR #212 review).
+  if [ "$HTTP_STATUS" = "409" ]; then
+    echo "Unlock answered HTTP 409: workspace $WS_ID is already unlocked."
+    return 0
+  fi
+  return 1
 }
 
 read_workspace || exit 1
