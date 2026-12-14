@@ -198,6 +198,22 @@ async function main() {
 		);
 		process.exit(2);
 	}
+	const hostDatabaseName = parsed.orgStripped ? parsed.databaseName : null;
+	// No-wrangler mode: the live provenance check proves only the host, so an explicit name
+	// (--database-name or TURSO_PRODUCTION_EMDASH_DB_NAME) must be the one the host names.
+	if (args.noWorkerProxy && explicitName && explicitName !== hostDatabaseName) {
+		console.log(
+			JSON.stringify({
+				ok: false,
+				error: "database_name_mismatch",
+				message: hostDatabaseName
+					? "No-wrangler mode: explicit database name '" + explicitName + "' is not '" + hostDatabaseName + "', the database the host names."
+					: "No-wrangler mode: an explicit database name was given but none can be derived from the host to check it against.",
+				hint: "Drop the override (and TURSO_PRODUCTION_EMDASH_DB_NAME), or set TF_VAR_TURSO_ORGANIZATION so the host name can be parsed.",
+			}),
+		);
+		process.exit(2);
+	}
 	const databaseName = explicitName || parsed.databaseName;
 	if (!args.organization && parsed.organization) args.organization = parsed.organization;
 
@@ -214,6 +230,7 @@ async function main() {
 		resolveMode: args.noWorkerProxy ? "env-no-worker-proxy" : resolved.source.startsWith("wrangler-") ? "worker-proxy" : "env-fallback",
 		workerTursoHost: host,
 		databaseName,
+		hostDatabaseName,
 		organization: args.organization,
 		namedProductionDefault: NAMED_PRODUCTION_DB_DEFAULT,
 		tokenPresent: Boolean(resolved.token),

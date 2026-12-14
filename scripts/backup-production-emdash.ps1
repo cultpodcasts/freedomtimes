@@ -70,7 +70,10 @@
   the live provenance check (#148) to return a hash match before any branch: a bootstrap (404)
   outcome or -SkipLiveProvenanceCheck is refused. The metadata records resolveMode
   env-no-worker-proxy and liveProvenanceCheck match, which the promote gate accepts
-  (web/scripts/lib/backup-metadata-gate.mjs). Pair it with -SkipFileExport so nothing is exported:
+  (web/scripts/lib/backup-metadata-gate.mjs). -NoWorkerProxy implies -SkipFileExport (no local .db
+  copy of production on an agent box). It refuses -DatabaseNameOverride (the branch source must be
+  the database named by the proven host), and refuses outright when production is D1 (the only D1
+  backup is wrangler d1 export --remote, which is production wrangler):
     pwsh ./scripts/backup-production-emdash.ps1 -AllowProduction -NoWorkerProxy -UseNativeTurso -SkipFileExport
   Needs the Turso CLI login (branch + read-only branch token) and the staging token, as before;
   no wrangler, no Cloudflare token, no new secret.
@@ -136,6 +139,13 @@ $script:ProductionBackupEnvDevKeys = @(
 
 if (-not $AllowProduction) {
     throw "Refusing production EmDash backup without -AllowProduction."
+}
+if ($NoWorkerProxy -and -not [string]::IsNullOrWhiteSpace($DatabaseNameOverride)) {
+    throw "Refusing -NoWorkerProxy with -DatabaseNameOverride: the live provenance check proves the host from TURSO_PRODUCTION_EMDASH_DB_URL, so the branch source must be the database that host names, not an override."
+}
+if ($NoWorkerProxy -and -not $SkipFileExport) {
+    $SkipFileExport = $true
+    Write-Host "-NoWorkerProxy implies -SkipFileExport: no local .db export; verify reads the new branch directly." -ForegroundColor DarkGray
 }
 if ($NoWorkerProxy -and $SkipLiveProvenanceCheck) {
     throw "Refusing -NoWorkerProxy with -SkipLiveProvenanceCheck: without production wrangler, the live provenance hash match (#148) is the only proof the backup source is the live Worker's DB."
@@ -494,6 +504,9 @@ try {
     $productionBackend = Get-FtContentBackendDecision -EnvName "production"
     $stagingBackend = Get-FtContentBackendDecision -EnvName "staging"
     Write-Host ("Content backend (wrangler/env, default turso): production={0}; staging={1}" -f $productionBackend.backend, $stagingBackend.backend) -ForegroundColor Cyan
+    if ($NoWorkerProxy -and $productionBackend.backend -eq "d1") {
+        throw "Refusing -NoWorkerProxy: production is D1, and the only D1 backup is wrangler d1 export --remote (production wrangler). Ask Jon."
+    }
     if ($productionBackend.backend -eq "d1") {
         Invoke-FtProductionD1Backup -ProductionDecision $productionBackend -NotesText $Notes -FilledFromEnvDev $filledKeys
         return
@@ -518,6 +531,9 @@ try {
     $resolveScript = Join-Path $repoRoot "web/scripts/resolve-production-worker-turso.mjs"
     $resolveOut = Join-Path $backupDir "_tmp-resolve-$timestampUtc.json"
     $resolveArgs = @($resolveScript, "--inventory", "--emit-env-file", "--out", $resolveOut)
+    if (-not $NoWorkerProxy -and ((-not $IsWindows) -or $env:CI -eq "true" -or -not [string]::IsNullOrWhiteSpace($env:CURSOR_AGENT))) {
+        Write-Warning "This run will try the production Worker proxy (wrangler getPlatformProxy). Agents must not run production wrangler: re-run with -NoWorkerProxy."
+    }
     if ($NoWorkerProxy) {
         # No production wrangler: resolver and the verify child (which re-resolves) read the env pair.
         $resolveArgs += "--no-worker-proxy"
@@ -565,6 +581,18 @@ try {
     else {
         $liveOutcome = Assert-DeployLiveWorkerTursoHostMatchesBackup -Phase PreBackup -ExpectedTursoHost $workerHost
         $liveProvenance = if ($liveOutcome -eq "Match") { "match" } else { "bootstrap" }
+    }
+    # A hash match proves the HOST; the branch must come from the database that host names.
+    if ($liveProvenance -eq "match") {
+        $hostDatabase = if ($resolved.PSObject.Properties["hostDatabaseName"]) { [string]$resolved.hostDatabaseName } else { "" }
+        if ([string]::IsNullOrWhiteSpace($hostDatabase)) {
+            if ($NoWorkerProxy -or -not [string]::IsNullOrWhiteSpace($DatabaseNameOverride)) {
+                throw "Refusing backup: the live provenance check matched the host, but the database name could not be derived from it (set TF_VAR_TURSO_ORGANIZATION), so the branch source '$sourceDatabase' is not proven. Nothing was backed up."
+            }
+        }
+        elseif ($sourceDatabase -ne $hostDatabase) {
+            throw "Refusing backup: branch source '$sourceDatabase' is not the database '$hostDatabase' named by the proven live host. Nothing was backed up."
+        }
     }
     if ($NoWorkerProxy -and $liveProvenance -ne "match") {
         throw "Refusing -NoWorkerProxy backup: live provenance check returned '$liveProvenance', not a hash match, so the env source is not proven to be the live Worker's DB. Nothing was backed up."
