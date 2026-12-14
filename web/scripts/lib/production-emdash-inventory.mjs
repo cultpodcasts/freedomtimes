@@ -67,15 +67,15 @@ export function parseTursoHostname(hostname, opts = {}) {
 	const nameAndOrg = host.split(".")[0] || "";
 	const org = resolveTursoOrganization(opts.organization, opts.env ?? process.env);
 	if (org && nameAndOrg.endsWith(`-${org}`) && nameAndOrg.length > org.length + 1) {
-		return { databaseName: nameAndOrg.slice(0, -(org.length + 1)), organization: org, orgStripped: true };
+		return { databaseName: nameAndOrg.slice(0, -(org.length + 1)), organization: org, orgStripped: true, via: "organization" };
 	}
 	for (const known of opts.knownDatabaseNames ?? [NAMED_PRODUCTION_DB_DEFAULT]) {
 		const k = known.trim().toLowerCase();
 		if (k && nameAndOrg.startsWith(`${k}-`) && /^[a-z0-9-]+$/.test(nameAndOrg.slice(k.length + 1))) {
-			return { databaseName: k, organization: nameAndOrg.slice(k.length + 1), orgStripped: true };
+			return { databaseName: k, organization: nameAndOrg.slice(k.length + 1), orgStripped: true, via: "known-name" };
 		}
 	}
-	return { databaseName: nameAndOrg, organization: org, orgStripped: false };
+	return { databaseName: nameAndOrg, organization: org, orgStripped: false, via: "none" };
 }
 
 /**

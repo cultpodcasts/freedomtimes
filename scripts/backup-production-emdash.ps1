@@ -593,6 +593,21 @@ try {
         elseif ($sourceDatabase -ne $hostDatabase) {
             throw "Refusing backup: branch source '$sourceDatabase' is not the database '$hostDatabase' named by the proven live host. Nothing was backed up."
         }
+        if ($NoWorkerProxy) {
+            # Do not let both sides of the check come from one parse: the name must come from the
+            # organisation-based strip, and Turso itself must report that database at the proven host.
+            $hostVia = if ($resolved.PSObject.Properties["hostDatabaseNameVia"]) { [string]$resolved.hostDatabaseNameVia } else { "" }
+            if ($hostVia -ne "organization") {
+                throw "Refusing -NoWorkerProxy backup: the database name was not parsed with the Turso organisation (parse: '$hostVia'). Set TF_VAR_TURSO_ORGANIZATION (or TURSO_ORGANIZATION). Nothing was backed up."
+            }
+            # Read-only: turso db show <name> --url. Creates nothing.
+            $sourceUrl = (Invoke-TursoCapture -TursoArgs @("db", "show", $sourceDatabase, "--url") | Select-Object -Last 1)
+            $sourceHost = ([string]$sourceUrl -replace '^[a-z]+://', '' -replace '[/?].*$', '').Trim().ToLowerInvariant()
+            if ([string]::IsNullOrWhiteSpace($sourceHost) -or $sourceHost -ne ([string]$workerHost).Trim().ToLowerInvariant()) {
+                throw "Refusing -NoWorkerProxy backup: turso db show '$sourceDatabase' --url does not report the proven live host, so the branch source is not the database the live Worker reads. Nothing was backed up."
+            }
+            Write-Host "Branch source '$sourceDatabase' is at the proven live host (turso db show --url)." -ForegroundColor Green
+        }
     }
     if ($NoWorkerProxy -and $liveProvenance -ne "match") {
         throw "Refusing -NoWorkerProxy backup: live provenance check returned '$liveProvenance', not a hash match, so the env source is not proven to be the live Worker's DB. Nothing was backed up."

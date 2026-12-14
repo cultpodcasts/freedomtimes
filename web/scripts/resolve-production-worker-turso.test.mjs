@@ -58,6 +58,17 @@ describe("resolve-production-worker-turso --no-worker-proxy", () => {
 		assert.doesNotMatch(r.out, /WRANGLER_IMPORTED/);
 	});
 
+	it("refuses a guessed host parse: no organisation means no name check (7 Sep shape)", () => {
+		const r = run(["--no-worker-proxy"], {
+			TURSO_PRODUCTION_EMDASH_DB_URL: "libsql://freedomtimes-emdash-production-work-embeds-acme.aws-eu-west-1.turso.io",
+			TURSO_PRODUCTION_EMDASH_DB_TOKEN: "fake-token-never-used",
+		});
+		assert.equal(r.status, 2, r.out);
+		assert.match(r.out, /organization_required/);
+		assert.match(r.out, /TF_VAR_TURSO_ORGANIZATION/);
+		assert.doesNotMatch(r.out, /fake-token-never-used|WRANGLER_IMPORTED/);
+	});
+
 	it("resolves from env when the names agree, reporting hostDatabaseName", () => {
 		const r = run(["--no-worker-proxy"], {
 			TURSO_PRODUCTION_EMDASH_DB_URL: HOST_URL,
@@ -69,6 +80,7 @@ describe("resolve-production-worker-turso --no-worker-proxy", () => {
 		assert.equal(json.ok, true);
 		assert.equal(json.resolveMode, "env-no-worker-proxy");
 		assert.equal(json.hostDatabaseName, "freedomtimes-emdash-production");
+		assert.equal(json.hostDatabaseNameVia, "organization");
 		assert.equal(json.databaseName, "freedomtimes-emdash-production");
 		assert.doesNotMatch(r.out, /fake-token-never-used|WRANGLER_IMPORTED/);
 	});

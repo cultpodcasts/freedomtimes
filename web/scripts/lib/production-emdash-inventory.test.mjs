@@ -124,7 +124,7 @@ describe("Turso org suffix (prod backup DB-name bug)", () => {
 	it("strips the real org from TF_VAR_TURSO_ORGANIZATION", () => {
 		const env = { TF_VAR_TURSO_ORGANIZATION: "freedomtimes" };
 		assert.deepEqual(parseTursoHostname(HOST, { env }), {
-			databaseName: "freedomtimes-emdash-production", organization: "freedomtimes", orgStripped: true,
+			databaseName: "freedomtimes-emdash-production", organization: "freedomtimes", orgStripped: true, via: "organization",
 		});
 		assert.equal(
 			parseTursoHostname("prod-backup-20261014-100000-freedomtimes.aws-eu-west-1.turso.io", { env }).databaseName,
@@ -134,13 +134,14 @@ describe("Turso org suffix (prod backup DB-name bug)", () => {
 
 	it("strips the org via the known production DB name when no org is configured", () => {
 		assert.deepEqual(parseTursoHostname(`libsql://${HOST}`.replace("libsql://", ""), { env: {} }), {
-			databaseName: "freedomtimes-emdash-production", organization: "freedomtimes", orgStripped: true,
+			databaseName: "freedomtimes-emdash-production", organization: "freedomtimes", orgStripped: true, via: "known-name",
 		});
 	});
 
 	it("does not return a name with the org still attached as if it were stripped", () => {
 		const r = parseTursoHostname("prod-work-x-freedomtimes.turso.io", { env: {} });
 		assert.equal(r.orgStripped, false);
+		assert.equal(r.via, "none");
 	});
 
 	it("mismatched org falls back to the known name instead of leaving the suffix", () => {

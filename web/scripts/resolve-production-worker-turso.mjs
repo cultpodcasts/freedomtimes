@@ -199,6 +199,20 @@ async function main() {
 		process.exit(2);
 	}
 	const hostDatabaseName = parsed.orgStripped ? parsed.databaseName : null;
+	// No-wrangler mode: the host -> name parse must use the real organisation, not the
+	// known-name guess (freedomtimes-emdash-production-<anything> would read as the named DB
+	// even for a working branch whose name starts with it: the 7 Sep 2026 shape).
+	if (args.noWorkerProxy && parsed.via !== "organization") {
+		console.log(
+			JSON.stringify({
+				ok: false,
+				error: "organization_required",
+				message: "No-wrangler mode: the database name must be parsed from the host with the Turso organisation, not guessed (parse: " + parsed.via + ").",
+				hint: "Set TF_VAR_TURSO_ORGANIZATION (or TURSO_ORGANIZATION) to the real Turso org; backup-production-emdash.ps1 fills it from .env.dev.",
+			}),
+		);
+		process.exit(2);
+	}
 	// No-wrangler mode: the live provenance check proves only the host, so an explicit name
 	// (--database-name or TURSO_PRODUCTION_EMDASH_DB_NAME) must be the one the host names.
 	if (args.noWorkerProxy && explicitName && explicitName !== hostDatabaseName) {
@@ -231,6 +245,7 @@ async function main() {
 		workerTursoHost: host,
 		databaseName,
 		hostDatabaseName,
+		hostDatabaseNameVia: parsed.via,
 		organization: args.organization,
 		namedProductionDefault: NAMED_PRODUCTION_DB_DEFAULT,
 		tokenPresent: Boolean(resolved.token),
