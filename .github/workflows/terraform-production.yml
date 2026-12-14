@@ -5,8 +5,8 @@ name: Terraform - Production
 # guards) or this workflow file, so a merge with no Terraform change never calls HCP Terraform Cloud
 # (#209's merge did, and failed while app.terraform.io was down). deploy-worker.yml does not depend on
 # this workflow (no needs:/workflow_run) and no required status check points at it (ruleset
-# protect-main has none), so a skipped run blocks nothing. To verify an edit to this file or to a plan
-# guard script, run it with workflow_dispatch (plan-only by default).
+# protect-main has none), so a skipped run blocks nothing. To verify an edit to this file, a plan guard
+# script or scripts/ci-tfc-workspace-lock.sh, run it with workflow_dispatch (plan-only by default).
 on:
   push:
     branches: [main]
@@ -29,7 +29,7 @@ permissions:
   contents: read
 
 # Only runs that can mutate production (workflow_dispatch with production_terraform_apply or
-# production_worker_deploy) share production-emdash-migrate with deploy-worker.yml. Push/PR plan runs use
+# production_worker_deploy) share production-emdash-migrate with deploy-worker.yml. Push plan runs use
 # their own group, so they can never sit in (and displace) the deploy queue: GitHub keeps one
 # pending run per group and cancels the older pending one. The PRODUCTION_TERRAFORM_APPLY /
 # PRODUCTION_WORKER_DEPLOY env flags below are "false"; if either is ever set to "true", add it here.
@@ -139,30 +139,16 @@ jobs:
           echo "All required Terraform environment variables are present."
 
       - name: Preflight Unlock Stale TFC Lock
+        # Bounded HCP Terraform calls (scripts/ci-tfc-workspace-lock.sh, PR #212): fails within about a
+        # minute with "HCP Terraform unreachable" or "HCP Terraform API error" instead of hanging 135 s,
+        # and fails on a workspace JSON without an id or lock state. Cleanup runs only if this succeeded.
+        id: tfc_preflight
+        timeout-minutes: 3
         env:
           TFC_ORG: freedomtimes
           TFC_WORKSPACE: freedomtimes-production
-        run: |
-          set -euo pipefail
-          API_BASE="https://app.terraform.io/api/v2"
-          AUTH_HEADER="Authorization: Bearer $TF_TOKEN_app_terraform_io"
-          CT_HEADER="Content-Type: application/vnd.api+json"
-
-          WS_JSON=$(curl -sS -H "$AUTH_HEADER" "$API_BASE/organizations/$TFC_ORG/workspaces/$TFC_WORKSPACE")
-          WS_ID=$(echo "$WS_JSON" | jq -r '.data.id')
-          LOCKED=$(echo "$WS_JSON" | jq -r '.data.attributes.locked')
-
-          echo "workspace_id=$WS_ID locked=$LOCKED"
-
-          if [ "$LOCKED" = "true" ]; then
-            echo "Stale lock detected, submitting unlock before terraform init"
-            curl -sS -X POST \
-              -H "$AUTH_HEADER" \
-              -H "$CT_HEADER" \
-              --data '{"reason":"Auto-unlock stale lock before production workflow run"}' \
-              "$API_BASE/workspaces/$WS_ID/actions/unlock" >/dev/null
-            sleep 3
-          fi
+          TFC_RUN_LABEL: production
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-tfc-workspace-lock.sh" preflight
 
       - name: Terraform Init
         run: terraform init -input=false
@@ -842,28 +828,12 @@ jobs:
           fi
 
       - name: Cleanup Unlock TFC Workspace
-        if: always()
+        # Only when the preflight reached HCP Terraform; if it was unreachable there is no lock of ours
+        # to release, and a second bounded failure would add nothing. Unlock POST failure only warns.
+        if: always() && steps.tfc_preflight.outcome == 'success'
+        timeout-minutes: 2
         env:
           TFC_ORG: freedomtimes
           TFC_WORKSPACE: freedomtimes-production
-        run: |
-          set -euo pipefail
-          API_BASE="https://app.terraform.io/api/v2"
-          AUTH_HEADER="Authorization: Bearer $TF_TOKEN_app_terraform_io"
-          CT_HEADER="Content-Type: application/vnd.api+json"
-
-          WS_JSON=$(curl -sS -H "$AUTH_HEADER" "$API_BASE/organizations/$TFC_ORG/workspaces/$TFC_WORKSPACE")
-          WS_ID=$(echo "$WS_JSON" | jq -r '.data.id')
-          LOCKED=$(echo "$WS_JSON" | jq -r '.data.attributes.locked')
-
-          if [ "$LOCKED" = "true" ]; then
-            echo "Workspace lock still present at job end, submitting cleanup unlock"
-            curl -sS -X POST \
-              -H "$AUTH_HEADER" \
-              -H "$CT_HEADER" \
-              --data '{"reason":"Auto-unlock cleanup after production workflow run"}' \
-              "$API_BASE/workspaces/$WS_ID/actions/unlock" >/dev/null || true
-          else
-            echo "Workspace already unlocked"
-          fi
-
+          TFC_RUN_LABEL: production
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-tfc-workspace-lock.sh" cleanup
