@@ -1,3 +1,5 @@
+import { initImageLightbox } from './imageLightbox';
+
 function trimLinkWhitespace(root: ParentNode): void {
 	const contentLinks = root.querySelectorAll('a');
 	for (const link of contentLinks) {
@@ -126,4 +128,5 @@ export function initContentEnhancements(rootSelector = '.content-card'): void {
 	upgradeTranslateDetailsBlocks(contentRoot);
 	trimLinkWhitespace(contentRoot);
 	initSlideshows(contentRoot);
+	initImageLightbox(contentRoot);
 }

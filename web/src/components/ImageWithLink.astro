@@ -2,7 +2,10 @@
 /**
  * Portable Text `_type: "image"` override.
  * EmDash core Image already renders `caption` as <figcaption>; this wrapper
- * also links the image to the full media URL (new tab) for phone zoom.
+ * also links the image to the full media URL. The link is the no-JS and modified-click
+ * fallback; a plain tap opens the in-page viewer (lib/content/imageLightbox.ts), because
+ * the raw file opened as a standalone image document is laid out at natural pixel size
+ * on phones and overflows the screen.
  *
  * PT shape (extras persist via content_update):
  *   { _type: "image", alt?, caption?, asset: { url | _ref } }
