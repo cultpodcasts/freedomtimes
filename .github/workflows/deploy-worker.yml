@@ -117,13 +117,34 @@ jobs:
         id: content_backend
         run: node web/scripts/resolve-content-backend.mjs --env staging
 
+      # Staging EmDash Turso credentials without HCP Terraform Cloud, mirroring production
+      # (TURSO_PRODUCTION_EMDASH_DB_URL / _TOKEN). When both staging secrets are set, the Terraform
+      # steps below are skipped and the deploy script reads these values from the process env
+      # (scripts/resolve-turso-build-credentials.ps1 falls back to TURSO_DATABASE_URL / TURSO_AUTH_TOKEN
+      # when terraform output is unavailable). Otherwise the Terraform path below runs as before.
+      - name: Staging EmDash Turso credentials from secrets (skip Terraform when present)
+        id: staging_turso_secrets
+        env:
+          TURSO_STAGING_EMDASH_DB_URL: ${{ secrets.TURSO_STAGING_EMDASH_DB_URL }}
+          TURSO_STAGING_EMDASH_DB_TOKEN: ${{ secrets.TURSO_STAGING_EMDASH_DB_TOKEN }}
+        run: |
+          if [ -n "$TURSO_STAGING_EMDASH_DB_URL" ] && [ -n "$TURSO_STAGING_EMDASH_DB_TOKEN" ]; then
+            echo "use_secrets=true" >> "$GITHUB_OUTPUT"
+            echo "Staging EmDash Turso credentials: from GitHub secrets (Terraform skipped)."
+          else
+            echo "use_secrets=false" >> "$GITHUB_OUTPUT"
+            echo "Staging EmDash Turso credentials: from Terraform outputs (staging secrets not set)."
+          fi
+
       - name: Setup Terraform (outputs only; no plan/apply)
+        if: steps.staging_turso_secrets.outputs.use_secrets != 'true'
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
 
       - name: Terraform init (staging, for turso_database_url / auth_token outputs)
+        if: steps.staging_turso_secrets.outputs.use_secrets != 'true'
         working-directory: infra/terraform/environments/staging
         env:
           TF_TOKEN_app_terraform_io: ${{ secrets.TF_TOKEN_APP_TERRAFORM_IO }}
@@ -137,6 +158,9 @@ jobs:
         env:
           # #168: staging version stamp <base + run>-staging.pr.<PR> (scripts/build-provenance-env.ps1).
           FT_DEPLOY_PR_NUMBER: ${{ github.event.pull_request.number }}
+          # Set only when the staging secrets exist; read as the fallback when Terraform is not initialised.
+          TURSO_DATABASE_URL: ${{ steps.staging_turso_secrets.outputs.use_secrets == 'true' && secrets.TURSO_STAGING_EMDASH_DB_URL || '' }}
+          TURSO_AUTH_TOKEN: ${{ steps.staging_turso_secrets.outputs.use_secrets == 'true' && secrets.TURSO_STAGING_EMDASH_DB_TOKEN || '' }}
           TF_TOKEN_app_terraform_io: ${{ secrets.TF_TOKEN_APP_TERRAFORM_IO }}
           TF_VAR_CLOUDFLARE_API_TOKEN: ${{ secrets.TF_VAR_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.TF_VAR_CLOUDFLARE_API_TOKEN }}
