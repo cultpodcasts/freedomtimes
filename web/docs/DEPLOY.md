@@ -391,6 +391,13 @@ Source: `node_modules/emdash/src/database/migrations/100_options_prefix_index.ts
 - On Cloudflare, client IP for rate limits now comes from `CF-Connecting-IP` (or `trustedProxyHeaders`), not implicitly from `X-Forwarded-For`. Requests through Cloudflare's edge always carry `CF-Connecting-IP`.
 - Cloudflare image renditions now honour Astro `fit` and single-keyword `position`; cached renditions refresh by ETag.
 
+### Two wrangler copies after the 1.7.1 refresh
+
+- Build: `@cloudflare/vite-plugin` 1.72.2 pins its own `wrangler` 4.171.0 (with `miniflare` 5.20261201.0-beta and `workerd` 1.20261201.1).
+- Deploy: `npx wrangler` (including `wrangler deployments list`) resolves to the hoisted `wrangler` 4.173.1 (`miniflare` 5.20261208.1, `workerd` 1.20261208.1). Both `workerd` versions are in the `allowScripts` list in `web/package.json`; add the new one whenever a bump nests another.
+- wrangler 4.173 needs Node >= 22.19 (Undici 8). `engines.node` (>=22.23.5) and the CI workflows already meet this; an older Node 22 on a developer machine would fail at deploy time, not at build time.
+- Do not assume a single wrangler version in the next bump; check both with `npm ls wrangler`.
+
 ### Site code re-verified for 1.7.1
 
 - `node_modules/emdash/src/loader.ts` is byte-identical between 1.7.0 and 1.7.1, so the homepage mirror (`web/src/lib/content/homepage-entries.ts`) needs no change; 1.7.1 is inside the verified range `>=1.4.0 <1.8.0`.

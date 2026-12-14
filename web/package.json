@@ -126,6 +126,7 @@
   "allowScripts": {
     "esbuild@0.28.2": true,
     "sharp@0.35.6": true,
-    "workerd@1.20261201.1": true
+    "workerd@1.20261201.1": true,
+    "workerd@1.20261208.1": true
   }
 }
