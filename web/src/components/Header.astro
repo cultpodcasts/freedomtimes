@@ -249,9 +249,11 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 		color: #dddddd;
 	}
 
-	/* Anonymous reader: no nav links (no lone Home link). */
+	/* Anonymous reader: no nav links (no lone Home link), so drop the empty nav landmark too
+	   at every width (the Capacitor script removes `search-only` when it reveals Sign in). */
 	.search-only .nav-links,
-	.search-only .breadcrumbs {
+	.search-only .breadcrumbs,
+	.search-only nav.main-nav {
 		display: none;
 	}
 
@@ -265,10 +267,10 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 			right: var(--page-padding-side);
 			margin: 0;
 		}
-		/* Anonymous reader: nothing else is in the nav, so drop the empty bar. */
-		.search-only nav.main-nav {
-			padding: 0;
-			border: 0;
+		/* Keep the edition line clear of the absolutely positioned search box
+		   (input 11rem + gap + button), also under large text sizes. */
+		.edition {
+			padding-right: 19rem;
 		}
 		.search-only .tagline {
 			margin-bottom: 0;
@@ -354,8 +356,7 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 		}
 
 		/* Anonymous reader: nothing is left for the hamburger to hold, so drop it and its bar. */
-		.search-only .mobile-nav-toggle,
-		.search-only nav.main-nav {
+		.search-only .mobile-nav-toggle {
 			display: none;
 		}
 		.search-only .edition {
