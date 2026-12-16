@@ -22,8 +22,8 @@ const { section, sectionUrl, isAdmin, isSignedIn, isEditor = false, brandAsHeadi
 const BrandTag = brandAsHeading ? 'h1' : 'p';
 const homePath = getHomePath();
 // The masthead brand already links home, so for an anonymous reader (no Admin / Sign out links)
-// a lone "Home" link is noise: the nav bar becomes the search box alone, full width, on every
-// viewport (no hamburger). Capacitor native reveals Sign in (and Home with it) client-side.
+// a lone "Home" link is noise: the nav (and, on mobile, the hamburger) is dropped and only the
+// search box remains. Capacitor native reveals Sign in (and Home with it) client-side.
 const hasNavLinks = Boolean(isAdmin || isSignedIn);
 ---
 
@@ -43,7 +43,22 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 		<a href={homePath}><BrandTag class="site-brand">{SITE_DISPLAY_NAME}</BrandTag></a>
 	</div>
 	<p class="tagline">Telling survivor truths. Protecting sources. Holding cults to account.</p>
-	
+
+	{/* Search lives outside the nav: right end of the top line on desktop, under the heading on mobile. */}
+	<form class="site-search" action="/search" method="get" role="search">
+		<label class="sr-only" for="site-search-q">Search</label>
+		<input
+			id="site-search-q"
+			type="search"
+			name="q"
+			maxlength="200"
+			enterkeyhint="search"
+			autocomplete="off"
+			value={Astro.url.pathname === '/search' ? (Astro.url.searchParams.get('q') ?? '').trim().slice(0, 200) : ''}
+		/>
+		<button type="submit">Search</button>
+	</form>
+
 	<nav class="main-nav">
 		<div id="mobile-nav-content" class="mobile-nav-content">
 		<div class="nav-links">
@@ -84,20 +99,6 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 				<a href={sectionUrl || '#'}>{section}</a>
 			</div>
 		)}
-
-		<form class="site-search" action="/search" method="get" role="search">
-			<label class="sr-only" for="site-search-q">Search</label>
-			<input
-				id="site-search-q"
-				type="search"
-				name="q"
-				maxlength="200"
-				enterkeyhint="search"
-				autocomplete="off"
-				value={Astro.url.pathname === '/search' ? (Astro.url.searchParams.get('q') ?? '').trim().slice(0, 200) : ''}
-			/>
-			<button type="submit">Search</button>
-		</form>
 		</div>
 	</nav>
 </header>
@@ -248,7 +249,7 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 		color: #dddddd;
 	}
 
-	/* Anonymous reader: the only nav content is the search box (no lone Home link). */
+	/* Anonymous reader: no nav links (no lone Home link). */
 	.search-only .nav-links,
 	.search-only .breadcrumbs {
 		display: none;
@@ -256,7 +257,7 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 
 	/* Desktop, signed in or out: the search box sits at the right end of the top line
 	   ("UK & Europe | Investigations & Public Interest"), positioned against the masthead.
-	   Mobile keeps it in the hamburger menu. */
+	   Mobile: it sits under the heading (see the mobile block). */
 	@media (min-width: 769px) {
 		.site-search {
 			position: absolute;
@@ -346,9 +347,19 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 			margin-bottom: 0.45rem;
 		}
 
+		/* Search sits under the heading, outside the hamburger. */
 		.site-search {
-			margin: 0.35rem 0 0;
+			margin: 0 0 0.8rem;
 			width: 100%;
+		}
+
+		/* Anonymous reader: nothing is left for the hamburger to hold, so drop it and its bar. */
+		.search-only .mobile-nav-toggle,
+		.search-only nav.main-nav {
+			display: none;
+		}
+		.search-only .edition {
+			padding-right: 0;
 		}
 
 		.site-search input {
