@@ -248,20 +248,14 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 		color: #dddddd;
 	}
 
-	/* Anonymous reader: the nav bar is just the search box, left-aligned, no empty links row. */
+	/* Anonymous reader: the only nav content is the search box (no lone Home link). */
 	.search-only .nav-links,
 	.search-only .breadcrumbs {
 		display: none;
 	}
 
-	.search-only .site-search input {
-		flex: 1;
-		width: auto;
-		min-width: 0;
-	}
-
 	/* Desktop: no empty nav bar. The search box sits at the right end of the top line
-	   ("UK & Europe | Investigations & Public Interest"). Mobile keeps it inline below. */
+	   ("UK & Europe | Investigations & Public Interest"). Mobile keeps its hamburger menu. */
 	@media (min-width: 769px) {
 		.search-only nav.main-nav {
 			position: absolute;
@@ -279,31 +273,6 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 		}
 		.search-only .tagline {
 			margin-bottom: 0;
-		}
-	}
-
-	@media (max-width: 768px) {
-		/* Search is the only nav content, so show it inline instead of behind the hamburger. */
-		.search-only .mobile-nav-toggle {
-			display: none;
-		}
-		.search-only .edition {
-			padding-right: 0;
-		}
-		.search-only .mobile-nav-content {
-			display: block;
-			position: static;
-			min-width: 0;
-			max-width: none;
-			padding: 0;
-			border: 0;
-			border-radius: 0;
-			background: transparent;
-			box-shadow: none;
-		}
-		.search-only .site-search {
-			max-width: none;
-			margin: 0.5rem 0 0.5rem;
 		}
 	}
 
