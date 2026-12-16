@@ -22,23 +22,16 @@ const FULL: SiteSitemapInput = {
 		{ slug: 'contact-us', updatedAt: '2026-08-02T09:00:00.000Z', seoCanonical: '' },
 		{ slug: 'homepage', updatedAt: '2026-10-01T00:00:00.000Z' },
 	],
-	archives: [
-		{ slug: '2024-07-14-freedom-times', updatedAt: '2026-04-27T21:20:11.560Z' },
-		{ slug: '2022-10-01-newcastle-interchange-freedom-times', updatedAt: '2026-05-01T08:00:00.000Z' },
-	],
 };
 
-describe('site sitemap (#34): /, reader pages and archives', () => {
-	it('lists /, the three reader pages, /archives and every archive with canonical production URLs', () => {
+describe('site sitemap (#34): / and reader pages', () => {
+	it('lists / and the three reader pages with canonical production URLs', () => {
 		const urls = buildSiteSitemapUrls(ORIGIN, FULL);
 		assert.deepEqual(urls, [
 			{ loc: 'https://freedomtimes.news/', lastmod: '2026-10-27T19:43:17.473Z' },
 			{ loc: 'https://freedomtimes.news/about-us', lastmod: '2026-08-01T09:00:00.000Z' },
 			{ loc: 'https://freedomtimes.news/contact-us', lastmod: '2026-08-02T09:00:00.000Z' },
 			{ loc: 'https://freedomtimes.news/privacy-policy', lastmod: '2026-09-01T10:00:00.000Z' },
-			{ loc: 'https://freedomtimes.news/archives', lastmod: '2026-05-01T08:00:00.000Z' },
-			{ loc: 'https://freedomtimes.news/archives/2022-10-01-newcastle-interchange-freedom-times', lastmod: '2026-05-01T08:00:00.000Z' },
-			{ loc: 'https://freedomtimes.news/archives/2024-07-14-freedom-times', lastmod: '2026-04-27T21:20:11.560Z' },
 		]);
 	});
 
@@ -49,41 +42,9 @@ describe('site sitemap (#34): /, reader pages and archives', () => {
 		assert.ok(!locs.some((loc) => loc.includes('/posts/')), 'pages are listed at /<slug>, never /posts/<slug> (a 301)');
 	});
 
-	it('leaves out pages and archives the database did not return (drafts, unpublished, deleted, noindex)', () => {
-		const urls = buildSiteSitemapUrls(ORIGIN, { postsUpdatedAt: null, pages: [{ slug: 'about-us', updatedAt: null }], archives: [] });
+	it('leaves out pages the database did not return (drafts, unpublished, deleted, noindex)', () => {
+		const urls = buildSiteSitemapUrls(ORIGIN, { postsUpdatedAt: null, pages: [{ slug: 'about-us', updatedAt: null }] });
 		assert.deepEqual(urls, [{ loc: 'https://freedomtimes.news/' }, { loc: 'https://freedomtimes.news/about-us' }]);
-	});
-
-	it('omits /archives when there are no indexable archives', () => {
-		const locs = buildSiteSitemapUrls(ORIGIN, { ...FULL, archives: [] }).map((u) => u.loc);
-		assert.ok(!locs.includes('https://freedomtimes.news/archives'));
-	});
-
-	it('omits /archives when every archive canonicalises elsewhere (review r4400497029)', () => {
-		const locs = buildSiteSitemapUrls(ORIGIN, {
-			postsUpdatedAt: null,
-			pages: [],
-			archives: [
-				{ slug: 'a', updatedAt: '2026-10-01T00:00:00.000Z', seoCanonical: '/posts/elsewhere' },
-				{ slug: 'b', updatedAt: '2026-10-02T00:00:00.000Z', seoCanonical: 'https://freedomtimes.news/archives/a' },
-			],
-		}).map((u) => u.loc);
-		assert.deepEqual(locs, ['https://freedomtimes.news/']);
-	});
-
-	it('dates /archives from the listed archives only, never from one canonicalised away', () => {
-		const urls = buildSiteSitemapUrls(ORIGIN, {
-			postsUpdatedAt: null,
-			pages: [],
-			archives: [
-				{ slug: 'listed', updatedAt: '2026-05-01T00:00:00.000Z' },
-				{ slug: 'away', updatedAt: '2026-10-01T00:00:00.000Z', seoCanonical: '/posts/elsewhere' },
-			],
-		});
-		assert.deepEqual(urls.slice(1), [
-			{ loc: 'https://freedomtimes.news/archives', lastmod: '2026-05-01T00:00:00.000Z' },
-			{ loc: 'https://freedomtimes.news/archives/listed', lastmod: '2026-05-01T00:00:00.000Z' },
-		]);
 	});
 
 	it('leaves out rows whose SEO canonical points at another URL; keeps self-canonical overrides', () => {
@@ -93,26 +54,16 @@ describe('site sitemap (#34): /, reader pages and archives', () => {
 				{ slug: 'about-us', updatedAt: null, seoCanonical: '/contact-us' },
 				{ slug: 'contact-us', updatedAt: null, seoCanonical: 'https://freedomtimes.news/contact-us' },
 			],
-			archives: [
-				{ slug: 'a', updatedAt: null, seoCanonical: '/posts/elsewhere' },
-				{ slug: 'b', updatedAt: null, seoCanonical: '/archives/b' },
-			],
 		});
 		assert.deepEqual(urls.map((u) => u.loc), [
 			'https://freedomtimes.news/',
 			'https://freedomtimes.news/contact-us',
-			'https://freedomtimes.news/archives',
-			'https://freedomtimes.news/archives/b',
 		]);
 	});
 
-	it('uses the request origin (no trailing slash duplication) and skips unroutable archive slugs', () => {
-		const urls = buildSiteSitemapUrls('https://freedomtimes.news/', {
-			postsUpdatedAt: null,
-			pages: [],
-			archives: [{ slug: 'a/b', updatedAt: null }, { slug: 'x?y', updatedAt: null }, { slug: '  ', updatedAt: null }, { slug: 'ok', updatedAt: null }],
-		});
-		assert.deepEqual(urls.map((u) => u.loc), ['https://freedomtimes.news/', 'https://freedomtimes.news/archives', 'https://freedomtimes.news/archives/ok']);
+	it('uses the request origin without trailing slash duplication', () => {
+		const urls = buildSiteSitemapUrls('https://freedomtimes.news/', { postsUpdatedAt: null, pages: [{ slug: 'about-us', updatedAt: null }] });
+		assert.deepEqual(urls.map((u) => u.loc), ['https://freedomtimes.news/', 'https://freedomtimes.news/about-us']);
 	});
 
 	it('normalises lastmod to W3C Datetime like EmDash (space form is UTC; junk is dropped)', () => {
@@ -183,7 +134,7 @@ describe('middleware wiring (production only; staging unchanged)', () => {
 			assert.match(db, clause);
 		}
 		assert.match(db, /\$\{indexableFrom\('pages'\)\}/);
-		assert.match(db, /\$\{indexableFrom\('archives'\)\}/);
+		assert.doesNotMatch(db, /archives/, 'the archives collection no longer exists');
 	});
 
 	it('/ lastmod uses the homepage set: published, not deleted, noindex posts included (review r4400497041)', () => {

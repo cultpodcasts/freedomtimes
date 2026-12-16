@@ -6,8 +6,6 @@
  * - `/` (newsroom; lastmod = newest update over published posts, the set the homepage lists,
  *   noindex posts included)
  * - `/about-us`, `/contact-us`, `/privacy-policy` (the `pages` entries in SITEMAP_PAGE_SLUGS)
- * - each `/archives/<slug>`, and `/archives` when at least one archive is listed (lastmod =
- *   newest update among the listed archives)
  * - each `/subjects/<slug>` that has at least one indexable published post (lastmod =
  *   newest update among the posts listed on that subject page). `/search` is not listed.
  *
@@ -29,7 +27,6 @@ export const SITE_SITEMAP_PATH = '/sitemap-site-pages.xml';
 export const SITEMAP_PAGE_SLUGS = ['about-us', 'contact-us', 'privacy-policy'] as const;
 
 export const HOME_PATH = '/';
-export const ARCHIVES_INDEX_PATH = '/archives';
 
 /** One indexable row (already filtered: published, not deleted, slug set, not noindex). */
 export interface SitemapContentRow {
@@ -51,7 +48,6 @@ export interface SiteSitemapInput {
 	 */
 	postsUpdatedAt: string | null;
 	pages: SitemapContentRow[];
-	archives: SitemapContentRow[];
 	/** Indexable subject pages only. Omitted means none. */
 	subjects?: SubjectSitemapEntry[];
 }
@@ -76,15 +72,6 @@ export function toW3CDate(value: string | null | undefined): string | null {
 	return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
 }
 
-function newest(values: (string | null | undefined)[]): string | null {
-	let best: string | null = null;
-	for (const value of values) {
-		const iso = toW3CDate(value);
-		if (iso && (!best || iso > best)) best = iso;
-	}
-	return best;
-}
-
 /** True when the row has no SEO canonical override, or the override is its own path. */
 function isSelfCanonical(row: SitemapContentRow, ownPath: string, origin: string): boolean {
 	const override = safeCanonical(row.seoCanonical, origin);
@@ -103,7 +90,7 @@ function url(origin: string, path: string, lastmod: string | null): SiteSitemapU
 	return lastmod ? { loc, lastmod } : { loc };
 }
 
-/** Sitemap URLs, in a stable order: `/`, pages (SITEMAP_PAGE_SLUGS order), `/archives`, archives by slug, then `/subjects/<slug>`. */
+/** Sitemap URLs, in a stable order: `/`, pages (SITEMAP_PAGE_SLUGS order), then `/subjects/<slug>`. */
 export function buildSiteSitemapUrls(originInput: string, input: SiteSitemapInput): SiteSitemapUrl[] {
 	const origin = originInput.replace(/\/+$/, '');
 	const urls: SiteSitemapUrl[] = [url(origin, HOME_PATH, toW3CDate(input.postsUpdatedAt))];
@@ -113,25 +100,6 @@ export function buildSiteSitemapUrls(originInput: string, input: SiteSitemapInpu
 		const path = contentCanonicalPath('pages', slug);
 		if (row && isSelfCanonical(row, path, origin)) urls.push(url(origin, path, toW3CDate(row.updatedAt)));
 	}
-
-	const archives = input.archives
-		.map((row) => ({ ...row, slug: row.slug.trim() }))
-		.filter((row) => row.slug.length > 0 && !/[/?#\\]/.test(row.slug))
-		.sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
-	// Only self-canonical, deduped archives are listed; `/archives` is listed (and dated) from
-	// exactly those rows, so every lastmod reflects a URL that is in this sitemap.
-	const seen = new Set<string>();
-	const listed: { path: string; updatedAt: string | null | undefined }[] = [];
-	for (const row of archives) {
-		const path = contentCanonicalPath('archives', row.slug);
-		if (seen.has(path) || !isSelfCanonical(row, path, origin)) continue;
-		seen.add(path);
-		listed.push({ path, updatedAt: row.updatedAt });
-	}
-	if (listed.length > 0) {
-		urls.push(url(origin, ARCHIVES_INDEX_PATH, newest(listed.map((row) => row.updatedAt))));
-	}
-	for (const row of listed) urls.push(url(origin, row.path, toW3CDate(row.updatedAt)));
 
 	const subjects = (input.subjects ?? [])
 		.map((row) => ({ slug: row.slug.trim(), updatedAt: row.updatedAt }))

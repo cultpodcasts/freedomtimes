@@ -50,8 +50,8 @@ describe('diagnoseContentStore', () => {
 		assert.equal(diagnoseContentStore(LIVE), null);
 	});
 	it('missing reader tables (unmigrated / wrong database) are named', () => {
-		assert.match(diagnoseContentStore({ tables: [], hasPublishedPost: false }) ?? '', /missing tables ec_posts, ec_pages, ec_archives/);
-		assert.match(diagnoseContentStore({ tables: ['ec_posts', 'ec_pages'], hasPublishedPost: true }) ?? '', /missing tables ec_archives\b/);
+		assert.match(diagnoseContentStore({ tables: [], hasPublishedPost: false }) ?? '', /missing tables ec_posts, ec_pages\b/);
+		assert.match(diagnoseContentStore({ tables: ['ec_posts'], hasPublishedPost: true }) ?? '', /missing tables ec_pages\b/);
 	});
 	it('tables present but no published post (empty / auto-seeded database) is unavailable', () => {
 		assert.match(diagnoseContentStore({ tables: [...REQUIRED_CONTENT_TABLES], hasPublishedPost: false }) ?? '', /no published posts/);
@@ -206,8 +206,8 @@ describe('promoteContentStoreUnavailable (500.astro → 503)', () => {
 });
 
 describe('routes consult the guard before a 404 or an empty answer', () => {
-	it('[slug], posts/[slug], archives/[slug]: assertContentStoreReady() right before setting the 404', () => {
-		for (const file of ['src/pages/[slug].astro', 'src/pages/posts/[slug].astro', 'src/pages/archives/[slug].astro']) {
+	it('[slug], posts/[slug]: assertContentStoreReady() right before setting the 404', () => {
+		for (const file of ['src/pages/[slug].astro', 'src/pages/posts/[slug].astro']) {
 			const page = read(file);
 			assert.match(page, /import \{ assertContentStoreReady \} from '[./]+lib\/content-store-guard-db';/, file);
 			assert.match(page, /await assertContentStoreReady\(\);\s*notFound = true;/, `${file}: guard before the miss 404`);

@@ -122,7 +122,6 @@ function lazyClient(
 const EMDASH_COLLECTION_TABLE: Record<string, string> = {
 	posts: 'ec_posts',
 	pages: 'ec_pages',
-	archives: 'ec_archives',
 };
 
 function pickSeoImageRow(rows: unknown): string | null {

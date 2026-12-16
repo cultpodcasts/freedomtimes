@@ -70,8 +70,6 @@ describe('page cache: request bypass rules', () => {
 			'/posts/weekly-summary-11-october-2026',
 			'/contact-us',
 			'/robots.txt',
-			'/archives',
-			'/archives/2026',
 			'/search',
 			'/subjects/france',
 			'/subjects/child-sexual-abuse',
@@ -298,7 +296,7 @@ describe('page cache: the `</html>` contract of cacheable documents (#123)', () 
 	const lastNonBlankLine = (text: string) => text.trimEnd().split('\n').pop()!.trim();
 	const VIEWS = ['HomepageView', 'EmDashContentView', 'NotFoundView'];
 	/** Every page that answers a cacheable reader path (isCacheablePath), plus the error pages. */
-	const READER_ROUTES = ['index.astro', 'homepage.astro', '[slug].astro', '404.astro', '500.astro', 'posts/[slug].astro', 'archives/index.astro', 'archives/[slug].astro'];
+	const READER_ROUTES = ['index.astro', 'homepage.astro', '[slug].astro', '404.astro', '500.astro', 'posts/[slug].astro'];
 
 	it('src/layouts/Layout.astro ends with </html> as its last non-blank line', () => {
 		// The rendered document must end at Layout's </html>: anything Astro emits after it has to
@@ -348,7 +346,6 @@ describe('page cache: the `</html>` contract of cacheable documents (#123)', () 
 	it('the Layout-user scan finds the reader views and Layout-rendering reader routes', () => {
 		const files = layoutUsers();
 		for (const v of VIEWS) assert.ok(files.includes(`../src/components/${v}.astro`), `${v} found`);
-		assert.ok(files.includes('../src/pages/archives/index.astro'), 'archives/index.astro found');
 		// Denied top-level segments are skipped (the 500 page is a 500 response, never stored).
 		for (const f of files) assert.doesNotMatch(f, /\/pages\/(admin|submit-a-tip|signed-in|tip-source|500)\b/, `${f} is denied`);
 	});

@@ -1,7 +1,7 @@
 /**
  * Database read for `/sitemap-site-pages.xml` (see `site-sitemap.ts`).
  *
- * Pages and archives read slug, updated_at, and SEO columns. Listed rows use the same WHERE as
+ * Pages read slug, updated_at, and SEO columns. Listed rows use the same WHERE as
  * EmDash's own sitemap query (`emdash` seo handler `indexableRows`): published, not deleted,
  * non-empty slug, not `seo_no_index`. Drafts and unpublished items are never listed, and draft
  * revisions are never overlaid (an editor in edit mode fetching the sitemap cannot put draft
@@ -29,7 +29,7 @@ import { SITEMAP_PAGE_SLUGS, buildSiteSitemapUrls, renderUrlset, type SitemapCon
 import { indexableSubjectSitemapEntries } from './subjects/list';
 import { loadPublishedSubjectRows } from './subjects/load';
 
-type Collection = 'posts' | 'pages' | 'archives';
+type Collection = 'posts' | 'pages';
 
 /** Published, not-deleted rows: the filter `loadHomepageEntries()` uses for the homepage. */
 function publishedFrom(collection: Collection) {
@@ -83,14 +83,9 @@ export async function generateSiteSitemapXml(origin: string): Promise<string> {
 		AND c.slug IN (${sql.join(SITEMAP_PAGE_SLUGS.map((slug) => sql`${slug}`))})
 		ORDER BY c.id
 	`.execute(db);
-	const archives = await sql<Record<string, unknown>>`
-		SELECT c.slug, c.updated_at, s.seo_canonical ${indexableFrom('archives')}
-		ORDER BY c.id
-	`.execute(db);
 	const urls = buildSiteSitemapUrls(origin, {
 		postsUpdatedAt: rowString(posts.rows[0]?.updated_at),
 		pages: toRows(pages.rows),
-		archives: toRows(archives.rows),
 		subjects: indexableSubjectSitemapEntries(await loadPublishedSubjectRows()),
 	});
 	return renderUrlset(urls);

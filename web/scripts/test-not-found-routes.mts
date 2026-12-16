@@ -116,15 +116,15 @@ describe('src/lib/not-found.ts', () => {
 		}
 	});
 
-	it('posts/[slug] and archives/[slug]: every non-miss error is rethrown (500.astro, or 503 if the store is down), not a 404', () => {
-		for (const file of ['src/pages/posts/[slug].astro', 'src/pages/archives/[slug].astro']) {
+	it('posts/[slug]: every non-miss error is rethrown (500.astro, or 503 if the store is down), not a 404', () => {
+		for (const file of ['src/pages/posts/[slug].astro']) {
 			assert.match(
 				read(file),
 				/if \(!isExpectedLookupMiss\(result\.error\)\) \{\s*(\/\/[^\n]*\n\s*)*await rethrowLookupFailure\(result\.error, assertContentStoreReady\);/,
 				file,
 			);
 		}
-		for (const file of ['src/pages/[slug].astro', 'src/pages/posts/[slug].astro', 'src/pages/archives/[slug].astro', 'src/lib/not-found.ts']) {
+		for (const file of ['src/pages/[slug].astro', 'src/pages/posts/[slug].astro', 'src/lib/not-found.ts']) {
 			assert.doesNotMatch(read(file), /\.toLowerCase\(\)\.includes\(|message\.includes\(/, `${file}: no message-text classification (#121)`);
 		}
 	});
@@ -213,7 +213,7 @@ describe('error routes', () => {
 		const layout = read('src/layouts/Layout.astro');
 		assert.match(layout, /\{absoluteCanonical && <link rel="canonical"/);
 		assert.match(layout, /\{absoluteCanonical && <meta property="og:url"/);
-		for (const file of ['src/pages/[slug].astro', 'src/pages/posts/[slug].astro', 'src/pages/archives/[slug].astro']) {
+		for (const file of ['src/pages/[slug].astro', 'src/pages/posts/[slug].astro']) {
 			const page = read(file);
 			assert.match(page, /<NotFoundView[ \/]/, file);
 			assert.doesNotMatch(page, /_emdash\/admin/, `${file}: no CMS link on a public 404`);
@@ -256,7 +256,6 @@ describe('error routes', () => {
 		['/no-such-page', '[slug].astro'],
 		['/2026', '[slug].astro'],
 		['/posts/does-not-exist-xyz', 'posts/[slug].astro'],
-		['/archives/nope', 'archives/[slug].astro'],
 	] as const) {
 		it(`${pathname} → ${file}`, () => {
 			assert.ok(matching(pathname).includes(file), `${pathname} should match ${file}: ${matching(pathname).join(', ')}`);

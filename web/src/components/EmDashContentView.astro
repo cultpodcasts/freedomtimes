@@ -238,9 +238,7 @@ const showNotificationsCallout = await notificationsEnabled();
 	<article class="page-wrap">
 		<Header
 			section={collectionLabel}
-			sectionUrl={collectionLabel === "Archive"
-				? "/archives"
-				: getHomePath()}
+			sectionUrl={getHomePath()}
 			isAdmin={isAdmin}
 			isSignedIn={resolvedIsSignedIn}
 			isEditor={isEditor}

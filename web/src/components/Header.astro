@@ -12,7 +12,7 @@ interface Props {
 	isEditor?: boolean;
 	/**
 	 * Render the site name as the page's single `<h1>`. Only for pages with no
-	 * headline of their own (homepage, archives index). Article / hub pages keep
+	 * headline of their own (homepage). Article / hub pages keep
 	 * the headline as the only H1 and the brand as a styled `<p>`.
 	 */
 	brandAsHeading?: boolean;
@@ -21,9 +21,13 @@ interface Props {
 const { section, sectionUrl, isAdmin, isSignedIn, isEditor = false, brandAsHeading = false } = Astro.props;
 const BrandTag = brandAsHeading ? 'h1' : 'p';
 const homePath = getHomePath();
+// The masthead brand already links home, so for an anonymous reader (no Admin / Sign out links)
+// a lone "Home" link is noise: the nav bar becomes the search box alone, full width, on every
+// viewport (no hamburger). Capacitor native reveals Sign in (and Home with it) client-side.
+const hasNavLinks = Boolean(isAdmin || isSignedIn);
 ---
 
-<header class="masthead">
+<header class={`masthead${hasNavLinks ? '' : ' search-only'}`}>
 	<button
 		id="mobile-nav-toggle"
 		class="mobile-nav-toggle"
@@ -43,8 +47,11 @@ const homePath = getHomePath();
 	<nav class="main-nav">
 		<div id="mobile-nav-content" class="mobile-nav-content">
 		<div class="nav-links">
-			<a href={homePath} class={Astro.url.pathname === '/' || Astro.url.pathname === '/homepage' ? 'active' : ''}>Home</a>
-			<a href="/archives" class={Astro.url.pathname.startsWith('/archives') ? 'active' : ''}>Archives</a>
+			<a
+				href={homePath}
+				class={`nav-home${Astro.url.pathname === '/' || Astro.url.pathname === '/homepage' ? ' active' : ''}`}
+				hidden={!hasNavLinks}
+			>Home</a>
 			{isAdmin && (
 				<a
 					href="/admin"
@@ -241,6 +248,49 @@ const homePath = getHomePath();
 		color: #dddddd;
 	}
 
+	/* Anonymous reader: the nav bar is just the search box, left-aligned, no empty links row. */
+	.search-only .nav-links,
+	.search-only .breadcrumbs {
+		display: none;
+	}
+
+	.search-only .site-search {
+		margin-left: 0;
+		width: 100%;
+		max-width: 28rem;
+	}
+
+	.search-only .site-search input {
+		flex: 1;
+		width: auto;
+		min-width: 0;
+	}
+
+	@media (max-width: 768px) {
+		/* Search is the only nav content, so show it inline instead of behind the hamburger. */
+		.search-only .mobile-nav-toggle {
+			display: none;
+		}
+		.search-only .edition {
+			padding-right: 0;
+		}
+		.search-only .mobile-nav-content {
+			display: block;
+			position: static;
+			min-width: 0;
+			max-width: none;
+			padding: 0;
+			border: 0;
+			border-radius: 0;
+			background: transparent;
+			box-shadow: none;
+		}
+		.search-only .site-search {
+			max-width: none;
+			margin: 0.5rem 0 0.5rem;
+		}
+	}
+
 	@media (max-width: 768px) {
 		.masthead {
 			--mobile-toggle-top: 0.7rem;
@@ -345,6 +395,10 @@ const homePath = getHomePath();
 	// Browser / PWA: leave Sign in hidden. Capacitor native: show it (same flag Layout uses for data-native-shell).
 	if (signInLink instanceof HTMLAnchorElement && Capacitor.isNativePlatform()) {
 		signInLink.hidden = false;
+		// Sign in now exists, so the nav is no longer search-only: bring Home and the links row back.
+		const homeLink = document.querySelector('.nav-home');
+		if (homeLink instanceof HTMLElement) homeLink.hidden = false;
+		document.querySelector('.masthead')?.classList.remove('search-only');
 	}
 
 	if (
