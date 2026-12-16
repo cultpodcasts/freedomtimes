@@ -254,22 +254,20 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 		display: none;
 	}
 
-	/* Desktop: no empty nav bar. The search box sits at the right end of the top line
-	   ("UK & Europe | Investigations & Public Interest"). Mobile keeps its hamburger menu. */
+	/* Desktop, signed in or out: the search box sits at the right end of the top line
+	   ("UK & Europe | Investigations & Public Interest"), positioned against the masthead.
+	   Mobile keeps it in the hamburger menu. */
 	@media (min-width: 769px) {
-		.search-only nav.main-nav {
+		.site-search {
 			position: absolute;
 			top: calc(var(--page-padding-top) - 0.55rem);
 			right: var(--page-padding-side);
+			margin: 0;
+		}
+		/* Anonymous reader: nothing else is in the nav, so drop the empty bar. */
+		.search-only nav.main-nav {
 			padding: 0;
 			border: 0;
-		}
-		.search-only .site-search {
-			margin-left: 0;
-		}
-		.search-only .site-search input {
-			flex: none;
-			width: 11rem;
 		}
 		.search-only .tagline {
 			margin-bottom: 0;
