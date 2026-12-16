@@ -43,6 +43,16 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 		<a href={homePath}><BrandTag class="site-brand">{SITE_DISPLAY_NAME}</BrandTag></a>
 	</div>
 	<p class="tagline">Telling survivor truths. Protecting sources. Holding cults to account.</p>
+	{!isSignedIn && (
+		/* Mobile (Capacitor native only, revealed below): Sign in sits under the heading, not in the hamburger. */
+		<a
+			class="masthead-sign-in"
+			href={`/auth/login?next=${encodeURIComponent(`${Astro.url.pathname}${Astro.url.search}`)}`}
+			hidden
+		>
+			Sign in
+		</a>
+	)}
 	
 	<nav class="main-nav">
 		<div id="mobile-nav-content" class="mobile-nav-content">
@@ -243,6 +253,11 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 		text-decoration: none;
 	}
 
+	/* Mobile-only copy of Sign in (under the heading); shown in the mobile block below. */
+	.masthead-sign-in {
+		display: none;
+	}
+
 	.sep {
 		font-weight: 400;
 		color: #dddddd;
@@ -316,6 +331,22 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 			font-size: 0.95rem;
 			line-height: 1.3;
 		}
+		/* Sign in lives under the heading on mobile; the hamburger copy is desktop-only. */
+		.masthead-sign-in {
+			display: inline-block;
+			margin: -0.2rem 0 0.8rem;
+			font-family: 'Inter', sans-serif;
+			font-weight: 600;
+			font-size: 0.9rem;
+			color: #0044bb;
+			text-decoration: none;
+		}
+		.masthead-sign-in[hidden] {
+			display: none;
+		}
+		.nav-sign-in {
+			display: none;
+		}
 		nav.main-nav {
 			padding: 0.35rem 0 0;
 			border-top: 1px solid #eeeeee;
@@ -378,6 +409,9 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 	// Browser / PWA: leave Sign in hidden. Capacitor native: show it (same flag Layout uses for data-native-shell).
 	if (signInLink instanceof HTMLAnchorElement && Capacitor.isNativePlatform()) {
 		signInLink.hidden = false;
+		// Mobile shows the copy under the heading (CSS hides the in-menu one at that width).
+		const mastheadSignIn = document.querySelector('.masthead-sign-in');
+		if (mastheadSignIn instanceof HTMLElement) mastheadSignIn.hidden = false;
 		// Sign in now exists, so the nav is no longer search-only: bring Home and the links row back.
 		const homeLink = document.querySelector('.nav-home');
 		if (homeLink instanceof HTMLElement) homeLink.hidden = false;
