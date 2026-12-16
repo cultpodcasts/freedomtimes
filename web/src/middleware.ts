@@ -21,6 +21,7 @@ import { shouldServeImageOriginal } from './lib/image-endpoint-guard';
 import { maybeInlinePdfMediaDisposition } from './lib/inline-pdf-media';
 import { recordPageView } from './lib/page-view-analytics';
 import { buildRobotsTxt } from './lib/robots-txt';
+import { resolveRemovedRouteResponse } from './lib/removed-routes';
 import { resolveCanonicalRedirect } from './lib/seo/article-seo';
 import {
   defaultSitemapCache,
@@ -263,6 +264,15 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
     });
   }
 
+  // Retired `/archives*` section: 410 Gone on the public site only. Locked staging skips this so
+  // the auth wall answers first (no anonymous route on staging).
+  const removedRoute = resolveRemovedRouteResponse({
+    method: context.request.method,
+    pathname: path,
+    locked: isLockedSiteAccess(),
+  });
+  if (removedRoute) return removedRoute;
+
   // Reader canonical URLs: `/posts/<slug>/` → `/posts/<slug>`, `/weekly-summaries(/)` → `/` (hub retired),
   // and pages historically linked as `/posts/about-us` etc. → `/about-us`. 301, query kept.
   // Runs before page auth, but only redirects to another URL that is itself gated on staging.
@@ -275,7 +285,7 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
 
   // Sitemaps: edge-cached, never 404 on a generation failure (last-known-good, else 503 + Retry-After).
   // Locked staging: cache bypassed, downstream access control unchanged. HEAD → headers only.
-  // Public site only (#34): `/sitemap-site-pages.xml` (/, about/contact/privacy pages, archives,
+  // Public site only (#34): `/sitemap-site-pages.xml` (/, about/contact/privacy pages,
   // and indexable `/subjects/<slug>`; not `/search`) is
   // built here and listed in `/sitemap.xml`. Locked staging never takes this branch, so EmDash
   // answers that path (404) and its index is passed through exactly as before.

@@ -5,13 +5,13 @@
  * Why: EmDash treats a missing `ec_*` table as "no entry" (`loadEntry` swallows
  * `isMissingTableError`) and a collection list on it as `{ entries: [] }`. A fresh-but-migrated
  * database is auto-seeded with empty `ec_*` tables on its first request. Either way every article,
- * page and archive URL would answer 404 + noindex and the homepage a 200 with no posts, which is
+ * page URL would answer 404 + noindex and the homepage a 200 with no posts, which is
  * how Google de-indexes the whole site. EmDash's own runtime already answers 503 when core
  * migrations are pending; this guard covers what it cannot see.
  *
  * How: before a reader route commits to a 404 (or the homepage / site sitemap to "no content"),
  * it asks the guard whether the content store looks like a live Freedom Times database:
- *   1. the reader tables (`ec_posts`, `ec_pages`, `ec_archives`) exist, and
+ *   1. the reader tables (`ec_posts`, `ec_pages`) exist, and
  *   2. `ec_posts` has at least one published, non-deleted row.
  * If not, or if the probe itself fails, the guard throws {@link ContentStoreUnavailableError};
  * `src/pages/500.astro` renders that (with no robots meta) and `src/middleware.ts` sends it as
@@ -32,7 +32,7 @@ import { errorMessage } from './not-found';
 export const CONTENT_STORE_RETRY_AFTER_SECONDS = 300;
 
 /** Reader collections every Freedom Times database must have. */
-export const REQUIRED_CONTENT_TABLES = ['ec_posts', 'ec_pages', 'ec_archives'] as const;
+export const REQUIRED_CONTENT_TABLES = ['ec_posts', 'ec_pages'] as const;
 
 const UNAVAILABLE_ERROR_NAME = 'ContentStoreUnavailableError';
 

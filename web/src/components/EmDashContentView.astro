@@ -54,7 +54,7 @@ const {
 } = Astro.props as {
 	entry: { id: string; slug?: string; data: Record<string, unknown> };
 	collectionLabel: string;
-	/** EmDash collection slug (`posts`, `pages`, `archives`, …) for `_emdash_seo` OG lookup */
+	/** EmDash collection slug (`posts`, `pages`, …) for `_emdash_seo` OG lookup */
 	emdashCollection: string;
 	displayName: string;
 	isPreview?: boolean;
@@ -238,9 +238,7 @@ const showNotificationsCallout = await notificationsEnabled();
 	<article class="page-wrap">
 		<Header
 			section={collectionLabel}
-			sectionUrl={collectionLabel === "Archive"
-				? "/archives"
-				: getHomePath()}
+			sectionUrl={getHomePath()}
 			isAdmin={isAdmin}
 			isSignedIn={resolvedIsSignedIn}
 			isEditor={isEditor}

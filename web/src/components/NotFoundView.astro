@@ -2,9 +2,8 @@
 /**
  * The site's standard "not found" page body (HTTP 404). Used by every reader 404:
  * `src/pages/404.astro` (any URL no route matches, e.g. `/2026/10/11/`, `/category/x`),
- * `[slug].astro` (no EmDash page or post with that slug), `posts/[slug].astro` and
- * `archives/[slug].astro` (with their own heading). The caller sets the status: 404, or 410 for a
- * withdrawn archive issue (#151, `lib/content/archive-withdrawn.ts`).
+ * `[slug].astro` (no EmDash page or post with that slug) and `posts/[slug].astro`
+ * (with their own heading). The caller sets the status (404).
  * noindex and no canonical / og:url: a 404 or 410 must never be indexed or point anywhere.
  * Public page: no CMS links.
  */
@@ -33,7 +32,6 @@ const {
 		</header>
 		<nav>
 			<a href={getHomePath()}>Back to homepage</a>
-			<a href="/archives">Browse the archives</a>
 		</nav>
 	</article>
 </Layout>

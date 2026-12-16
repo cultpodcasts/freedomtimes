@@ -139,13 +139,7 @@ describe('archivePdfCacheControl (#151)', () => {
 });
 
 describe('archive page wiring (#151 / #169)', () => {
-	it('the archive page checks the PDF via env.MEDIA and passes the status and size down', () => {
-		const page = read('../src/pages/archives/[slug].astro');
-		assert.match(page, /checkArchivePdf\(pdfLink, head, console, \{ slug \}\)/);
-		assert.match(page, /\.MEDIA/);
-		assert.match(page, /pdfStatus=\{pdfStatus\}/);
-		assert.match(page, /pdfByteSize=\{pdfByteSize\}/);
-		assert.match(page, /Astro\.response\.headers\.set\('Cache-Control', cacheControl\)/);
+	it('EmDashContentView passes the PDF status, size and attribution down', () => {
 		const view = read('../src/components/EmDashContentView.astro');
 		assert.match(view, /pdfStatus=\{pdfStatus\}/);
 		assert.match(view, /pdfByteSize=\{pdfByteSize\}/);

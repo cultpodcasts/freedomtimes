@@ -8,7 +8,7 @@
  * `npm run test:worker-routes` (scripts/test-error-routes-worker.mts) after a build.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -50,8 +50,15 @@ describe('diagnoseContentStore', () => {
 		assert.equal(diagnoseContentStore(LIVE), null);
 	});
 	it('missing reader tables (unmigrated / wrong database) are named', () => {
-		assert.match(diagnoseContentStore({ tables: [], hasPublishedPost: false }) ?? '', /missing tables ec_posts, ec_pages, ec_archives/);
-		assert.match(diagnoseContentStore({ tables: ['ec_posts', 'ec_pages'], hasPublishedPost: true }) ?? '', /missing tables ec_archives\b/);
+		assert.match(diagnoseContentStore({ tables: [], hasPublishedPost: false }) ?? '', /missing tables ec_posts, ec_pages\b/);
+		assert.match(diagnoseContentStore({ tables: ['ec_posts'], hasPublishedPost: true }) ?? '', /missing tables ec_pages\b/);
+	});
+	// 16 Dec 2026 outage: the `archives` collection was deleted from the production CMS while the
+	// deployed guard still required ec_archives, so every miss (unknown path, /rss.xml, /feed.xml)
+	// answered 503 instead of 404. The collections that exist in production are posts and pages only.
+	it('production collections (posts + pages, no archives) are healthy: a miss must be a 404, never a 503', () => {
+		assert.deepEqual([...REQUIRED_CONTENT_TABLES], ['ec_posts', 'ec_pages']);
+		assert.equal(diagnoseContentStore({ tables: ['ec_posts', 'ec_pages'], hasPublishedPost: true }), null);
 	});
 	it('tables present but no published post (empty / auto-seeded database) is unavailable', () => {
 		assert.match(diagnoseContentStore({ tables: [...REQUIRED_CONTENT_TABLES], hasPublishedPost: false }) ?? '', /no published posts/);
@@ -206,8 +213,8 @@ describe('promoteContentStoreUnavailable (500.astro → 503)', () => {
 });
 
 describe('routes consult the guard before a 404 or an empty answer', () => {
-	it('[slug], posts/[slug], archives/[slug]: assertContentStoreReady() right before setting the 404', () => {
-		for (const file of ['src/pages/[slug].astro', 'src/pages/posts/[slug].astro', 'src/pages/archives/[slug].astro']) {
+	it('[slug], posts/[slug]: assertContentStoreReady() right before setting the 404', () => {
+		for (const file of ['src/pages/[slug].astro', 'src/pages/posts/[slug].astro']) {
 			const page = read(file);
 			assert.match(page, /import \{ assertContentStoreReady \} from '[./]+lib\/content-store-guard-db';/, file);
 			assert.match(page, /await assertContentStoreReady\(\);\s*notFound = true;/, `${file}: guard before the miss 404`);
@@ -222,6 +229,18 @@ describe('routes consult the guard before a 404 or an empty answer', () => {
 	it('sitemaps: the site sitemap and the public EmDash sitemaps check the store before generating', () => {
 		assert.match(read('src/lib/site-sitemap-db.ts'), /generateSiteSitemapXml[\s\S]*?\{\s*\/\/[^\n]*\n\s*await assertContentStoreReady\(\);/);
 		assert.match(read('src/middleware.ts'), /generate: sitemapLocked \? \(\) => next\(\) : async \(\) => \{\s*await assertContentStoreReady\(\);\s*return next\(\);/);
+	});
+	it('no source file under src/ references the deleted ec_archives table', () => {
+		const offenders: string[] = [];
+		const walk = (dir: string) => {
+			for (const entry of readdirSync(join(webRoot, dir), { withFileTypes: true })) {
+				const rel = `${dir}/${entry.name}`;
+				if (entry.isDirectory()) walk(rel);
+				else if (read(rel).includes('ec_archives')) offenders.push(rel);
+			}
+		};
+		walk('src');
+		assert.deepEqual(offenders, []);
 	});
 	it('the database probe only reads (sqlite_master and one ec_posts row)', () => {
 		const probe = read('src/lib/content-store-guard-db.ts');

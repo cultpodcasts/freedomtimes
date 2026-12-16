@@ -287,9 +287,8 @@ describe('contentCanonicalPath (#34)', () => {
 		}
 	});
 
-	it('posts and archives are unchanged', () => {
+	it('posts are unchanged', () => {
 		assert.equal(contentCanonicalPath('posts', 'weekly-summary-11-october-2026'), '/posts/weekly-summary-11-october-2026');
-		assert.equal(contentCanonicalPath('archives', '2024-07-14-freedom-times'), '/archives/2024-07-14-freedom-times');
 	});
 
 	it('EmDashContentView uses it with the EmDash collection key', async () => {
