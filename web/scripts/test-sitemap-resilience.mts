@@ -172,7 +172,7 @@ describe('sitemap resilience', () => {
 
 	it('a site-sitemap generation that throws serves last-known-good, else 503 (never 404)', async () => {
 		const cache = memoryCache();
-		const failing = async () => { throw new Error('no such table: ec_archives'); };
+		const failing = async () => { throw new Error('no such table: ec_posts'); };
 		const none = await serveSitemapResiliently({ origin: ORIGIN, pathname: '/sitemap-site-pages.xml', generate: failing, cache });
 		assert.equal(none.status, 503);
 		cache.store.set(`${ORIGIN}/__ft-sitemap-cache/stale/sitemap-site-pages.xml`, XML);

@@ -4,7 +4,7 @@
  *
  * Registered in astro.config.ts as a native plugin descriptor whose
  * entrypoint is this file. Every hook just bumps the KV epoch, which orphans
- * all cached pages in every colo (homepage, archives and the post itself all
+ * all cached pages in every colo (homepage and the post itself both
  * depend on any post). No-op when the cache is disabled (staging).
  */
 import { env as cfEnv } from 'cloudflare:workers';

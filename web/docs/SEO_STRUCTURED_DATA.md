@@ -14,7 +14,7 @@ Code: `web/src/lib/seo/article-seo.ts`, `web/src/lib/sitemap-resilience.ts`,
 | `<title>` | `seo.title` | entry title |
 | `og:title` / `twitter:title` | `social_title`, then `seo.title` | entry title (no date suffix any more) |
 | meta / og / twitter description | `seo.description` | first excerpt paragraph |
-| canonical | `seo.canonical` (http(s) or `/path`) | own URL: `/posts/<slug>`, `/archives/<slug>`, or `/<slug>` for `pages` (`contentCanonicalPath`) |
+| canonical | `seo.canonical` (http(s) or `/path`) | own URL: `/posts/<slug>` or `/<slug>` for `pages` (`contentCanonicalPath`) |
 | robots | `seo.noIndex` → `noindex,nofollow` | `index,follow,max-image-preview:large` |
 
 ### Hero image (posts and pages)
@@ -99,7 +99,7 @@ and the retired `/weekly-summaries` URL 301s to `/`.
 |---|---|---|
 | `/sitemap.xml` | index: `/sitemap-posts(-n).xml`, plus `/sitemap-site-pages.xml` on the public site | EmDash; the middleware adds the site-pages entry |
 | `/sitemap-posts(-n).xml` | every indexable post at `/posts/<slug>` | EmDash (`posts` is the only collection with SEO + a URL pattern) |
-| `/sitemap-site-pages.xml` | `/`, `/about-us`, `/contact-us`, `/privacy-policy`, `/archives`, each `/archives/<slug>`, each indexable `/subjects/<slug>`. `/search` is not listed. | middleware (`site-sitemap.ts`, #34) |
+| `/sitemap-site-pages.xml` | `/`, `/about-us`, `/contact-us`, `/privacy-policy`, each indexable `/subjects/<slug>`. `/search` is not listed. | middleware (`site-sitemap.ts`, #34) |
 
 `/sitemap-site-pages.xml` uses the same row rule as EmDash's sitemaps: published, not deleted,
 non-empty slug, not `seo_no_index`; drafts and unpublished items are never listed. Pages are
@@ -107,8 +107,7 @@ limited to `SITEMAP_PAGE_SLUGS` (about, contact, privacy). A row whose SEO canon
 elsewhere is left out, so every `<loc>` equals the page's `<link rel="canonical">`. `lastmod`:
 the row's `updated_at`. `/` uses the newest update over published, non-deleted posts, the
 set the homepage lists (`loadHomepageEntries()`, noindex posts included), so it moves when `/`
-changes. `/archives` is listed only when at least one archive is listed, and dated from the
-newest listed archive, so every `lastmod` reflects a URL in this sitemap. Each
+changes. The `archives` collection and its `/archives` routes were removed, so no archive URL is listed (old URLs answer 404). Each
 `/subjects/<slug>` is listed when at least one post on that page is indexable, and its
 `lastmod` is the newest update among the posts listed there. Those URLs come from an extra
 published-post read in `site-sitemap-db.ts` (`loadPublishedSubjectRows()`), which pages
@@ -121,7 +120,7 @@ flowchart LR
   L -- "yes (staging)" --> E["EmDash 404 (unchanged)"]
   L -- "no (production)" --> W["serveSitemapResiliently"]
   W -- "fresh cache" --> C["200 cached"]
-  W -- "miss" --> G["site-sitemap-db.ts: pages, archives, homepage lastmod, plus every published post for /subjects"]
+  W -- "miss" --> G["site-sitemap-db.ts: pages, homepage lastmod, plus every published post for /subjects"]
   G -- "ok" --> S["200 + store"]
   G -- "throw" --> F["last-known-good, else 503 + Retry-After"]
 ```

@@ -139,7 +139,7 @@ export function isLikelyBotRequest(request: Request): boolean {
  * Whether this response is a countable public HTML page view.
  *
  * Counts: homepage (`/` on production; `/homepage` on locked staging), `/posts/{slug}`,
- * CMS pages (`/{slug}`), archives, tip forms, and other public HTML reader pages.
+ * CMS pages (`/{slug}`), tip forms, and other public HTML reader pages.
  *
  * Does not count: `/admin*`, APIs, EmDash, auth, static assets, redirects, errors,
  * staging login wall at `/`, or non-GET methods.

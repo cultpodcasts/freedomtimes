@@ -1,6 +1,5 @@
 /**
- * Not-found vs server-error decisions shared by the reader routes (`[slug]`, `posts/[slug]`,
- * `archives/[slug]`) and unit-tested in `scripts/test-not-found-routes.mts`.
+ * Not-found vs server-error decisions shared by the reader routes (`[slug]`, `posts/[slug]`) and unit-tested in `scripts/test-not-found-routes.mts`.
  *
  * Why this matters for SEO: a 404 (+ noindex) tells Google the URL is gone, a 5xx says "try
  * again later". A transient database or runtime failure must therefore never be served as a 404.

@@ -8,7 +8,7 @@
  * `npm run test:worker-routes` (scripts/test-error-routes-worker.mts) after a build.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -229,6 +229,18 @@ describe('routes consult the guard before a 404 or an empty answer', () => {
 	it('sitemaps: the site sitemap and the public EmDash sitemaps check the store before generating', () => {
 		assert.match(read('src/lib/site-sitemap-db.ts'), /generateSiteSitemapXml[\s\S]*?\{\s*\/\/[^\n]*\n\s*await assertContentStoreReady\(\);/);
 		assert.match(read('src/middleware.ts'), /generate: sitemapLocked \? \(\) => next\(\) : async \(\) => \{\s*await assertContentStoreReady\(\);\s*return next\(\);/);
+	});
+	it('no source file under src/ references the deleted ec_archives table', () => {
+		const offenders: string[] = [];
+		const walk = (dir: string) => {
+			for (const entry of readdirSync(join(webRoot, dir), { withFileTypes: true })) {
+				const rel = `${dir}/${entry.name}`;
+				if (entry.isDirectory()) walk(rel);
+				else if (read(rel).includes('ec_archives')) offenders.push(rel);
+			}
+		};
+		walk('src');
+		assert.deepEqual(offenders, []);
 	});
 	it('the database probe only reads (sqlite_master and one ec_posts row)', () => {
 		const probe = read('src/lib/content-store-guard-db.ts');

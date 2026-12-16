@@ -98,7 +98,7 @@ behaviour-tested in `scripts/test-page-cache-handler.mts`):
   **any query string at all** (including `utm_*` / `fbclid`: `Layout.astro`
   canonical / `og:url` fallback and `Header.astro` `next=` render the query into
   the HTML, so query-bearing responses are never shared); any path outside `/`,
-  `/robots.txt`, `/posts/<slug>`, `/archives[/<slug>]`, `/<page-slug>`.
+  `/robots.txt`, `/posts/<slug>`, `/<page-slug>`.
   `/<page-slug>` is a catch-all, so every other top-level route must be listed in
   `DENY_TOP_LEVEL` (or `CACHEABLE_STATIC_ROUTES`); a test enumerates `src/pages/*`
   and fails for an unclassified new route. `/_*` and `/.well-known` never cache.
@@ -129,8 +129,8 @@ behaviour-tested in `scripts/test-page-cache-handler.mts`):
   `src/pages/500.astro` (500, `no-store`, noindex, no canonical; or, when the content
   store itself is unmigrated, empty or unreachable, 503 + `Retry-After` with no robots
   meta, #128, `src/lib/content-store-guard.ts`) instead of a cut-off
-  200. That is the entry lookup (`[slug].astro`, `posts/[slug].astro` and
-  `archives/[slug].astro` rethrow a lookup failure, which is any error other than a typed
+  200. That is the entry lookup (`[slug].astro` and `posts/[slug].astro`
+  rethrow a lookup failure, which is any error other than a typed
   not-found whatever its message says, see #121 and `isExpectedLookupMiss` in
   `src/lib/not-found.ts`; only `[slug].astro`'s empty-slug branch, which is the error-render
   path itself, answers plain text) and the homepage list (`loadHomepageEntries()` in
