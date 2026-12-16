@@ -254,16 +254,32 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 		display: none;
 	}
 
-	.search-only .site-search {
-		margin-left: 0;
-		width: 100%;
-		max-width: 28rem;
-	}
-
 	.search-only .site-search input {
 		flex: 1;
 		width: auto;
 		min-width: 0;
+	}
+
+	/* Desktop: no empty nav bar. The search box sits at the right end of the top line
+	   ("UK & Europe | Investigations & Public Interest"). Mobile keeps it inline below. */
+	@media (min-width: 769px) {
+		.search-only nav.main-nav {
+			position: absolute;
+			top: calc(var(--page-padding-top) - 0.55rem);
+			right: var(--page-padding-side);
+			padding: 0;
+			border: 0;
+		}
+		.search-only .site-search {
+			margin-left: 0;
+		}
+		.search-only .site-search input {
+			flex: none;
+			width: 11rem;
+		}
+		.search-only .tagline {
+			margin-bottom: 0;
+		}
 	}
 
 	@media (max-width: 768px) {
