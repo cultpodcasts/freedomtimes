@@ -53,6 +53,13 @@ describe('diagnoseContentStore', () => {
 		assert.match(diagnoseContentStore({ tables: [], hasPublishedPost: false }) ?? '', /missing tables ec_posts, ec_pages\b/);
 		assert.match(diagnoseContentStore({ tables: ['ec_posts'], hasPublishedPost: true }) ?? '', /missing tables ec_pages\b/);
 	});
+	// 16 Dec 2026 outage: the `archives` collection was deleted from the production CMS while the
+	// deployed guard still required ec_archives, so every miss (unknown path, /rss.xml, /feed.xml)
+	// answered 503 instead of 404. The collections that exist in production are posts and pages only.
+	it('production collections (posts + pages, no archives) are healthy: a miss must be a 404, never a 503', () => {
+		assert.deepEqual([...REQUIRED_CONTENT_TABLES], ['ec_posts', 'ec_pages']);
+		assert.equal(diagnoseContentStore({ tables: ['ec_posts', 'ec_pages'], hasPublishedPost: true }), null);
+	});
 	it('tables present but no published post (empty / auto-seeded database) is unavailable', () => {
 		assert.match(diagnoseContentStore({ tables: [...REQUIRED_CONTENT_TABLES], hasPublishedPost: false }) ?? '', /no published posts/);
 	});
