@@ -21,6 +21,7 @@ import { shouldServeImageOriginal } from './lib/image-endpoint-guard';
 import { maybeInlinePdfMediaDisposition } from './lib/inline-pdf-media';
 import { recordPageView } from './lib/page-view-analytics';
 import { buildRobotsTxt } from './lib/robots-txt';
+import { resolveRemovedRouteResponse } from './lib/removed-routes';
 import { resolveCanonicalRedirect } from './lib/seo/article-seo';
 import {
   defaultSitemapCache,
@@ -262,6 +263,15 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
       },
     });
   }
+
+  // Retired `/archives*` section: 410 Gone on the public site only. Locked staging skips this so
+  // the auth wall answers first (no anonymous route on staging).
+  const removedRoute = resolveRemovedRouteResponse({
+    method: context.request.method,
+    pathname: path,
+    locked: isLockedSiteAccess(),
+  });
+  if (removedRoute) return removedRoute;
 
   // Reader canonical URLs: `/posts/<slug>/` → `/posts/<slug>`, `/weekly-summaries(/)` → `/` (hub retired),
   // and pages historically linked as `/posts/about-us` etc. → `/about-us`. 301, query kept.

@@ -107,7 +107,7 @@ limited to `SITEMAP_PAGE_SLUGS` (about, contact, privacy). A row whose SEO canon
 elsewhere is left out, so every `<loc>` equals the page's `<link rel="canonical">`. `lastmod`:
 the row's `updated_at`. `/` uses the newest update over published, non-deleted posts, the
 set the homepage lists (`loadHomepageEntries()`, noindex posts included), so it moves when `/`
-changes. The `archives` collection and its `/archives` routes were removed, so no archive URL is listed (old URLs answer 404). Each
+changes. The `archives` collection and its `/archives` routes were removed, so no archive URL is listed (old URLs answer 410 Gone on the public site, see `src/lib/removed-routes.ts`). Each
 `/subjects/<slug>` is listed when at least one post on that page is indexable, and its
 `lastmod` is the newest update among the posts listed there. Those URLs come from an extra
 published-post read in `site-sitemap-db.ts` (`loadPublishedSubjectRows()`), which pages
