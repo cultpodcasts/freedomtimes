@@ -2,7 +2,7 @@
   "version": "1",
   "meta": {
     "name": "freedom times",
-    "description": "Posts, pages, and archives"
+    "description": "Posts and pages"
   },
   "collections": [
     {
@@ -142,65 +142,6 @@
           "slug": "social_title",
           "label": "Social title",
           "type": "string"
-        }
-      ]
-    },
-    {
-      "slug": "archives",
-      "label": "Archives",
-      "labelSingular": "Archive",
-      "supports": ["drafts", "revisions", "search"],
-      "fields": [
-        {
-          "slug": "title",
-          "label": "Title",
-          "type": "string",
-          "required": true,
-          "searchable": true
-        },
-        {
-          "slug": "abstract",
-          "label": "Abstract",
-          "type": "text",
-          "searchable": true
-        },
-        {
-          "slug": "cover_image",
-          "label": "Cover Image",
-          "type": "image"
-        },
-        {
-          "slug": "page_images",
-          "label": "Page Images",
-          "type": "json"
-        },
-        {
-          "slug": "volume_number",
-          "label": "Volume Number",
-          "type": "integer",
-          "searchable": true
-        },
-        {
-          "slug": "regional_variant",
-          "label": "Regional Variant",
-          "type": "string",
-          "searchable": true
-        },
-        {
-          "slug": "pdf_file",
-          "label": "PDF File",
-          "type": "file"
-        },
-        {
-          "slug": "date",
-          "label": "Date",
-          "type": "datetime"
-        },
-        {
-          "slug": "source_attribution",
-          "label": "Source attribution",
-          "type": "string",
-          "searchable": true
         }
       ]
     }
