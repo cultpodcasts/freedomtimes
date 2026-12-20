@@ -5,9 +5,13 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { patchTursoSearchSql, readTursoSearchableFields } from "./patch-emdash-turso-search-sql.mjs";
+import {
+	BROKEN_ORDERED_AGGREGATE_SQL,
+	UPSTREAM_FIXED_SQL,
+	inspectTursoSearchSql,
+} from "./patch-emdash-turso-search-sql.mjs";
 
-const FIXTURE = `
+const OLD_FIXTURE = `
 sql\`(
 					SELECT json_group_array(name ORDER BY cid)
 					FROM pragma_table_info(\${"_emdash_fts_"} || c.slug)
@@ -17,63 +21,56 @@ sql\`(
 			if (!Array.isArray(searchableFields) || !searchableFields.every((field) => typeof field === "string")) throw new Error("Invalid FTS field metadata");
 `;
 
-describe("Turso search SQL patch", () => {
-	it("sorts FTS columns by cid so bm25 weights stay positional", () => {
-		assert.deepEqual(
-			readTursoSearchableFields(
-				'[{"cid":5,"name":"subjects"},{"cid":3,"name":"content"},{"cid":2,"name":"title"},{"cid":4,"name":"excerpt"}]',
-			),
-			["title", "content", "excerpt", "subjects"],
-		);
+const UPSTREAM_FIXTURE = `
+sql\`(
+					SELECT json_group_array(name) FROM (
+						SELECT name FROM pragma_table_info(\${"_emdash_fts_"} || c.slug)
+						WHERE cid >= 2
+						ORDER BY cid
+					)
+				)\`.as("searchable_fields"),
+			const searchableFields = JSON.parse(row.searchable_fields);
+			if (!Array.isArray(searchableFields) || !searchableFields.every((field) => typeof field === "string")) throw new Error("Invalid FTS field metadata");
+`;
+
+describe("Turso search SQL guard", () => {
+	it("treats EmDash 1.8.0 ordered-subquery SQL as a no-op", () => {
+		const result = inspectTursoSearchSql(UPSTREAM_FIXTURE);
+		assert.equal(result.status, "upstream");
+		assert.equal(result.source, UPSTREAM_FIXTURE);
+		assert.equal(result.source.includes(BROKEN_ORDERED_AGGREGATE_SQL), false); // pragma: allowlist secret
 	});
 
-	it("accepts columns when the engine stores each object as a JSON string", () => {
-		assert.deepEqual(
-			readTursoSearchableFields('["{\\"cid\\":4,\\"name\\":\\"excerpt\\"}","{\\"cid\\":2,\\"name\\":\\"title\\"}"]'),
-			["title", "excerpt"],
-		);
+	it("flags the pre-1.8.0 ordered aggregate as a regression", () => {
+		const result = inspectTursoSearchSql(OLD_FIXTURE);
+		assert.equal(result.status, "regressed");
+		assert.equal(result.source.includes(BROKEN_ORDERED_AGGREGATE_SQL), true); // pragma: allowlist secret
 	});
 
-	it("rejects a bare name array and a non-identifier", () => {
-		assert.equal(readTursoSearchableFields('["title","content"]'), null);
-		assert.equal(readTursoSearchableFields('[{"cid":2,"name":"Title"}]'), null);
-		assert.equal(readTursoSearchableFields("not json"), null);
-	});
-
-	it("replaces the ordered aggregate and is idempotent", () => {
-		const patched = patchTursoSearchSql(FIXTURE);
-		assert.equal(patched.status, "patched");
-		assert.equal(patched.source.includes("json_group_array(name ORDER BY cid)"), false);
-		assert.equal(patched.source.includes("json_group_array(json_object('cid', cid, 'name', name))"), true);
-		assert.equal(patched.source.includes("function readTursoSearchableFields"), true);
-		assert.equal(patchTursoSearchSql(patched.source).status, "already");
-		const withMap = patchTursoSearchSql(`${FIXTURE}\n//# sourceMappingURL=fts-manager.mjs.map\n`);
-		assert.equal(withMap.source.trimEnd().endsWith("//# sourceMappingURL=fts-manager.mjs.map"), true);
-		assert.ok(withMap.source.indexOf("function readTursoSearchableFields") < withMap.source.indexOf("//# sourceMappingURL="));
-	});
-
-	it("reads columns from the replacement query in cid order", () => {
+	it("reads 1.8.0 FTS columns in cid order", () => {
 		const db = new DatabaseSync(":memory:");
 		db.exec(`CREATE TABLE "_emdash_fts_posts" (id TEXT, locale TEXT, excerpt TEXT, title TEXT, content TEXT)`);
 		const row = db
 			.prepare(
-				`SELECT json_group_array(json_object('cid', cid, 'name', name)) AS fields
-				 FROM pragma_table_info('_emdash_fts_posts')
-				 WHERE cid >= 2`,
+				`SELECT json_group_array(name) AS fields FROM (
+					SELECT name FROM pragma_table_info('_emdash_fts_posts')
+					WHERE cid >= 2
+					ORDER BY cid
+				)`,
 			)
 			.get() as { fields: string };
-		assert.deepEqual(readTursoSearchableFields(row.fields), ["excerpt", "title", "content"]);
+		assert.deepEqual(JSON.parse(row.fields), ["excerpt", "title", "content"]);
 	});
 
-	it("matches the installed emdash dist, patched or not", () => {
+	it("matches the installed emdash dist", () => {
 		const dir = join(fileURLToPath(new URL("..", import.meta.url)), "node_modules", "emdash", "dist");
 		const hits = readdirSync(dir)
 			.filter((name) => name.endsWith(".mjs"))
-			.map((name) => patchTursoSearchSql(readFileSync(join(dir, name), "utf8")))
+			.map((name) => inspectTursoSearchSql(readFileSync(join(dir, name), "utf8")))
 			.filter((result) => result.status !== "absent");
 		assert.equal(hits.length, 1);
-		assert.notEqual(hits[0].status, "mismatch");
-		assert.equal(hits[0].source.includes("json_group_array(name ORDER BY cid)"), false);
-		assert.equal(hits[0].source.includes("function readTursoSearchableFields"), true);
+		assert.equal(hits[0].status, "upstream");
+		assert.equal(hits[0].source.includes(BROKEN_ORDERED_AGGREGATE_SQL), false); // pragma: allowlist secret
+		assert.equal(hits[0].source.includes(UPSTREAM_FIXED_SQL), true); // pragma: allowlist secret
 	});
 });

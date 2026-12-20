@@ -286,6 +286,7 @@ Dot-sourced by `deploy-staging-local.ps1` and `deploy-production-local.ps1` only
 - [EmDash 1.6.0 upgrade (migration 098 + media repair-usage)](#emdash-160-upgrade-migration-098--media-repair-usage)
 - [EmDash 1.7.0 upgrade (migration 099 editorial comments)](#emdash-170-upgrade-migration-099-editorial-comments)
 - [EmDash 1.7.1 upgrade (migration 100 options prefix index)](#emdash-171-upgrade-migration-100-options-prefix-index)
+- [EmDash 1.8.0 upgrade (migrations 101, 102)](#emdash-180-upgrade-migrations-101-102)
 - [For AI agents](#for-ai-agents)
 - [Local deploy scripts](#local-deploy-scripts)
 - [When NOT to use these scripts](#when-not-to-use-these-scripts) *(in Local deploy scripts section)*
@@ -438,6 +439,39 @@ Source: `node_modules/emdash/src/database/migrations/100_options_prefix_index.ts
 - `node_modules/emdash/src/loader.ts` is byte-identical between 1.7.0 and 1.7.1, so the homepage mirror (`web/src/lib/content/homepage-entries.ts`) needs no change; 1.7.1 is inside the verified range `>=1.4.0 <1.8.0`.
 - `scripts/patch-emdash-turso-search-sql.mjs` still matches the 1.7.1 FTS SQL.
 - Bundle patch registry: the required publish-error patch still matches once; the obsolete entries are still obsolete on 1.7.1.
+
+---
+
+## EmDash 1.8.0 upgrade (migrations 101, 102)
+
+EmDash 1.8.0 is a minor release. `emdash` and `@emdash-cms/cloudflare` (1.8.0, peer-pinned to `emdash` 1.8.0) and `@emdash-cms/plugin-embeds` (0.1.63, which now requires `emdash` >= 1.8.0) move together; `@cloudflare/kumo` stays on 2.19.0 because the adapter peer pin is still 2.19.0. `astro` lockfile is 7.5.2 within `^7.4.12`. `@astrojs/cloudflare` stays on 14.x: 15.0.0 replaces Wrangler with the `cf` CLI and `cloudflare.config.ts`, which would clash with the current Wrangler/Terraform deploy path. Release notes: https://github.com/emdash-cms/emdash/releases/tag/emdash%401.8.0
+
+### Migrations 101 and 102
+
+Sources: `node_modules/emdash/src/database/migrations/101_verify_setup_owner_email.ts` and `102_comments_content_order_index.ts`.
+
+- **101** marks the site owner verified when that first user is still an admin, has a passkey, has no linked provider account, and is not an AT Protocol placeholder address. No schema change. At most one row. Safe to rerun. Rollback does not unverify the owner.
+- **102** creates `idx_comments_content_order` on `_emdash_comments(collection, content_id, status, created_at, id)` with `ifNotExists`, then drops the older `idx_comments_content` index. Public comment listing on SQLite/D1 uses the new index. Rollback recreates the old index and drops the new one.
+- The site runs EmDash migrations in `runtime: 'check'` mode. In that mode the upgraded Worker refuses to initialise while a migration is pending, so the deploy must apply 101 and 102 (Turso backup, `emdash migrate`, `wrangler deploy`, the standard order) before the new Worker serves traffic. No maintenance window.
+- Staging and production both need that backup → migrate → deploy sequence. This PR's staging job is the first place 101/102 run; production waits for merge and Jon's Review deployments approval.
+
+### Behaviour changes worth knowing
+
+- Session cookie: this site sets `session.cookie.name` to `astro-session` in `web/astro.config.ts`, so EmDash 1.8.0 keeps that name rather than switching to `__Host-astro-session`.
+- LiveSearch / MCP search: upstream PR #5434 replaced `json_group_array(name ORDER BY cid)` with an ordered subquery. `scripts/patch-emdash-turso-search-sql.mjs` is now a no-op guard: it succeeds on the 1.8.0 SQL and fails the build if the old ordered aggregate returns.
+- Plugin hook contracts, `__Host-` cookies for OAuth/setup/preview when `siteUrl` is https, request body limits, and outbound HTTP checks are upstream 1.8.0 changes. Freedom Times plugins are native and do not read hook `byline` fields.
+
+### Two wrangler copies after the 1.8.0 refresh
+
+- Build: `@cloudflare/vite-plugin` 1.72.2 still pins its own `wrangler` 4.171.0 (with `miniflare` 5.20261201.0-beta and `workerd` 1.20261201.1).
+- Deploy: hoisted `wrangler` 4.173.1 (`miniflare` 5.20261208.1, `workerd` 1.20261208.1). Both `workerd` versions remain in the `allowScripts` list in `web/package.json`.
+- Check both with `npm ls wrangler` on the next bump.
+
+### Site code re-verified for 1.8.0
+
+- `web/src/lib/content/homepage-entries.ts` mirrors the collection loader query. `loader.ts` 1.7.1 to 1.8.0 changes taxonomy hydration, staged-slug reads, and the taxonomy-pivot path. The plain collection query (deleted_at IS NULL, status, locale, ORDER BY) is unchanged, so the verified range is widened to `>=1.4.0 <1.9.0`.
+- `scripts/patch-emdash-turso-search-sql.mjs` recognises the 1.8.0 FTS SQL and no-ops; the build fails if the old ordered-aggregate SQL returns.
+- Bundle patch registry: the required publish-error patch still matches once (`message: "Failed to publish content"` is unchanged); the obsolete entries' regression needles are absent from 1.8.0 and their verified range is widened to `<1.9`. The Windows `createRequire` patch stays as a no-op (the 1.8.0 needle is still `file:///C:/emdash-registry-verification.js`, same as 1.7.1). The request-scoped libsql shim and `@astrojs/cloudflare` 14 `optimizeDeps` build fix stay.
 
 ---
 ## EmDash MCP failure (AI agents)
