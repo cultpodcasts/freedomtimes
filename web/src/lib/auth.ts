@@ -5,7 +5,7 @@ import {
   ACCESS_TOKEN_COOKIE_MAX_AGE_SECONDS,
   SESSION_COOKIE_MAX_AGE_SECONDS,
 } from './auth-session-lifetime';
-import { digestRefreshTokenKey, refreshTokenCoalescer } from './auth-refresh-coalesce';
+import { refreshTokenCoalescer } from './auth-refresh-coalesce';
 import { sanitizeReturnToPath } from './auth-return-to';
 import { editorialHomePath, siteAccessFromMode } from './root-route';
 import {
@@ -348,10 +348,23 @@ export async function tryRefreshAuthCookies(params: {
     // Share only an in-flight exchange. Do not reuse a settled result: a late
     // Set-Cookie of an older rotated token can overwrite a newer session, and
     // a cache hit can undo /auth/logout.
-    const coalesceKey = await digestRefreshTokenKey(refreshToken);
-    const refreshed = await refreshTokenCoalescer.run(coalesceKey, () =>
+    const refreshed = await refreshTokenCoalescer.run(refreshToken, () =>
       exchangeRefreshTokenForTokens({ refreshToken, config }),
     );
+
+    const writeDecision = await refreshTokenCoalescer.decideCookieWrite(
+      refreshToken,
+      refreshed.refreshToken,
+    );
+    if (writeDecision === 'logged-out') {
+      // The browser logged out while this refresh was in flight (or another tab
+      // replayed a token from a logged-out session). Do not sign it back in.
+      console.info(`[${params.logPrefix}] silent refresh ignored: session logged out`, {
+        requestId: params.requestId,
+      });
+      return null;
+    }
+
     const payload = await verifyIdToken(refreshed.idToken, config);
 
     if (!params.roleCheck(payload)) {
@@ -360,6 +373,28 @@ export async function tryRefreshAuthCookies(params: {
         roleDebug: getRoleClaimDebug(payload),
       });
       return null;
+    }
+
+    // Re-check after verification: logout or a newer rotation may have happened meanwhile.
+    const finalDecision =
+      writeDecision === 'write'
+        ? await refreshTokenCoalescer.decideCookieWrite(refreshToken, refreshed.refreshToken)
+        : writeDecision;
+    if (finalDecision === 'logged-out') {
+      console.info(`[${params.logPrefix}] silent refresh ignored: session logged out`, {
+        requestId: params.requestId,
+      });
+      return null;
+    }
+
+    if (finalDecision === 'superseded') {
+      // A later exchange in this isolate already rotated the token this result would
+      // issue. Writing it would put an older ft_refresh back over the newer one.
+      // The request itself is still authenticated by the refreshed ID token.
+      console.info(`[${params.logPrefix}] silent refresh cookies skipped: refresh token superseded`, {
+        requestId: params.requestId,
+      });
+      return payload;
     }
 
     setAuthCookies(params.cookies, {

@@ -1,10 +1,316 @@
-import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import './lib/register-cloudflare-workers.mjs';
 
-import { requireAdminDashboardSession } from '../src/lib/admin-dashboard-session.ts';
-import { authorizeAdminApiRequest, requireAdminPageSession } from '../src/lib/admin-session.ts';
-import { requireTipsSession } from '../src/lib/tips-session.ts';
-import { env as cfEnv } from './lib/cloudflare-workers-stub.mjs';
+import assert from 'node:assert/strict';
+import { beforeEach, describe, it } from 'node:test';
+
+import { SignJWT } from 'jose';
+
+const CLIENT_SECRET_BYTES = new TextEncoder().encode('test-client-secret-for-hs256-signing');
+const CLIENT_SECRET = Buffer.from(CLIENT_SECRET_BYTES).toString('base64url');
+
+const { env: stubEnv } = (await import('./lib/cloudflare-workers-stub.mjs')) as { env: Record<string, string> };
+Object.assign(stubEnv, {
+	AUTH0_DOMAIN: 'auth.example.test',
+	AUTH0_CLIENT_ID: 'test-client',
+	AUTH0_CLIENT_SECRET: CLIENT_SECRET,
+	AUTH0_API_AUDIENCE: 'https://api.example.test',
+	SITE_ACCESS_MODE: 'public',
+	COOKIE_BASE_DOMAIN: '',
+});
+
+const { requireAdminDashboardSession } = await import('../src/lib/admin-dashboard-session.ts');
+const { authorizeAdminApiRequest, requireAdminPageSession } = await import('../src/lib/admin-session.ts');
+const { requireTipsSession } = await import('../src/lib/tips-session.ts');
+const { refreshTokenCoalescer } = await import('../src/lib/auth-refresh-coalesce.ts');
+const { tryRefreshAuthCookies } = await import('../src/lib/auth.ts');
+const logoutRoute = await import('../src/pages/auth/logout.ts');
+
+type CookieWrite = { name: string; value: string; deleted: boolean };
+
+/** Minimal AstroCookies stand-in that records outgoing writes. */
+function fakeCookies(initial: Record<string, string> = {}) {
+	const values = new Map(Object.entries(initial));
+	const writes: CookieWrite[] = [];
+	return {
+		writes,
+		get(name: string) {
+			const value = values.get(name);
+			return value === undefined ? undefined : { value };
+		},
+		set(name: string, value: string) {
+			values.set(name, value);
+			writes.push({ name, value, deleted: false });
+		},
+		delete(name: string) {
+			values.delete(name);
+			writes.push({ name, value: '', deleted: true });
+		},
+	};
+}
+
+type FakeCookies = ReturnType<typeof fakeCookies>;
+
+function pageContext(url: string, cookies: FakeCookies) {
+	return {
+		cookies: cookies as never,
+		url: new URL(url),
+		request: new Request(url),
+		redirect: (path: string) => new Response(null, { status: 302, headers: { location: path } }),
+	};
+}
+
+async function idToken(roles: string[] = ['admin']): Promise<string> {
+	return new SignJWT({ roles })
+		.setProtectedHeader({ alg: 'HS256' })
+		.setIssuer('https://auth.example.test/')
+		.setAudience('test-client')
+		.setSubject('auth0|test')
+		.setIssuedAt()
+		.setExpirationTime('1h')
+		.sign(CLIENT_SECRET_BYTES);
+}
+
+type Exchange = { refreshToken: string; gate?: Promise<void> } | { status: number };
+
+/** Mock Auth0 /oauth/token: maps presented refresh token -> next refresh token (or an error). */
+function mockAuth0(exchanges: Record<string, Exchange>) {
+	const calls: string[] = [];
+	const original = globalThis.fetch;
+	globalThis.fetch = (async (_input: unknown, init?: { body?: URLSearchParams }) => {
+		const presented = new URLSearchParams(init?.body).get('refresh_token') ?? '';
+		calls.push(presented);
+		const exchange = exchanges[presented];
+		if (!exchange || 'status' in exchange) {
+			return new Response(JSON.stringify({ error: 'invalid_grant' }), {
+				status: exchange && 'status' in exchange ? exchange.status : 403,
+			});
+		}
+		if (exchange.gate) {
+			await exchange.gate;
+		}
+		return Response.json({
+			id_token: await idToken(),
+			access_token: 'access-' + exchange.refreshToken,
+			refresh_token: exchange.refreshToken,
+		});
+	}) as typeof fetch;
+	return {
+		calls,
+		restore() {
+			globalThis.fetch = original;
+		},
+	};
+}
+
+function writtenRefresh(cookies: FakeCookies): string | undefined {
+	return cookies.writes.find((w) => w.name === 'ft_refresh' && !w.deleted)?.value;
+}
+
+function deletedAny(cookies: FakeCookies): boolean {
+	return cookies.writes.some((w) => w.deleted);
+}
+
+beforeEach(() => {
+	refreshTokenCoalescer.reset();
+});
+
+describe('admin sign-in redirect target (behavioural)', () => {
+	it('sends signed-out /admin/analytics?range=1d to login with the full path and query', async () => {
+		const result = await requireAdminDashboardSession(
+			pageContext('https://freedomtimes.news/admin/analytics?range=1d', fakeCookies()),
+		);
+		assert.ok(result instanceof Response);
+		assert.equal(result.status, 302);
+		assert.equal(result.headers.get('location'), '/auth/login?next=%2Fadmin%2Fanalytics%3Frange%3D1d');
+	});
+
+	it('keeps every analytics query parameter', async () => {
+		const result = await requireAdminDashboardSession(
+			pageContext(
+				'https://freedomtimes.news/admin/analytics?range=1d&includeBots=1&path=/posts/example',
+				fakeCookies(),
+			),
+		);
+		assert.ok(result instanceof Response);
+		assert.equal(
+			result.headers.get('location'),
+			'/auth/login?next=' + encodeURIComponent('/admin/analytics?range=1d&includeBots=1&path=/posts/example'),
+		);
+	});
+
+	it('keeps /admin/tips?status=new', async () => {
+		const result = await requireTipsSession(
+			pageContext('https://freedomtimes.news/admin/tips?status=new', fakeCookies()),
+		);
+		assert.ok(result instanceof Response);
+		assert.equal(result.headers.get('location'), '/auth/login?next=%2Fadmin%2Ftips%3Fstatus%3Dnew');
+	});
+
+	it('falls back to /admin for the bare dashboard path', async () => {
+		const result = await requireAdminDashboardSession(
+			pageContext('https://freedomtimes.news/admin', fakeCookies()),
+		);
+		assert.ok(result instanceof Response);
+		assert.equal(result.headers.get('location'), '/auth/login?next=%2Fadmin');
+	});
+});
+
+describe('failed silent refresh keeps cookies (behavioural)', () => {
+	it('page gate redirects to login without deleting ft_* cookies when Auth0 rejects the refresh', async () => {
+		const auth0 = mockAuth0({ RT_DEAD: { status: 403 } });
+		try {
+			const cookies = fakeCookies({ ft_refresh: 'RT_DEAD', ft_session: 'expired' });
+			const result = await requireAdminDashboardSession(
+				pageContext('https://freedomtimes.news/admin/analytics?range=1d', cookies),
+			);
+			assert.ok(result instanceof Response);
+			assert.equal(result.headers.get('location'), '/auth/login?next=%2Fadmin%2Fanalytics%3Frange%3D1d');
+			assert.deepEqual(auth0.calls, ['RT_DEAD']);
+			assert.equal(deletedAny(cookies), false);
+			assert.deepEqual(cookies.writes, []);
+		} finally {
+			auth0.restore();
+		}
+	});
+
+	it('API gate returns 401 without deleting ft_* cookies when Auth0 rejects the refresh', async () => {
+		const auth0 = mockAuth0({ RT_DEAD: { status: 403 } });
+		try {
+			const cookies = fakeCookies({ ft_refresh: 'RT_DEAD' });
+			const url = new URL('https://freedomtimes.news/api/admin/analytics');
+			const result = await authorizeAdminApiRequest({
+				cookies: cookies as never,
+				request: new Request(url),
+				url,
+				roleCheck: () => true,
+				logPrefix: 'test',
+			});
+			assert.ok(result instanceof Response);
+			assert.equal(result.status, 401);
+			assert.equal(deletedAny(cookies), false);
+		} finally {
+			auth0.restore();
+		}
+	});
+
+	it('requireAdminPageSession redirects an invalid session with ft_refresh without deleting cookies', async () => {
+		const auth0 = mockAuth0({});
+		try {
+			const cookies = fakeCookies({ ft_session: 'not-a-jwt', ft_refresh: 'RT_UNKNOWN' });
+			const result = await requireAdminPageSession({
+				context: pageContext('https://freedomtimes.news/admin/outage-alerts', cookies),
+				roleCheck: () => true,
+				logPrefix: 'test',
+			});
+			assert.ok(result instanceof Response);
+			assert.equal(result.headers.get('location'), '/auth/login?next=%2Fadmin%2Foutage-alerts');
+			assert.equal(deletedAny(cookies), false);
+		} finally {
+			auth0.restore();
+		}
+	});
+});
+
+describe('rotating refresh cookie writes (behavioural)', () => {
+	async function refresh(cookies: FakeCookies) {
+		return tryRefreshAuthCookies({
+			cookies: cookies as never,
+			hostname: 'freedomtimes.news',
+			requestId: 'test',
+			logPrefix: 'test',
+			roleCheck: () => true,
+		});
+	}
+
+	it('concurrent requests with the same ft_refresh share one Auth0 exchange and both get the new token', async () => {
+		const auth0 = mockAuth0({ RT1: { refreshToken: 'RT2' } });
+		try {
+			const a = fakeCookies({ ft_refresh: 'RT1' });
+			const b = fakeCookies({ ft_refresh: 'RT1' });
+			const [pa, pb] = await Promise.all([refresh(a), refresh(b)]);
+			assert.ok(pa && pb);
+			assert.deepEqual(auth0.calls, ['RT1']);
+			assert.equal(writtenRefresh(a), 'RT2');
+			assert.equal(writtenRefresh(b), 'RT2');
+		} finally {
+			auth0.restore();
+		}
+	});
+
+	it('A/B/C ordering: a replay of RT1 answered by Auth0 leeway with RT2 does not overwrite RT3', async () => {
+		// Auth0 reuse leeway: presenting the rotated RT1 again returns the same RT2.
+		const auth0 = mockAuth0({ RT1: { refreshToken: 'RT2' }, RT2: { refreshToken: 'RT3' } });
+		try {
+			const a = fakeCookies({ ft_refresh: 'RT1' });
+			assert.ok(await refresh(a));
+			assert.equal(writtenRefresh(a), 'RT2');
+
+			const c = fakeCookies({ ft_refresh: 'RT2' });
+			assert.ok(await refresh(c));
+			assert.equal(writtenRefresh(c), 'RT3');
+
+			const b = fakeCookies({ ft_refresh: 'RT1' });
+			assert.ok(await refresh(b));
+			assert.deepEqual(auth0.calls, ['RT1', 'RT2', 'RT1']);
+			assert.equal(b.writes.some((w) => w.name === 'ft_refresh'), false);
+		} finally {
+			auth0.restore();
+		}
+	});
+
+	it('logout stops an in-flight refresh from signing the browser back in', async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const auth0 = mockAuth0({ RT1: { refreshToken: 'RT2', gate } });
+		try {
+			const inflightCookies = fakeCookies({ ft_refresh: 'RT1' });
+			const pending = refresh(inflightCookies);
+
+			const logoutCookies = fakeCookies({ ft_refresh: 'RT1' });
+			const logoutResponse = await logoutRoute.GET({
+				cookies: logoutCookies,
+				url: new URL('https://freedomtimes.news/auth/logout'),
+				redirect: (path: string) => new Response(null, { status: 302, headers: { location: path } }),
+			} as never);
+			assert.equal(logoutResponse.status, 302);
+			assert.equal(logoutCookies.writes.some((w) => w.name === 'ft_refresh' && w.deleted), true);
+
+			release();
+			assert.equal(await pending, null);
+			assert.equal(inflightCookies.writes.some((w) => !w.deleted), false);
+		} finally {
+			auth0.restore();
+		}
+	});
+
+	it('logout stops a later refresh that still presents the rotated token of the logged-out session', async () => {
+		const auth0 = mockAuth0({ RT1: { refreshToken: 'RT2' }, RT2: { refreshToken: 'RT3' } });
+		try {
+			assert.ok(await refresh(fakeCookies({ ft_refresh: 'RT1' })));
+			await logoutRoute.GET({
+				cookies: fakeCookies({ ft_refresh: 'RT2' }),
+				url: new URL('https://freedomtimes.news/auth/logout'),
+				redirect: (path: string) => new Response(null, { status: 302, headers: { location: path } }),
+			} as never);
+
+			// Another tab replays RT1 (leeway could make Auth0 accept it) ...
+			const replayOld = fakeCookies({ ft_refresh: 'RT1' });
+			assert.equal(await refresh(replayOld), null);
+			assert.equal(replayOld.writes.some((w) => !w.deleted), false);
+
+			// ... or still carries RT2, which Auth0 has not revoked.
+			const replayCurrent = fakeCookies({ ft_refresh: 'RT2' });
+			assert.equal(await refresh(replayCurrent), null);
+			assert.equal(replayCurrent.writes.some((w) => !w.deleted), false);
+		} finally {
+			auth0.restore();
+		}
+	});
+});
+
+const { env: cfEnv } = (await import('./lib/cloudflare-workers-stub.mjs')) as { env: Record<string, string> };
 
 type CookieJar = {
 	store: Map<string, string>;
@@ -48,15 +354,16 @@ function fakeContext(path: string, cookies: CookieJar) {
 
 function setAuthEnv() {
 	Object.assign(cfEnv, {
-		AUTH0_DOMAIN: 'example.auth0.test',
-		AUTH0_CLIENT_ID: 'client-id',
-		AUTH0_CLIENT_SECRET: 'client-secret',
+		AUTH0_DOMAIN: 'auth.example.test',
+		AUTH0_CLIENT_ID: 'test-client',
+		AUTH0_CLIENT_SECRET: CLIENT_SECRET,
 		AUTH0_API_AUDIENCE: 'https://api.example.test',
 		SITE_ACCESS_MODE: 'public',
+		COOKIE_BASE_DOMAIN: '',
 	});
 }
 
-describe('admin sign-in redirect behaviour', () => {
+describe('admin sign-in redirect behaviour (parallel review pass)', () => {
 	it('sends signed-out /admin/analytics?range=1d back through login with the query string', async () => {
 		setAuthEnv();
 		const cookies = cookieJar();

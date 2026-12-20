@@ -47,6 +47,15 @@ export function jsonAuthError(error: string, status: 401 | 403): Response {
  * Clear cookies only when this request carried no `ft_refresh`. A failed refresh
  * with a refresh cookie may be a concurrent rotation race; wiping would sign out
  * a winner that already wrote a new session.
+ *
+ * Trade-off (deliberate): a genuinely dead session (revoked or expired
+ * `ft_refresh`) keeps its stale `ft_*` cookies, so later admin requests retry the
+ * Auth0 exchange before redirecting to login. Clearing on `invalid_grant` is not
+ * safe: the loser of a concurrent rotation can get `invalid_grant` for a token
+ * whose replacement another response already wrote, and this request cannot see
+ * that newer cookie. The dead cookies are bounded by the `ft_refresh` cookie
+ * maxAge (14 days) and are replaced on the next successful sign-in. See
+ * web/docs/AUTH.md.
  */
 function clearAuthCookiesIfNoRefresh(cookies: AstroCookies, hostname: string): void {
   if (cookies.get(REFRESH_TOKEN_COOKIE)?.value) {

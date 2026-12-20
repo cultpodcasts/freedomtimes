@@ -36,6 +36,13 @@ describe('sanitizeReturnToPath', () => {
 		assert.equal(sanitizeReturnToPath('admin/analytics'), null);
 		assert.equal(sanitizeReturnToPath('/%2F%2Fevil.example'), null);
 		assert.equal(sanitizeReturnToPath('/admin/../auth/login'), null);
+		assert.equal(sanitizeReturnToPath('/auth/?x=1'), null);
+		assert.equal(sanitizeReturnToPath('/./auth'), null);
+		assert.equal(sanitizeReturnToPath('/%61uth/login'), null);
+		assert.equal(sanitizeReturnToPath('/%2e%2e/auth'), null);
+		assert.equal(sanitizeReturnToPath('/%5Cevil.example'), null);
+		assert.equal(sanitizeReturnToPath('/authors'), '/authors');
+		assert.equal(sanitizeReturnToPath('/authx'), '/authx');
 	});
 
 	it('normalises dot-segments on otherwise safe paths', () => {
