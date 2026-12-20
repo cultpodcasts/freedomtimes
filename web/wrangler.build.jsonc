@@ -13,7 +13,7 @@
 	//
 	// SOLUTION: two-config split
 	// --------------------------
-	//   wrangler.build.jsonc  ← this file, referenced by astro.config.mjs
+	//   wrangler.build.jsonc  ← this file, referenced by astro.config.ts
 	//                           No `main`. Used ONLY during `npm run build`.
 	//                           The adapter generates dist/server/entry.mjs here.
 	//
@@ -21,7 +21,7 @@
 	//                           Has `main: "dist/server/entry.mjs"` and full
 	//                           env blocks (staging/production) with vars.
 	//
-	// astro.config.mjs passes this file to the adapter via:
+	// astro.config.ts passes this file to the adapter via:
 	//   cloudflare({ configPath: './wrangler.build.jsonc' })
 	//
 	// DO NOT add a `main` field here. DO NOT add env blocks or vars here —

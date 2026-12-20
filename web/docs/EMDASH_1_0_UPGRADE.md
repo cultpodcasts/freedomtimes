@@ -38,7 +38,7 @@ It was `emdash/db/libsql-migrations`. Sites that only call `emdash()` and never 
 
 `migrations.runtime` stays `check`. The Worker returns 503 when known migrations are pending. It does not apply them on the first request. `dev` stays `auto`, and `astro dev` still refuses a production-looking `TURSO_DATABASE_URL`.
 
-The Windows `createRequire` patch (`web/scripts/patch-emdash-windows-createrequire.mjs`) stays. It no-ops when the 0.37 needle is absent.
+The Windows `createRequire` patch (`web/scripts/patch-emdash-windows-createrequire.mjs`) was removed after EmDash 1.8.0 because the 0.37 needle no longer exists.
 
 ## Backups before `emdash migrate`
 

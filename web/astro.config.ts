@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import cloudflare from '@astrojs/cloudflare';
 import react from '@astrojs/react';
 import emdash from 'emdash/astro';
-import type { PluginDescriptor } from 'emdash';
 import { d1, r2 } from '@emdash-cms/cloudflare';
 import { cloudflareEmail } from '@emdash-cms/cloudflare/plugins';
 import { embedsPlugin } from '@emdash-cms/plugin-embeds';
@@ -90,9 +89,6 @@ const emdashStorage = r2({ binding: 'MEDIA' });
 const libsqlClientWebPath = fileURLToPath(
   new URL('./node_modules/@libsql/client/lib-esm/web.js', import.meta.url),
 );
-const sqliteShimPath = fileURLToPath(new URL('./src/shims/better-sqlite3.ts', import.meta.url));
-const bindingsShimPath = fileURLToPath(new URL('./src/shims/bindings.ts', import.meta.url));
-
 const isAstroDev = process.argv.includes('dev') && !process.argv.includes('build');
 if (isAstroDev && contentBackend === 'turso' && /emdash-production/i.test(tursoDatabaseUrl)) {
   throw new Error(
@@ -120,8 +116,6 @@ export default defineConfig({
       alias: {
         '@libsql/kysely-libsql': libsqlShimPath,
         '@libsql/client/web': libsqlClientWebPath,
-        'better-sqlite3': sqliteShimPath,
-        bindings: bindingsShimPath,
         // shared/push lives outside web/; Rolldown resolves bare imports from
         // that file, not web/node_modules. Alias the package names to the same
         // entry files Node/Vite would pick from web/ (jose has no root index).
@@ -193,8 +187,6 @@ export default defineConfig({
       // Requires Worker send_email binding EMAIL (wrangler.jsonc) + domain onboard.
       // Capacitor Android: magic-link Sign-in button uses HTTPS lander
       // /auth/native-magic-link (see magicLinkAndroidSchemePlugin + native-android-magic-link.ts).
-      // EmDash 0.34 factories return PluginDescriptor<SpecificOptions>; emdash()
-      // still types plugins as PluginDescriptor<Record<string, unknown>>[].
       plugins: [
         cloudflareEmail({
           from: { email: 'noreply@freedomtimes.news', name: SITE_DISPLAY_NAME },
@@ -237,7 +229,7 @@ export default defineConfig({
           capabilities: ['content:read', 'network:request'],
           allowedHosts: ['api.x.com', 'bsky.social'],
         },
-      ] as PluginDescriptor[],
+      ],
     }),
   ],
   adapter: cloudflare({ configPath: './wrangler.build.jsonc' }),
