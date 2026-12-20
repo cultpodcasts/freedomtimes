@@ -8,7 +8,7 @@ import { SignJWT } from 'jose';
 const CLIENT_SECRET_BYTES = new TextEncoder().encode('test-client-secret-for-hs256-signing');
 const CLIENT_SECRET = Buffer.from(CLIENT_SECRET_BYTES).toString('base64url');
 
-const { env: stubEnv } = (await import('./lib/cloudflare-workers-stub.mjs')) as { env: Record<string, string> };
+const { env: stubEnv } = (await import('./lib/cloudflare-workers-stub.mjs')) as unknown as { env: Record<string, string> };
 Object.assign(stubEnv, {
 	AUTH0_DOMAIN: 'auth.example.test',
 	AUTH0_CLIENT_ID: 'test-client',
@@ -310,7 +310,7 @@ describe('rotating refresh cookie writes (behavioural)', () => {
 	});
 });
 
-const { env: cfEnv } = (await import('./lib/cloudflare-workers-stub.mjs')) as { env: Record<string, string> };
+const { env: cfEnv } = (await import('./lib/cloudflare-workers-stub.mjs')) as unknown as { env: Record<string, string> };
 
 type CookieJar = {
 	store: Map<string, string>;
