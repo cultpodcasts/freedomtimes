@@ -108,7 +108,8 @@ export async function requireEditorialSession(
 		return refreshed;
 	}
 
-	clearAuthCookies(context.cookies, deleteOptionsList);
+	// Keep cookies: a concurrent silent refresh may already have issued a new
+	// `ft_refresh`. Clearing here would sign that winner out.
 	return context.redirect('/');
 }
 

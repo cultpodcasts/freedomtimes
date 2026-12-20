@@ -6,11 +6,11 @@ import {
   CSRF_COOKIE,
   SESSION_COOKIE,
   accessTokenNeedsRefresh,
-  clearAuthCookies,
+  authLoginPathForNext,
   getAuthConfig,
-  getCookieDeleteOptionsForHost,
   getDisplayName,
   getRoleClaimDebug,
+  loginNextPathFromUrl,
   tryRefreshAuthCookies,
   verifyIdToken,
 } from './auth';
@@ -38,10 +38,6 @@ export function jsonAuthError(error: string, status: 401 | 403): Response {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8' },
   });
-}
-
-function wipeAuthCookies(cookies: AstroCookies, hostname: string): void {
-  clearAuthCookies(cookies, getCookieDeleteOptionsForHost(hostname));
 }
 
 export function verifyCsrfToken(cookies: AstroCookies, request: Request): Response | null {
@@ -142,7 +138,8 @@ export async function verifyAdminSession(params: {
 export async function requireAdminPageSession<T extends AdminSessionBase = AdminSessionBase>(params: {
   context: AdminPageContext;
   roleCheck: (payload: JWTPayload) => boolean;
-  loginNextPath: string;
+  /** Fallback when the request URL is not a safe return target. Prefer the live URL. */
+  loginNextPath?: string;
   logPrefix: string;
   buildSession?: (base: AdminSessionBase, payload: JWTPayload) => T;
 }): Promise<T | Response> {
@@ -164,9 +161,11 @@ export async function requireAdminPageSession<T extends AdminSessionBase = Admin
     return params.context.redirect('/?denied=1');
   }
 
-  wipeAuthCookies(params.context.cookies, params.context.url.hostname);
-
-  const loginPath = `/auth/login?next=${encodeURIComponent(params.loginNextPath)}`;
+  // Do not clear cookies here. A concurrent refresh may already have rotated
+  // `ft_refresh` and written a new session; wiping would sign that winner out.
+  const loginPath = authLoginPathForNext(
+    loginNextPathFromUrl(params.context.url, params.loginNextPath ?? '/admin'),
+  );
   return params.context.redirect(loginPath);
 }
 
@@ -195,7 +194,7 @@ export async function authorizeAdminApiRequest<T extends AdminSessionBase = Admi
       return jsonAuthError('Forbidden', 403);
     }
 
-    wipeAuthCookies(params.cookies, params.url.hostname);
+    // Same race as the page path: a 401 must not delete cookies another request just refreshed.
     return jsonAuthError('Unauthorized', 401);
   }
 

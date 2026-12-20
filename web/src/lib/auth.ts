@@ -5,6 +5,8 @@ import {
   ACCESS_TOKEN_COOKIE_MAX_AGE_SECONDS,
   SESSION_COOKIE_MAX_AGE_SECONDS,
 } from './auth-session-lifetime';
+import { refreshTokenCoalescer } from './auth-refresh-coalesce';
+import { sanitizeReturnToPath } from './auth-return-to';
 import { editorialHomePath, siteAccessFromMode } from './root-route';
 import {
   hasAdminRoleInClaims,
@@ -26,6 +28,12 @@ export {
   STAGING_READER_ROLE,
   isEmDashAdminUiPath,
 } from './auth-roles';
+
+export {
+  authLoginPathForNext,
+  loginNextPathFromUrl,
+  sanitizeReturnToPath,
+} from './auth-return-to';
 
 export const SESSION_COOKIE = 'ft_session';
 export const ACCESS_TOKEN_COOKIE = 'ft_access_token';
@@ -173,30 +181,6 @@ export function getAuthFlowCookieName(): string {
 
 export function getReturnToCookieName(): string {
   return RETURN_TO_COOKIE;
-}
-
-/**
- * Validate a post-login redirect target (`?next=`) before it round-trips through a cookie.
- * Only same-site, path-absolute URLs are allowed — this is the standard open-redirect guard
- * for OAuth `returnTo`/`next` params. Rejects protocol-relative (`//host/...`), absolute
- * (`https://...`), backslash-smuggled, and `/auth/*` paths (would otherwise loop back into
- * the login flow itself).
- */
-export function sanitizeReturnToPath(candidate: string | null | undefined): string | null {
-  if (!candidate) {
-    return null;
-  }
-
-  const trimmed = candidate.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
-    return null;
-  }
-
-  if (trimmed.startsWith('/auth/')) {
-    return null;
-  }
-
-  return trimmed;
 }
 
 export function isNativeAppContext(value: string | undefined): boolean {
@@ -359,7 +343,11 @@ export async function tryRefreshAuthCookies(params: {
 
   try {
     const config = getAuthConfig();
-    const refreshed = await exchangeRefreshTokenForTokens({ refreshToken, config });
+    // Coalesce concurrent exchanges of the same rotating refresh token so a
+    // second in-isolate request does not replay a token Auth0 already rotated.
+    const refreshed = await refreshTokenCoalescer.run(refreshToken, () =>
+      exchangeRefreshTokenForTokens({ refreshToken, config }),
+    );
     const payload = await verifyIdToken(refreshed.idToken, config);
 
     if (!params.roleCheck(payload)) {
@@ -455,7 +443,12 @@ export function setAuthCookies(
   }
 }
 
-/** Clear every auth cookie (host-only and domain-scoped variants) — login denial, logout, or a failed refresh. */
+/**
+ * Clear every auth cookie (host-only and domain-scoped variants).
+ * Use for login denial, logout, duplicate-cookie cleanup, and explicit sign-out.
+ * Do **not** call this after a failed silent refresh: a concurrent request may
+ * already have rotated `ft_refresh` and written a still-valid session.
+ */
 export function clearAuthCookies(
   cookies: AstroCookies,
   deleteOptionsList: Array<{ path: '/'; domain?: string }>,

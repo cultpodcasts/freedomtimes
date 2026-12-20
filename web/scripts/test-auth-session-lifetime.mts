@@ -92,24 +92,18 @@ describe('auth session lifetime', () => {
 		assert.match(adminSessionSource, /roleCheck: params\.roleCheck/);
 	});
 
-	it('wipes admin API cookies on failed refresh the same way the page path does', () => {
-		assert.match(adminSessionSource, /function wipeAuthCookies/);
+	it('does not wipe admin cookies on failed refresh; forbidden still keeps the content session', () => {
+		assert.doesNotMatch(adminSessionSource, /wipeAuthCookies/);
 		assert.match(
 			adminSessionSource,
 			/if \(verified\.reason === 'forbidden'\) \{\s*[\s\S]*return params\.context\.redirect\('\/\?denied=1'\);/,
 		);
 		assert.match(
 			adminSessionSource,
-			/wipeAuthCookies\(params\.context\.cookies, params\.context\.url\.hostname\);/,
-		);
-		assert.match(
-			adminSessionSource,
 			/if \(verified\.reason === 'forbidden'\) \{\s*return jsonAuthError\('Forbidden', 403\);/,
 		);
-		assert.match(
-			adminSessionSource,
-			/wipeAuthCookies\(params\.cookies, params\.url\.hostname\);\s*return jsonAuthError\('Unauthorized', 401\);/,
-		);
+		assert.match(adminSessionSource, /return jsonAuthError\('Unauthorized', 401\);/);
+		assert.match(adminSessionSource, /loginNextPathFromUrl\(params\.context\.url/);
 	});
 
 	it('does not log JWTs or decoded payloads from /signed-in', () => {

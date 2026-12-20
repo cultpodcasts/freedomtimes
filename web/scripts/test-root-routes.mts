@@ -195,6 +195,14 @@ describe('GET /auth/login', () => {
 			}),
 			{ kind: 'redirect', location: '/admin', status: 302 },
 		);
+		assert.deepEqual(
+			resolveAuthLoginGet({
+				siteAccess: 'public',
+				hasEditorialSession: true, // pragma: allowlist secret
+				nextPath: '/admin/analytics?range=1d',
+			}),
+			{ kind: 'redirect', location: '/admin/analytics?range=1d', status: 302 },
+		);
 	});
 
 	it('anonymous visitors start Auth0 authorize on both access modes', () => {

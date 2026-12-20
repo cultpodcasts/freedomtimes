@@ -10,7 +10,7 @@ Editorial authentication is **same-origin** on the Cloudflare Worker: Auth0 sess
 | `/homepage` | Protected broadsheet homepage (`admin` or `editor` role) |
 | `/admin` | Protected staff hub (`admin` role only) — public site traffic / page views (Cloudflare aggregates), tips desk, push diagnostics, EmDash CMS link |
 | `/admin/tips` | Protected story tips desk (`admin` role only) — see [STORY_TIPS_OPERATOR.md](./STORY_TIPS_OPERATOR.md) |
-| `/auth/login` | Starts Auth0 Authorization Code flow |
+| `/auth/login` | Starts Auth0 Authorization Code flow (`?next=` preserves the original path and query) |
 | `/auth/callback` | Exchanges code, enforces roles, sets cookies |
 | `/auth/logout` | Clears app session and logs out at Auth0 |
 | `/signed-in` | Protected admin page |
@@ -40,7 +40,7 @@ Role detection checks `${AUTH0_ROLES_CLAIM_NAMESPACE}/roles` when configured, or
 
 The Auth0 `staging-reader` role is created by **staging Terraform** (`create_staging_reader_role`). It has no API scopes. Assign the role to users in the Auth0 tenant, then they sign in on staging only.
 
-After login, `admin`, `editor`, and (on locked staging) `staging-reader` users go to `/homepage`. A later GET `/` while those cookies are still valid (or silently refreshable) 302s to `/homepage` instead of showing the wall.
+After login, `admin`, `editor`, and (on locked staging) `staging-reader` users go to `/homepage`, unless `/auth/login?next=` stored a sanitized same-site path (admin gates pass `pathname + search`, so `/admin/analytics?range=1d` returns there). A later GET `/` while those cookies are still valid (or silently refreshable) 302s to `/homepage` instead of showing the wall.
 
 ## Auth0 scope and consent
 
@@ -63,7 +63,7 @@ All auth cookies share the same `HttpOnly` (except `ft_csrf`), `Secure`, `SameSi
 **Stale-cookie protections:**
 
 - Callback and logout clear both host-only and domain-scoped auth cookie variants (including `ft_refresh`).
-- `tryRefreshAuthCookies()` (`web/src/lib/auth.ts`) is the shared silent-refresh helper. `requireEditorialSession`, `verifyAdminSession` (`/admin/*` pages and `/api/admin/*`), and `/signed-in` call it when `ft_session` is missing or `verifyIdToken()` fails, **or** when `ft_access_token` is missing / its Auth0 API JWT `exp` is within 60s (cookie `maxAge` is 24h; the JWT inside is often shorter). Failed page refresh still clears cookies and redirects to `/auth/login`. `/api/admin/*` now also clears cookies on failed refresh (same as the page path).
+- `tryRefreshAuthCookies()` (`web/src/lib/auth.ts`) is the shared silent-refresh helper. `requireEditorialSession`, `verifyAdminSession` (`/admin/*` pages and `/api/admin/*`), and `/signed-in` call it when `ft_session` is missing or `verifyIdToken()` fails, **or** when `ft_access_token` is missing / its Auth0 API JWT `exp` is within 60s (cookie `maxAge` is 24h; the JWT inside is often shorter). Concurrent requests that present the same rotating `ft_refresh` share one in-isolate Auth0 exchange (`auth-refresh-coalesce.ts`) and reuse that result for 60s so a second request does not replay a token Auth0 already rotated. Failed silent refresh redirects to `/auth/login?next=` (admin) or `/` (editorial) **without** clearing `ft_*` cookies, so a losing concurrent request cannot sign out a winner that already wrote a new session. Logout, role denial, duplicate-cookie cleanup, and `/auth/callback` failure still clear cookies.
 - `/signed-in` detects duplicate `ft_session` values in the `Cookie` header, clears auth cookies, and forces a clean login.
 
 **Role denial:** If the callback token verifies but the required role claim is missing, auth cookies are cleared and the user is redirected to `/?denied=1`.
@@ -134,7 +134,7 @@ Auth0-side refresh token policy alone does nothing unless the app actually reque
 
 1. **`web/src/pages/auth/login.ts`** requests `scope=openid offline_access` — `offline_access` is what makes Auth0 include a `refresh_token` in the token response.
 2. **`web/src/pages/auth/callback.ts`** stores the returned `refresh_token` in a new `HttpOnly`, `Secure`, `SameSite=Lax` cookie (`ft_refresh`, `REFRESH_TOKEN_COOKIE` in `auth.ts`), `maxAge` matching `refresh_token_idle_lifetime_seconds` (default 14 days), same `path=/` and domain policy as the other auth cookies.
-3. **`web/src/lib/auth.ts`** (`tryRefreshAuthCookies`) is the shared silent-refresh path. Callers invoke it when `ft_session` is missing or fails `verifyIdToken()`, **or** when `accessTokenNeedsRefresh()` is true (missing / unreadable `ft_access_token`, or Auth0 API JWT `exp` within 60s — cookie `maxAge` is 24h; the JWT inside is often shorter). They read `ft_refresh`, call `exchangeRefreshTokenForTokens()` (grant_type `refresh_token` against `/oauth/token`), re-verify the new ID token, run the caller’s role check (`hasEditorialRole` or `hasAdminRole`), and reissue all four auth cookies (Auth0 rotation returns a new `refresh_token` on every use). Used by `editorial-session.ts`, `admin-session.ts` (`/admin`, tips, analytics, push diagnostics), and `/signed-in`. Only if there is no refresh cookie, or the refresh exchange/role-check fails, are cookies cleared (pages redirect to `/auth/login`; `/api/admin/*` also wipes cookies, then 401).
+3. **`web/src/lib/auth.ts`** (`tryRefreshAuthCookies`) is the shared silent-refresh path. Callers invoke it when `ft_session` is missing or fails `verifyIdToken()`, **or** when `accessTokenNeedsRefresh()` holds (missing / unreadable `ft_access_token`, or Auth0 API JWT `exp` within 60s — cookie `maxAge` is 24h; the JWT inside is often shorter). They read `ft_refresh`, call `exchangeRefreshTokenForTokens()` (grant_type `refresh_token` against `/oauth/token`) through the in-isolate coalescer, re-verify the new ID token, run the caller’s role check (`hasEditorialRole` or `hasAdminRole`), and reissue all four auth cookies (Auth0 rotation returns a new `refresh_token` on every use). Used by `editorial-session.ts`, `admin-session.ts` (`/admin`, tips, analytics, push diagnostics), and `/signed-in`. If there is no refresh cookie, or the refresh exchange/role-check fails, pages redirect to sign-in and `/api/admin/*` returns 401 **without** clearing cookies. Cross-isolate reuse of a just-rotated refresh token still depends on Auth0 `refresh_token.leeway` (Terraform `modules/auth0_app`; default 60s — apply if production is still on the older 10s value).
 
 This is deliberately **not** a separate `/auth/refresh` route: the refresh happens transparently inside the same request that discovered the expired token, so a protected page/API call either succeeds (session silently extended) or falls back to the login redirect in one round trip.
 
