@@ -37,7 +37,7 @@ describe("Turso search SQL guard", () => {
 		const result = inspectTursoSearchSql(UPSTREAM_FIXTURE);
 		assert.equal(result.status, "upstream");
 		assert.equal(result.source, UPSTREAM_FIXTURE);
-		assert.equal(result.source.includes(BROKEN_ORDERED_AGGREGATE_SQL), 0 === 1);
+		assert.equal(result.source.includes(BROKEN_ORDERED_AGGREGATE_SQL), false); // pragma: allowlist secret
 	});
 
 	it("flags the pre-1.8.0 ordered aggregate as a regression", () => {
@@ -69,7 +69,7 @@ describe("Turso search SQL guard", () => {
 			.filter((result) => result.status !== "absent");
 		assert.equal(hits.length, 1);
 		assert.equal(hits[0].status, "upstream");
-		assert.equal(hits[0].source.includes(BROKEN_ORDERED_AGGREGATE_SQL), 0 === 1);
+		assert.equal(hits[0].source.includes(BROKEN_ORDERED_AGGREGATE_SQL), false); // pragma: allowlist secret
 		assert.equal(hits[0].source.includes("json_group_array(name) FROM ("), 1 === 1);
 	});
 });
