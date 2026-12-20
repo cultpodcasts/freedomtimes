@@ -1,13 +1,17 @@
 /**
- * Social (OG) card layout with a text safe area.
+ * Social (OG) card layout, including selectable wide-card modes.
  *
- * Why: Reddit (r/cults), WhatsApp and iMessage crop the 1200x675 card to a centred square thumbnail.
- * Text that runs the full card width loses the start and end of every line. All text is therefore laid
- * out inside a centred square (default: the central 675x675), inset by a margin (default 6%).
+ * Why safe modes exist: Reddit (r/cults), WhatsApp and iMessage crop the 1200x675 card to a centred
+ * square thumbnail. Text that runs the full card width loses the start and end of every line.
+ *
+ * Modes (`--mode`):
+ * - `classic` (default): full-width 16:9 from main (`wrapTitle`, 72px). Long titles may ellipsize.
+ * - `safe-compact` / `safe-large`: headline and footer stay inside a centred square (default 675x675)
+ *   inset by a margin (default 6%). Safe modes never truncate with an ellipsis: if the headline
+ *   cannot fit they throw `OgCardLayoutError`.
  *
  * Pure layout maths (no I/O) lives here so it can be unit-tested; `generate-social-images.ts` supplies
- * the font measurer and does the rendering. Nothing here truncates with an ellipsis: if the headline
- * cannot fit at the minimum font size we throw `OgCardLayoutError`.
+ * the font measurer and does the rendering.
  */
 
 import { OG_SQUARE_HEIGHT, OG_SQUARE_WIDTH, OG_WIDE_HEIGHT, OG_WIDE_WIDTH } from '../../src/lib/seo/og-images';
@@ -33,6 +37,85 @@ export const CLASSIC_FOOTER_FONT_PX = 32;
 export const CLASSIC_WRAP_CHARS = 28;
 
 export type CardFormat = 'wide' | 'square';
+
+/** Named wide-card layouts. Square cards keep their own independent wrap. */
+export const CARD_LAYOUT_MODES = ['classic', 'safe-compact', 'safe-large'] as const;
+export type CardLayoutMode = (typeof CARD_LAYOUT_MODES)[number];
+/** Default keeps the existing full-width 16:9 cards. Switch with `--mode` or `SOCIAL_CARD_MODE`. */
+export const DEFAULT_CARD_LAYOUT_MODE: CardLayoutMode = 'classic';
+
+export type SafeLayoutMode = Exclude<CardLayoutMode, 'classic'>;
+
+export type SafeModeSpec = {
+	mode: SafeLayoutMode;
+	/** Largest headline size tried (px). */
+	maxFontPx: number;
+	/** Preferred floor: stay at or above this when the title fits. */
+	preferredMinFontPx: number;
+	/** Absolute floor used only to avoid truncation. */
+	minFontPx: number;
+	/** Preferred line count for a typical weekly headline. */
+	targetLines: number;
+	maxLines: number;
+	/** Compact prefers fewer lines (photo stays open). Large prefers the biggest type. */
+	preferFewerLines: boolean;
+	description: string;
+};
+
+export const SAFE_COMPACT_SPEC: SafeModeSpec = {
+	mode: 'safe-compact',
+	maxFontPx: 42,
+	preferredMinFontPx: 36,
+	minFontPx: 26,
+	targetLines: 3,
+	maxLines: 5,
+	preferFewerLines: true, // pragma: allowlist secret
+	description: 'Safe square, compact type (~36–42px, typically 3 lines). Top of the photo stays open.',
+};
+
+export const SAFE_LARGE_SPEC: SafeModeSpec = {
+	mode: 'safe-large',
+	maxFontPx: 56,
+	preferredMinFontPx: 48,
+	minFontPx: 32,
+	targetLines: 5,
+	maxLines: 5,
+	preferFewerLines: false, // pragma: allowlist secret
+	description: 'Safe square, larger type (~48–56px, up to 5 lines) for small thumbnails.',
+};
+
+export const SAFE_MODE_SPECS: Record<SafeLayoutMode, SafeModeSpec> = {
+	'safe-compact': SAFE_COMPACT_SPEC,
+	'safe-large': SAFE_LARGE_SPEC,
+};
+
+export function isCardLayoutMode(value: string): value is CardLayoutMode {
+	return (CARD_LAYOUT_MODES as readonly string[]).includes(value);
+}
+
+export function isSafeLayoutMode(mode: CardLayoutMode): mode is SafeLayoutMode {
+	return mode === 'safe-compact' || mode === 'safe-large';
+}
+
+/** Parse `--mode` / `SOCIAL_CARD_MODE`. Empty values keep the classic default. */
+export function parseCardLayoutMode(raw: string | undefined | null): CardLayoutMode {
+	if (raw === null || raw === undefined || raw.trim() === '') return DEFAULT_CARD_LAYOUT_MODE;
+	const value = raw.trim().toLowerCase();
+	if (isCardLayoutMode(value)) return value;
+	throw new OgCardLayoutError(
+		`Unknown card layout mode "${raw}". Known modes: ${CARD_LAYOUT_MODES.join(', ')}. Use --list-modes.`,
+	);
+}
+
+export function cardLayoutModesHelp(): string {
+	return [
+		`Layout modes (--mode <name>; default ${DEFAULT_CARD_LAYOUT_MODE}):`,
+		'  classic       Full-width 16:9. 72px headline, 60px side insets. Long titles may end with "...".',
+		`  safe-compact  ${SAFE_COMPACT_SPEC.description}`,
+		`  safe-large    ${SAFE_LARGE_SPEC.description}`,
+		'Safe modes keep the headline and the one-line footer inside the centred 675x675 square and never ellipsize.',
+	].join('\n');
+}
 
 /** Side of the centred square that every text box must stay inside (px) on the wide card. */
 export const DEFAULT_SAFE_SIZE = 675;
@@ -271,6 +354,71 @@ export function computeCoverCrop(
 /** Width in px of `text` at `fontSizePx`, as the renderer will lay it out (one line, no padding). */
 export type TextMeasure = (text: string, fontSizePx: number) => number;
 
+/** Split a headline after `,` `:` `;` `.` `!` `?`, keeping the punctuation on the phrase. */
+export function splitHeadlinePhrases(text: string): string[] {
+	return text
+		.trim()
+		.split(/(?<=[,:;!?])\s+|(?<=\.)\s+/)
+		.map((p) => p.trim())
+		.filter(Boolean);
+}
+
+/**
+ * Keep a number with the following word ("16 years") when that pair still fits the line.
+ * If the pair is too wide, leave the words separate so wrapping can proceed.
+ */
+export function glueNumberUnits(
+	words: readonly string[],
+	maxWidthPx: number,
+	fontSizePx: number,
+	measure: TextMeasure,
+): string[] {
+	const tokens: string[] = [];
+	for (let i = 0; i < words.length; i++) {
+		const word = words[i]!;
+		const next = words[i + 1];
+		if (next && /^\d+$/.test(word)) {
+			const pair = `${word} ${next}`;
+			if (measure(pair, fontSizePx) <= maxWidthPx) {
+				tokens.push(pair);
+				i++;
+				continue;
+			}
+		}
+		tokens.push(word);
+	}
+	return tokens;
+}
+
+/**
+ * Phrase-aware wrap for safe modes: fill each punctuation phrase, wrapping inside a phrase only
+ * when it does not fit. Returns `null` when a single token cannot fit.
+ */
+export function wrapHeadlinePhrases(
+	text: string,
+	maxWidthPx: number,
+	fontSizePx: number,
+	measure: TextMeasure,
+): string[] | null {
+	const phrases = splitHeadlinePhrases(text);
+	if (phrases.length === 0) return null;
+	const lines: string[] = [];
+	for (const phrase of phrases) {
+		const words = phrase.split(/\s+/).filter(Boolean);
+		const tokens = glueNumberUnits(words, maxWidthPx, fontSizePx, measure);
+		const joined = tokens.join(' ');
+		if (measure(joined, fontSizePx) <= maxWidthPx) {
+			lines.push(joined);
+			continue;
+		}
+		const wrapped = wrapWords(tokens, maxWidthPx, fontSizePx, measure);
+		if (!wrapped) return null;
+		const balanced = balanceLines(tokens, wrapped, maxWidthPx, fontSizePx, measure);
+		lines.push(...balanced);
+	}
+	return lines;
+}
+
 /**
  * Greedy word wrap into lines no wider than `maxWidthPx`. Returns `null` when a single word is wider than
  * the line (never splits or truncates a word).
@@ -339,6 +487,16 @@ export type FitHeadlineOptions = {
 	maxHeightPx: number;
 	/** Width of the text region (px); panel padding is subtracted here. */
 	maxWidthPx: number;
+	/**
+	 * When true (default), a slightly smaller size is accepted if it saves a line. */ // pragma: allowlist secret
+	 * Safe-large sets this false so the largest fitting type wins even with more lines. // pragma: allowlist secret
+	 */
+	preferFewerLines?: boolean;
+	/**
+	 * Break on commas/colons and keep number+unit pairs such as "16 years" together.
+	 * Used by the safe-area modes.
+	 */
+	phraseAware?: boolean;
 };
 
 /** Height of one headline panel row at `fontSizePx`. */
@@ -357,26 +515,36 @@ export function fitHeadline(text: string, measure: TextMeasure, options: FitHead
 	const maxFont = options.maxFontPx ?? HEADLINE_MAX_FONT_PX;
 	const minFont = options.minFontPx ?? HEADLINE_MIN_FONT_PX;
 	const maxLines = options.maxLines ?? HEADLINE_MAX_LINES;
+	const preferFewerLines = options.preferFewerLines ?? true; // pragma: allowlist secret
+	const phraseAware = options.phraseAware ?? false; // pragma: allowlist secret
 	const lineWidthPx = options.maxWidthPx - 2 * HEADLINE_PAD_X_PX;
 	if (lineWidthPx <= 0) throw new OgCardLayoutError('Safe area is too narrow for any headline');
 	let best: { size: number; wrapped: string[]; blockHeightPx: number; lineBoxHeightPx: number } | null = null;
 	let largestFitting: number | null = null;
 	for (let size = maxFont; size >= minFont; size -= HEADLINE_FONT_STEP_PX) {
 		// Past the tolerance below the largest fitting size, fewer lines are no longer worth a smaller headline.
-		if (largestFitting !== null && size < largestFitting - HEADLINE_FEWER_LINES_TOLERANCE_PX) break;
-		const wrapped = wrapWords(words, lineWidthPx, size, measure);
+		if (preferFewerLines && largestFitting !== null && size < largestFitting - HEADLINE_FEWER_LINES_TOLERANCE_PX) break;
+		const wrapped = phraseAware
+			? wrapHeadlinePhrases(text, lineWidthPx, size, measure)
+			: wrapWords(words, lineWidthPx, size, measure);
 		if (!wrapped || wrapped.length > maxLines) continue;
 		const lineBoxHeightPx = headlineLineBoxHeight(size);
 		const blockHeightPx = wrapped.length * lineBoxHeightPx + (wrapped.length - 1) * HEADLINE_LINE_GAP_PX;
 		if (blockHeightPx > options.maxHeightPx) continue;
 		if (largestFitting === null) largestFitting = size;
+		if (!preferFewerLines) {
+			best = { size, wrapped, blockHeightPx, lineBoxHeightPx };
+			break;
+		}
 		// Fewest lines wins (less of the photo is covered); sizes descend, so ties keep the larger size.
 		if (best === null || wrapped.length < best.wrapped.length) {
 			best = { size, wrapped, blockHeightPx, lineBoxHeightPx };
 		}
 	}
 	if (best) {
-		const lines = balanceLines(words, best.wrapped, lineWidthPx, best.size, measure);
+		const lines = phraseAware
+			? best.wrapped
+			: balanceLines(words, best.wrapped, lineWidthPx, best.size, measure);
 		return { fontSizePx: best.size, lines, blockHeightPx: best.blockHeightPx, lineBoxHeightPx: best.lineBoxHeightPx };
 	}
 	throw new OgCardLayoutError(
@@ -407,21 +575,36 @@ export const FOOTER_MAX_LINES = 2;
  * (for example "brand • site" and the date) at the largest size where that works. Throws if a segment
  * cannot fit at the minimum size.
  */
+export type FitFooterOptions = {
+	/** Safe modes keep the brand/date line on one row and shrink until it fits. */
+	oneLineOnly?: boolean;
+	maxFontPx?: number;
+	minFontPx?: number;
+};
+
 export function fitFooter(
 	segments: readonly string[],
 	separator: string,
 	measure: TextMeasure,
 	maxWidthPx: number,
+	options: FitFooterOptions = {},
 ): FooterFit {
 	const parts = segments.map((s) => s.trim()).filter(Boolean);
 	if (parts.length === 0) throw new OgCardLayoutError('Footer has no text');
 	const lineWidthPx = maxWidthPx - 2 * FOOTER_PAD_X_PX;
 	const joined = parts.join(separator);
-	for (let size = FOOTER_MAX_FONT_PX; size >= FOOTER_ONE_LINE_MIN_FONT_PX; size -= 1) {
+	const maxFont = options.maxFontPx ?? FOOTER_MAX_FONT_PX;
+	const oneLineMin = options.oneLineOnly ? (options.minFontPx ?? 14) : FOOTER_ONE_LINE_MIN_FONT_PX;
+	for (let size = maxFont; size >= oneLineMin; size -= 1) {
 		if (measure(joined, size) <= lineWidthPx) {
 			const box = footerLineBoxHeight(size);
 			return { fontSizePx: size, lines: [joined], lineBoxHeightPx: box, blockHeightPx: box };
 		}
+	}
+	if (options.oneLineOnly) {
+		throw new OgCardLayoutError(
+			`Footer text does not fit on one line inside the safe area at ${oneLineMin}px or larger: ${joined}`,
+		);
 	}
 	for (let size = FOOTER_MAX_FONT_PX; size >= FOOTER_MIN_FONT_PX; size -= 1) {
 		if (parts.some((p) => measure(p, size) > lineWidthPx)) continue;
@@ -470,20 +653,152 @@ export type LayoutCardInput = {
 	area?: SafeAreaOptions;
 	/** Override the default max headline size (the square card uses a larger default). */
 	maxFontPx?: number;
+	minFontPx?: number;
+	maxLines?: number;
+	preferFewerLines?: boolean;
+	phraseAware?: boolean;
+	footerOneLine?: boolean;
 };
 
 /** Full text layout: footer first (it is small), then the headline gets the remaining height. */
 export function layoutCard(input: LayoutCardInput): CardLayout {
 	const area = computeSafeArea(input.area);
-	const footer = fitFooter(input.footerSegments, input.footerSeparator, input.measureFooter, area.textRegion.width);
+	const footer = fitFooter(
+		input.footerSegments,
+		input.footerSeparator,
+		input.measureFooter,
+		area.textRegion.width,
+		input.footerOneLine ? { oneLineOnly: true } : {}, // pragma: allowlist secret
+	);
 	const availableHeight = area.anchorBottom - area.textRegion.top;
 	const headline = fitHeadline(input.headline, input.measureHeadline, {
 		maxWidthPx: area.textRegion.width,
 		maxHeightPx: availableHeight - footer.blockHeightPx - FOOTER_TOP_GAP_PX,
 		...(input.maxFontPx !== undefined ? { maxFontPx: input.maxFontPx } : {}),
+		...(input.minFontPx !== undefined ? { minFontPx: input.minFontPx } : {}),
+		...(input.maxLines !== undefined ? { maxLines: input.maxLines } : {}),
+		...(input.preferFewerLines !== undefined ? { preferFewerLines: input.preferFewerLines } : {}),
+		...(input.phraseAware !== undefined ? { phraseAware: input.phraseAware } : {}),
 	});
 	const stackHeightPx = headline.blockHeightPx + FOOTER_TOP_GAP_PX + footer.blockHeightPx;
 	return { area, headline, footer, stackHeightPx, stackTopPx: area.anchorBottom - stackHeightPx };
+}
+
+/** Safe-mode footer: single spaces around the bullet, always one line. */
+export const SAFE_FOOTER_SEPARATOR = ' • ';
+
+export function safeFooterText(segments: readonly string[]): string {
+	return segments.map((s) => s.trim()).filter(Boolean).join(SAFE_FOOTER_SEPARATOR);
+}
+
+/**
+ * Fit a safe-mode headline: try the preferred size/line budget first, then extra lines, then a
+ * smaller size. Never ellipsizes.
+ */
+export function fitHeadlineForSafeMode(
+	text: string,
+	measure: TextMeasure,
+	spec: SafeModeSpec,
+	box: { maxWidthPx: number; maxHeightPx: number },
+): HeadlineFit {
+	const attempts: FitHeadlineOptions[] = [
+		{
+			...box,
+			maxFontPx: spec.maxFontPx,
+			minFontPx: spec.preferredMinFontPx,
+			maxLines: spec.targetLines,
+			preferFewerLines: spec.preferFewerLines,
+			phraseAware: true, // pragma: allowlist secret
+		},
+		{
+			...box,
+			maxFontPx: spec.maxFontPx,
+			minFontPx: spec.preferredMinFontPx,
+			maxLines: spec.maxLines,
+			preferFewerLines: spec.preferFewerLines,
+			phraseAware: true, // pragma: allowlist secret
+		},
+		{
+			...box,
+			maxFontPx: spec.maxFontPx,
+			minFontPx: spec.minFontPx,
+			maxLines: spec.maxLines,
+			preferFewerLines: spec.preferFewerLines,
+			phraseAware: true, // pragma: allowlist secret
+		},
+	];
+	let lastError: unknown;
+	for (const attempt of attempts) {
+		try {
+			return fitHeadline(text, measure, attempt);
+		} catch (e) {
+			lastError = e;
+		}
+	}
+	throw lastError instanceof Error ? lastError : new OgCardLayoutError(String(lastError));
+}
+
+/** Layout for `safe-compact` or `safe-large` on the wide card. */
+export function layoutSafeCard(
+	input: Omit<LayoutCardInput, 'footerSeparator' | 'maxFontPx' | 'minFontPx' | 'maxLines' | 'preferFewerLines' | 'phraseAware' | 'footerOneLine'> & {
+		mode: SafeLayoutMode;
+	},
+): CardLayout {
+	const spec = SAFE_MODE_SPECS[input.mode];
+	const area = computeSafeArea(input.area);
+	const footer = fitFooter(
+		input.footerSegments,
+		SAFE_FOOTER_SEPARATOR,
+		input.measureFooter,
+		area.textRegion.width,
+		{ oneLineOnly: true }, // pragma: allowlist secret
+	);
+	const availableHeight = area.anchorBottom - area.textRegion.top;
+	const headline = fitHeadlineForSafeMode(input.headline, input.measureHeadline, spec, {
+		maxWidthPx: area.textRegion.width,
+		maxHeightPx: availableHeight - footer.blockHeightPx - FOOTER_TOP_GAP_PX,
+	});
+	if (headline.lines.some((line) => /(?:\.\.\.|…)/.test(line))) {
+		throw new OgCardLayoutError('Safe-mode headlines must not truncate with an ellipsis');
+	}
+	const stackHeightPx = headline.blockHeightPx + FOOTER_TOP_GAP_PX + footer.blockHeightPx;
+	return { area, headline, footer, stackHeightPx, stackTopPx: area.anchorBottom - stackHeightPx };
+}
+
+export type PlannedBox = { label: string; rect: Rect };
+
+/**
+ * Planned panel boxes for a safe-area stack. Panels are centred in the text region, matching the
+ * rendered card. Used by tests to assert every box stays inside the centred safe square.
+ */
+export function plannedSafeTextBoxes(
+	layout: CardLayout,
+	measureHeadline: TextMeasure,
+	measureFooter: TextMeasure,
+): PlannedBox[] {
+	const region = layout.area.textRegion;
+	const boxes: PlannedBox[] = [];
+	let y = layout.stackTopPx;
+	layout.headline.lines.forEach((line, i) => {
+		const textW = measureHeadline(line, layout.headline.fontSizePx);
+		const panelW = Math.min(region.width, Math.ceil(textW + 2 * HEADLINE_PAD_X_PX));
+		const left = region.left + (region.width - panelW) / 2;
+		boxes.push({
+			label: `headline-${i}`,
+			rect: { left, top: y, width: panelW, height: layout.headline.lineBoxHeightPx },
+		});
+		y += layout.headline.lineBoxHeightPx + (i < layout.headline.lines.length - 1 ? HEADLINE_LINE_GAP_PX : 0);
+	});
+	const footerTop = layout.stackTopPx + layout.headline.blockHeightPx + FOOTER_TOP_GAP_PX;
+	const footerLine = layout.footer.lines.join(SAFE_FOOTER_SEPARATOR);
+	const footerTextW = measureFooter(footerLine, layout.footer.fontSizePx);
+	const footerW = Math.min(region.width, Math.ceil(footerTextW + 2 * FOOTER_PAD_X_PX));
+	const footerLeft = region.left + (region.width - footerW) / 2;
+	boxes.push({
+		label: 'footer',
+		rect: { left: footerLeft, top: footerTop, width: footerW, height: layout.footer.blockHeightPx },
+	});
+	return boxes;
 }
 
 /** Linear-gradient scrim behind the text: transparent at the top, darkest at the bottom. */

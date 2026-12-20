@@ -1,6 +1,8 @@
 /**
  * Satori/Resvg rendering for the official social cards.
- * The wide 1200x675 card uses the classic full-width layout from main (`wrapTitle`).
+ * The wide 1200x675 card defaults to the classic full-width layout from main (`wrapTitle`).
+ * `--mode safe-compact` / `--mode safe-large` keep the headline and footer inside the centred
+ * 675x675 square so a Reddit 1:1 crop does not clip the type.
  * The square 1200x1200 card keeps the same visual style but wraps and sizes the title independently (`fitSquareTitle`).
  * Shared by `generate-social-images.ts` and `render-social-card-preview.ts`.
  */
@@ -13,7 +15,14 @@ import {
 	CLASSIC_HEADLINE_FONT_PX,
 	CLASSIC_INSET_PX,
 	CLASSIC_TITLE_BLOCK_MAX_PX,
+	DEFAULT_CARD_LAYOUT_MODE,
 	DEFAULT_FOCAL,
+	FOOTER_PAD_X_PX,
+	FOOTER_PAD_Y_PX,
+	FOOTER_TOP_GAP_PX,
+	HEADLINE_LINE_GAP_PX,
+	HEADLINE_PAD_X_PX,
+	HEADLINE_PAD_Y_PX,
 	OG_HEIGHT,
 	OG_WIDTH,
 	OgCardLayoutError,
@@ -21,10 +30,16 @@ import {
 	classicFooterText,
 	classicTextBottomOffsetPx,
 	computeCoverCrop,
+	computeSafeArea,
 	fitSquareTitle,
+	isSafeLayoutMode,
+	layoutSafeCard,
 	opaqueBounds,
+	safeFooterText,
 	wrapTitle,
 	type CardFormat,
+	type CardLayout,
+	type CardLayoutMode,
 	type Point,
 	type SafeAreaOptions,
 	type TextMeasure,
@@ -168,12 +183,17 @@ export type RenderCardInput = {
 	background?: Buffer | null;
 	/** Cover-crop focal point for the background only; does not move the text. Default: centre. */
 	focal?: Point;
-	/** Ignored; kept so older callers do not break. The classic layout does not use a scrim. */
+	/** Ignored on classic cards; kept so older callers do not break. */
 	scrimOpacity?: number;
-	/** Ignored; kept so older callers do not break. The classic layout is full-width, not a centred safe area. */
+	/** Safe-square geometry. Used by `safe-compact` and `safe-large`; ignored by `classic`. */
 	area?: SafeAreaOptions;
-	/** `wide` (default, 1200x675, classic layout) or `square` (1200x1200, independent wrap and larger type). */
+	/** `wide` (default, 1200x675) or `square` (1200x1200, independent wrap and larger type). */
 	format?: CardFormat;
+	/**
+	 * Wide-card layout. Default `classic` (full-width). `safe-compact` and `safe-large` apply to the
+	 * wide card only; the square card ignores this and keeps its own wrap.
+	 */
+	mode?: CardLayoutMode;
 };
 
 export type RenderedCard = {
@@ -182,11 +202,14 @@ export type RenderedCard = {
 	width: number;
 	height: number;
 	format: CardFormat;
-	/** Headline rows (classic wrapTitle on wide; fitSquareTitle on square). */
+	mode: CardLayoutMode;
+	/** Headline rows (classic wrapTitle on wide; fitSquareTitle on square; safe wrap on safe modes). */
 	titleLines: string[];
 	footerText: string;
 	headlineFontPx: number;
 	footerFontPx: number;
+	/** Present for safe-mode wide cards so tests can inspect the planned safe square. */
+	safeLayout?: CardLayout;
 };
 
 export type TextStackTypeOptions = {
@@ -269,17 +292,112 @@ export function buildClassicTextStack(titleLines: string[], footerText: string, 
 }
 
 /**
+ * Safe-area text stack: panels centred inside the inset text region, anchored above the X title-strip
+ * reserve. Used by `safe-compact` and `safe-large`.
+ */
+export function buildSafeTextStack(layout: CardLayout, canvasHeight: number) {
+	const region = layout.area.textRegion;
+	const bottomPx = canvasHeight - layout.area.anchorBottom;
+	const titleLineStyle = {
+		marginBottom: `${HEADLINE_LINE_GAP_PX}px`,
+		display: 'flex' as const,
+		maxWidth: `${region.width}px`,
+		backgroundColor: TITLE_PANEL_BG,
+		padding: `${HEADLINE_PAD_Y_PX}px ${HEADLINE_PAD_X_PX}px`,
+		color: '#000000',
+		lineHeight: 1.08,
+		fontFamily: CARD_FONT_FAMILY,
+	};
+	const titleNodes = layout.headline.lines.map((line, i) => ({
+		type: 'div',
+		props: {
+			style: {
+				...titleLineStyle,
+				marginBottom: i === layout.headline.lines.length - 1 ? '0px' : `${HEADLINE_LINE_GAP_PX}px`,
+			},
+			children: line,
+		},
+	}));
+	return {
+		type: 'div',
+		props: {
+			style: {
+				position: 'absolute' as const,
+				left: `${region.left}px`,
+				width: `${region.width}px`,
+				bottom: `${bottomPx}px`,
+				display: 'flex',
+				flexDirection: 'column',
+				alignItems: 'center',
+				justifyContent: 'flex-end',
+			},
+			children: [
+				{
+					type: 'div',
+					props: {
+						style: {
+							display: 'flex',
+							flexDirection: 'column',
+							alignItems: 'center',
+							maxWidth: `${region.width}px`,
+							fontSize: `${layout.headline.fontSizePx}px`,
+							fontWeight: 900,
+							letterSpacing: CARD_LETTER_SPACING,
+						},
+						children: titleNodes,
+					},
+				},
+				{
+					type: 'div',
+					props: {
+						style: {
+							display: 'flex',
+							fontSize: `${layout.footer.fontSizePx}px`,
+							fontWeight: 900,
+							color: '#000000',
+							fontFamily: CARD_FONT_FAMILY,
+							letterSpacing: CARD_LETTER_SPACING,
+							marginTop: `${FOOTER_TOP_GAP_PX}px`,
+							maxWidth: `${region.width}px`,
+							backgroundColor: TITLE_PANEL_BG,
+							padding: `${FOOTER_PAD_Y_PX}px ${FOOTER_PAD_X_PX}px`,
+						},
+						children: layout.footer.lines[0] ?? '',
+					},
+				},
+			],
+		},
+	};
+}
+
+/**
+ * Centred square crop of a wide card, matching Reddit's 1:1 thumbnail window.
+ */
+export async function cropWideCardCentreSquare(png: Buffer, area?: SafeAreaOptions): Promise<Buffer> {
+	const safe = computeSafeArea(area).safe;
+	return sharp(png)
+		.extract({ left: safe.left, top: safe.top, width: safe.width, height: safe.height })
+		.png()
+		.toBuffer();
+}
+
+/**
  * Renders the official wide or square social card.
- * Wide: classic full-width layout from main (72px, wrapTitle). Square: same style, independently
- * wrapped and sized (`fitSquareTitle`, 100–130px). A background focal point, if given, only affects the photo crop.
+ * Wide default: classic full-width layout from main (72px, wrapTitle). Safe modes constrain type to
+ * the centred square. Square: same style, independently wrapped and sized (`fitSquareTitle`, 100–130px).
+ * A background focal point, if given, only affects the photo crop.
  */
 export async function renderSocialCard(input: RenderCardInput): Promise<RenderedCard> {
 	const format: CardFormat = input.format ?? 'wide';
+	const mode: CardLayoutMode = input.mode ?? DEFAULT_CARD_LAYOUT_MODE;
 	const { width, height } = canvasForFormat(format);
-	const footerText = classicFooterText(input.footerSegments);
+	const useSafe = format === 'wide' && isSafeLayoutMode(mode);
+	const footerText = useSafe ? safeFooterText(input.footerSegments) : classicFooterText(input.footerSegments);
 	let titleLines: string[];
 	let headlineFontPx = CLASSIC_HEADLINE_FONT_PX;
 	let footerFontPx = CLASSIC_FOOTER_FONT_PX;
+	let safeLayout: CardLayout | undefined;
+	let textStack: unknown;
 	if (format === 'square') {
 		const measurer = createSatoriMeasurer(input.fonts);
 		await measurer.prime([input.headline, footerText, ...input.footerSegments]);
@@ -287,8 +405,25 @@ export async function renderSocialCard(input: RenderCardInput): Promise<Rendered
 		titleLines = fit.lines;
 		headlineFontPx = fit.fontSizePx;
 		footerFontPx = fit.footerFontPx;
+		textStack = buildClassicTextStack(titleLines, footerText, { headlineFontPx, footerFontPx });
+	} else if (useSafe && isSafeLayoutMode(mode)) {
+		const measurer = createSatoriMeasurer(input.fonts);
+		await measurer.prime([input.headline, footerText, ...input.footerSegments]);
+		safeLayout = layoutSafeCard({
+			mode,
+			headline: input.headline,
+			footerSegments: input.footerSegments,
+			measureHeadline: measurer.measure,
+			measureFooter: measurer.measure,
+			area: input.area,
+		});
+		titleLines = safeLayout.headline.lines;
+		headlineFontPx = safeLayout.headline.fontSizePx;
+		footerFontPx = safeLayout.footer.fontSizePx;
+		textStack = buildSafeTextStack(safeLayout, height);
 	} else {
 		titleLines = wrapTitle(input.headline);
+		textStack = buildClassicTextStack(titleLines, footerText, { headlineFontPx, footerFontPx });
 	}
 
 	let bgNode: unknown = null;
@@ -317,12 +452,12 @@ export async function renderSocialCard(input: RenderCardInput): Promise<Rendered
 	}
 
 	const png = await renderPng(
-		canvasNode([bgNode, buildClassicTextStack(titleLines, footerText, { headlineFontPx, footerFontPx })], width, height),
+		canvasNode([bgNode, textStack], width, height),
 		input.fonts,
 		width,
 		height,
 	);
-	return { png, width, height, format, titleLines, footerText, headlineFontPx, footerFontPx };
+	return { png, width, height, format, mode: format === 'square' ? DEFAULT_CARD_LAYOUT_MODE : mode, titleLines, footerText, headlineFontPx, footerFontPx, safeLayout };
 }
 
 /** Playfair Display 900 + Noto Sans 900 (fallback glyphs) from Google Fonts, as TTF for Satori. */

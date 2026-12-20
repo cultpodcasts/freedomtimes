@@ -3,8 +3,11 @@
  * and `render-social-card-preview.ts`.
  */
 import {
+	DEFAULT_CARD_LAYOUT_MODE,
 	OgCardLayoutError,
+	parseCardLayoutMode,
 	parseFocalPoint,
+	type CardLayoutMode,
 	type Point,
 	type SafeAreaOptions,
 } from './og-card.ts';
@@ -102,7 +105,18 @@ export type CardCliOptions = {
 	scrimOpacity?: number;
 	/** `--safe-size` / `--safe-margin`: safe-square geometry. */
 	area: SafeAreaOptions;
+	/** `--mode` / `SOCIAL_CARD_MODE`: wide-card layout. Default `classic`. */
+	mode: CardLayoutMode;
+	/** `--list-modes`: print the mode catalogue and exit. */
+	listModes: boolean;
+	/** `--preview-crop`: also write the centred 1:1 crop of the wide card. */
+	previewCrop: boolean;
 };
+
+/** True when argv asks for `--help` / `-h`. */ // pragma: allowlist secret
+export function wantsHelp(argv: readonly string[]): boolean {
+	return argv.includes('--help') || argv.includes('-h');
+}
 
 function numberOption(name: string, raw: string): number {
 	const n = Number(raw);
@@ -112,7 +126,8 @@ function numberOption(name: string, raw: string): number {
 
 /**
  * Card options from argv with env fallbacks (`SOCIAL_CARD_SAFE_SIZE`, `SOCIAL_CARD_SAFE_MARGIN`,
- * `SOCIAL_CARD_SCRIM`, `SOCIAL_CARD_FOCAL`). Flags win over env; unset values use the defaults in `og-card.ts`.
+ * `SOCIAL_CARD_SCRIM`, `SOCIAL_CARD_FOCAL`, `SOCIAL_CARD_MODE`). Flags win over env; unset values use
+ * the defaults in `og-card.ts` (`classic` layout).
  */
 export function cardOptionsFromArgs(
 	argv: readonly string[],
@@ -122,6 +137,10 @@ export function cardOptionsFromArgs(
 	const marginRaw = readFlagValue(argv, '--safe-margin') ?? env.SOCIAL_CARD_SAFE_MARGIN;
 	const scrimRaw = readFlagValue(argv, '--scrim') ?? env.SOCIAL_CARD_SCRIM;
 	const focalRaw = readFlagValue(argv, '--focal') ?? env.SOCIAL_CARD_FOCAL;
+	if (argv.includes('--mode') && readFlagValue(argv, '--mode') === undefined) {
+		throw new OgCardLayoutError('--mode requires a value (classic, safe-compact, or safe-large)');
+	}
+	const modeRaw = readFlagValue(argv, '--mode') ?? env.SOCIAL_CARD_MODE;
 	const area: SafeAreaOptions = {};
 	if (safeSizeRaw) area.safeSize = numberOption('--safe-size', safeSizeRaw);
 	if (marginRaw) area.marginRatio = numberOption('--safe-margin', marginRaw);
@@ -130,5 +149,8 @@ export function cardOptionsFromArgs(
 		focal: focalRaw ? parseFocalPoint(focalRaw) : undefined,
 		scrimOpacity: scrimRaw ? numberOption('--scrim', scrimRaw) : undefined,
 		area,
+		mode: parseCardLayoutMode(modeRaw ?? DEFAULT_CARD_LAYOUT_MODE),
+		listModes: argv.includes('--list-modes'),
+		previewCrop: argv.includes('--preview-crop'),
 	};
 }

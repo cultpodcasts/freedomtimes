@@ -3,7 +3,15 @@ import path from 'path';
 import sharp from 'sharp';
 
 import { SITE_DISPLAY_NAME } from '../src/lib/site-brand';
-import { OgCardLayoutError, parseFocalPoint, type CardFormat, type Point, type SafeAreaOptions } from './lib/og-card.ts';
+import {
+	OgCardLayoutError,
+	cardLayoutModesHelp,
+	parseFocalPoint,
+	type CardFormat,
+	type CardLayoutMode,
+	type Point,
+	type SafeAreaOptions,
+} from './lib/og-card.ts';
 import {
 	loadCardFonts,
 	renderSocialCard,
@@ -13,6 +21,7 @@ import {
 	cardOptionsFromArgs,
 	formatCardDate,
 	normalizeCardText,
+	wantsHelp,
 } from './lib/og-card-cli.ts';
 import { SEO_IMAGE_SQUARE_FIELD } from '../src/lib/seo/og-images';
 import { isUnknownFieldError } from './lib/unknown-field-error';
@@ -128,6 +137,8 @@ type GenerateSlugOptions = {
 	scrimOpacity?: number;
 	/** Safe-square geometry (size, margin). */
 	area?: SafeAreaOptions;
+	/** Wide-card layout mode. Default `classic`. */
+	mode?: CardLayoutMode;
 	/** Render the card + square preview into `.release` only: no upload, no PUT, no publish. */
 	renderOnly?: boolean;
 };
@@ -850,6 +861,7 @@ async function generateSocialImageForSlug(
 		focal,
 		scrimOpacity: options.scrimOpacity,
 		area: options.area,
+		mode: options.mode,
 	};
 
 	async function renderOne(format: CardFormat) {
@@ -869,7 +881,7 @@ async function generateSocialImageForSlug(
 
 	function logLayout(label: string, rendered: typeof wide) {
 		console.log(
-			`${label}: ${rendered.width}x${rendered.height}, headline ${rendered.headlineFontPx}px, lines: ${rendered.titleLines.join(' | ')}; footer ${rendered.footerFontPx}px: ${rendered.footerText}`,
+			`${label}: ${rendered.width}x${rendered.height}, mode ${rendered.mode}, headline ${rendered.headlineFontPx}px, lines: ${rendered.titleLines.join(' | ')}; footer ${rendered.footerFontPx}px: ${rendered.footerText}`,
 		);
 	}
 	logLayout('Wide card', wide);
@@ -993,7 +1005,7 @@ ${banner}`,
 }
 
 /** Flags that take a value; the value must not be mistaken for the slug. */
-const VALUE_FLAGS = ['--bg-url', '--card-title', '--focal', '--safe-size', '--safe-margin', '--scrim'] as const;
+const VALUE_FLAGS = ['--bg-url', '--card-title', '--focal', '--safe-size', '--safe-margin', '--scrim', '--mode'] as const;
 
 function parseCliArgs(argv: string[]): {
 	slug?: string;
@@ -1058,7 +1070,17 @@ async function main() {
 		repairSeoImageForce,
 		bgUrl,
 	} = parseCliArgs(process.argv.slice(2));
-	const cardOpts = cardOptionsFromArgs(process.argv.slice(2));
+	const argv = process.argv.slice(2);
+	if (cardOptionsFromArgs(argv).listModes) {
+		console.log(cardLayoutModesHelp());
+		return;
+	}
+	if (wantsHelp(argv)) {
+		console.log(cardLayoutModesHelp());
+		console.log('Pass --mode classic|safe-compact|safe-large on generate-social-images.ts or render-social-card-preview.ts.');
+		return;
+	}
+	const cardOpts = cardOptionsFromArgs(argv);
 	const genOpts: GenerateSlugOptions = {
 		noPublish,
 		omitSocialImageClear: dropSocialImageField,
@@ -1068,6 +1090,7 @@ async function main() {
 		focal: cardOpts.focal,
 		scrimOpacity: cardOpts.scrimOpacity,
 		area: cardOpts.area,
+		mode: cardOpts.mode,
 	};
 
 	const { apiUrl, token } = await resolveApiAndToken();
@@ -1147,7 +1170,10 @@ async function main() {
 		);
 		console.error('       tsx scripts/generate-social-images.ts --all --no-cleanup-media   # skip deleting orphan *-social.png');
 		console.error(
-			'       tsx scripts/generate-social-images.ts <slug> --render-only [--card-title "<short headline>"] [--focal 0.5,0.3] [--safe-size 675] [--safe-margin 0.06] [--scrim 0.3]   # wide + square cards in .release, no upload',
+			'       tsx scripts/generate-social-images.ts <slug> --render-only [--mode classic|safe-compact|safe-large] [--card-title "<short headline>"] [--focal 0.5,0.3] [--safe-size 675] [--safe-margin 0.06] [--scrim 0.3]   # wide + square cards in .release, no upload',
+		);
+		console.error(
+			'       tsx scripts/generate-social-images.ts --list-modes   # classic (default), safe-compact, safe-large',
 		);
 		console.error(
 			'       tsx scripts/generate-social-images.ts --repair-seo-image-shape --all   # fix admin OG field (no PNG regen)',

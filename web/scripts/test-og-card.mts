@@ -13,11 +13,14 @@ import sharp from 'sharp';
 import { OG_SQUARE_HEIGHT, OG_SQUARE_WIDTH, OG_WIDE_HEIGHT, OG_WIDE_WIDTH } from '../src/lib/seo/og-images.ts';
 
 import {
+	DEFAULT_CARD_LAYOUT_MODE,
 	DEFAULT_SAFE_SIZE,
 	FOOTER_ONE_LINE_MIN_FONT_PX,
 	HEADLINE_MIN_FONT_PX,
 	OG_HEIGHT,
 	OG_WIDTH,
+	SAFE_COMPACT_SPEC,
+	SAFE_LARGE_SPEC,
 	SQUARE_SIZE,
 	OgCardLayoutError,
 	optionsForFormat,
@@ -34,15 +37,21 @@ import {
 	fitFooter,
 	fitHeadline,
 	layoutCard,
+	layoutSafeCard,
 	opaqueBounds,
+	parseCardLayoutMode,
 	parseFocalPoint,
+	plannedSafeTextBoxes,
 	rectInside,
+	safeFooterText,
 	scrimGradient,
+	splitHeadlinePhrases,
+	wrapHeadlinePhrases,
 	wrapWords,
 	type TextMeasure,
 } from './lib/og-card.ts';
 import { cardOptionsFromArgs, formatCardDate, normalizeCardText } from './lib/og-card-cli.ts';
-import { renderSocialCard } from './lib/og-card-render.ts';
+import { cropWideCardCentreSquare, renderSocialCard } from './lib/og-card-render.ts';
 
 /** Monospace stand-in: every character is 0.6em wide. */
 const mono: TextMeasure = (text, size) => text.length * size * 0.6;
@@ -255,8 +264,20 @@ describe('scrimGradient / opaqueBounds / options', () => {
 		assert.equal(o.area.marginRatio, 0.08);
 		assert.equal(o.scrimOpacity, 0.5);
 		assert.deepEqual(cardOptionsFromArgs([], {}).area, {});
+		assert.equal(cardOptionsFromArgs([], {}).mode, DEFAULT_CARD_LAYOUT_MODE);
 		assert.equal(DEFAULT_SAFE_SIZE, 675);
 		assert.throws(() => cardOptionsFromArgs(['--safe-size', 'big'], {}), OgCardLayoutError);
+	});
+	it('cardOptionsFromArgs: --mode and SOCIAL_CARD_MODE; flags beat env; unknown mode throws', () => {
+		assert.equal(cardOptionsFromArgs(['--mode', 'safe-compact'], {}).mode, 'safe-compact');
+		assert.equal(cardOptionsFromArgs(['--mode', 'safe-large'], { SOCIAL_CARD_MODE: 'classic' }).mode, 'safe-large');
+		assert.equal(cardOptionsFromArgs([], { SOCIAL_CARD_MODE: 'safe-compact' }).mode, 'safe-compact');
+		assert.equal(cardOptionsFromArgs(['--list-modes'], {}).listModes, true); // pragma: allowlist secret
+		assert.equal(cardOptionsFromArgs(['--preview-crop'], {}).previewCrop, true); // pragma: allowlist secret
+		assert.throws(() => cardOptionsFromArgs(['--mode', 'wide'], {}), OgCardLayoutError);
+		assert.throws(() => cardOptionsFromArgs(['--mode'], {}), OgCardLayoutError);
+		assert.equal(parseCardLayoutMode(undefined), 'classic');
+		assert.throws(() => parseCardLayoutMode('poster'), OgCardLayoutError);
 	});
 	it('keeps the existing text normalisation and date format', () => {
 		assert.equal(normalizeCardText('A &amp; B \u2013 \u201Cquoted\u201D'), 'A & B - "quoted"');
@@ -392,5 +413,173 @@ describe('optionsForFormat / canvasForFormat', () => {
 		const w = optionsForFormat('wide');
 		assert.equal(w.width, OG_WIDTH);
 		assert.equal(w.height, OG_HEIGHT);
+	});
+});
+
+
+const WEEKLY_TITLE = 'Chris Brain jailed 16 years, Vivarium Novum leaders held: Europe cult news';
+const WEEKLY_FOOTER = ['freedom times', 'freedomtimes.news', '20 Dec 2026']; // pragma: allowlist secret
+
+describe('parseCardLayoutMode / phrase wrap', () => {
+	it('splits the weekly title on comma and colon', () => {
+		assert.deepEqual(splitHeadlinePhrases(WEEKLY_TITLE), [
+			'Chris Brain jailed 16 years,',
+			'Vivarium Novum leaders held:',
+			'Europe cult news',
+		]);
+	});
+	it('keeps "16 years" together when the pair fits', () => {
+		const lines = wrapHeadlinePhrases(WEEKLY_TITLE, 400, 40, mono);
+		assert.ok(lines);
+		assert.ok(lines!.some((l) => l.includes('16 years')));
+		assert.ok(!lines!.some((l) => /\b16$/.test(l)));
+		assert.equal(lines!.join(' ').replace(/\s+/g, ' '), WEEKLY_TITLE);
+	});
+});
+
+describe('safe layout modes', () => {
+	const footerMeasure: TextMeasure = (t, s) => t.length * s * 0.45;
+
+	function layout(mode: 'safe-compact' | 'safe-large', headline = WEEKLY_TITLE) {
+		return layoutSafeCard({
+			mode,
+			headline,
+			footerSegments: WEEKLY_FOOTER,
+			measureHeadline: mono,
+			measureFooter: footerMeasure,
+		});
+	}
+
+	function assertInsideSafe(mode: 'safe-compact' | 'safe-large', headline = WEEKLY_TITLE) {
+		const l = layout(mode, headline);
+		assert.equal(l.headline.lines.join(' ').replace(/\s+/g, ' '), headline);
+		assert.ok(!l.headline.lines.some((line) => /\.\.\.|…/.test(line)));
+		assert.equal(l.footer.lines.length, 1);
+		assert.equal(l.footer.lines[0], safeFooterText(WEEKLY_FOOTER));
+		assert.ok(l.stackTopPx >= l.area.textRegion.top);
+		assert.equal(l.stackTopPx + l.stackHeightPx, l.area.anchorBottom);
+		assert.ok(l.area.anchorBottom <= l.area.safe.top + l.area.safe.height);
+		assert.ok(l.area.anchorBottom <= l.area.textRegion.top + l.area.textRegion.height - 45 + 0.001);
+		const boxes = plannedSafeTextBoxes(l, mono, footerMeasure);
+		assertBoxesInside(boxes, l.area.safe, 0);
+		assertBoxesInside(boxes, l.area.textRegion, 1);
+		const footerBox = boxes.find((b) => b.label === 'footer')!;
+		assert.ok(footerBox.rect.width <= l.area.textRegion.width + 0.001);
+		return l;
+	}
+
+	it('safe-compact keeps the weekly title and one-line footer inside the 675 square', () => {
+		const l = assertInsideSafe('safe-compact');
+		assert.ok(l.headline.fontSizePx <= SAFE_COMPACT_SPEC.maxFontPx);
+		assert.ok(l.headline.fontSizePx >= SAFE_COMPACT_SPEC.minFontPx);
+		assert.ok(l.headline.lines.length <= SAFE_COMPACT_SPEC.maxLines);
+		assert.ok(l.headline.lines.length >= 2);
+	});
+
+	it('safe-large uses larger type than compact and still stays inside the safe square', () => {
+		const compact = assertInsideSafe('safe-compact');
+		const large = assertInsideSafe('safe-large');
+		assert.ok(large.headline.fontSizePx >= compact.headline.fontSizePx);
+		assert.ok(large.headline.fontSizePx <= SAFE_LARGE_SPEC.maxFontPx);
+		assert.ok(large.headline.fontSizePx >= SAFE_LARGE_SPEC.minFontPx);
+		assert.ok(large.headline.lines.length <= SAFE_LARGE_SPEC.maxLines);
+	});
+
+	it('safe modes never ellipsize a long weekly title that classic wrapTitle would cut', () => {
+		const classic = wrapTitle(WEEKLY_TITLE);
+		assert.ok(classic.join(' ').includes(WEEKLY_TITLE) || classic.some((l) => l.endsWith('...')));
+		for (const mode of ['safe-compact', 'safe-large'] as const) {
+			const l = layout(mode);
+			assert.equal(l.headline.lines.join(' '), WEEKLY_TITLE);
+			assert.ok(!l.headline.lines.some((line) => line.includes('...') || line.includes('…')));
+		}
+	});
+
+	it('one-line footer fit shrinks rather than wrapping in safe mode', () => {
+		const f = fitFooter(WEEKLY_FOOTER, ' • ', (t, s) => t.length * s * 0.62, 593, { oneLineOnly: true }); // pragma: allowlist secret
+		assert.equal(f.lines.length, 1);
+		assert.ok(f.fontSizePx < 28);
+	});
+});
+
+describe('renderSocialCard safe modes (offline)', () => {
+	const require = createRequire(import.meta.url);
+	const fontPath = path.join(path.dirname(require.resolve('pdfjs-dist/package.json')), 'standard_fonts', 'LiberationSans-Bold.ttf');
+	const fontBytes = readFileSync(fontPath);
+	const font = fontBytes.buffer.slice(fontBytes.byteOffset, fontBytes.byteOffset + fontBytes.byteLength) as ArrayBuffer;
+	const fonts = { playfair: font, noto900: font };
+
+	async function darkPixelsOutsideSafe(png: Buffer) {
+		const area = computeSafeArea();
+		const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); // pragma: allowlist secret
+		let outside = 0;
+		for (let y = 0; y < info.height; y++) {
+			for (let x = 0; x < info.width; x++) {
+				const i = (y * info.width + x) * 4;
+				const dark = data[i]! < 80 && data[i + 1]! < 80 && data[i + 2]! < 80;
+				if (!dark) continue;
+				const inside = x >= area.safe.left && x < area.safe.left + area.safe.width
+					&& y >= area.safe.top && y < area.safe.top + area.safe.height;
+				if (!inside) outside++;
+			}
+		}
+		return outside;
+	}
+
+	for (const mode of ['safe-compact', 'safe-large'] as const) {
+		it(`${mode} renders the weekly title with no ellipsis and no dark text outside the centre square`, async () => {
+			const out = await renderSocialCard({
+				headline: WEEKLY_TITLE,
+				footerSegments: WEEKLY_FOOTER,
+				fonts,
+				mode,
+			});
+			assert.equal(out.mode, mode);
+			assert.equal(out.width, OG_WIDTH);
+			assert.equal(out.height, OG_HEIGHT);
+			assert.equal(out.titleLines.join(' '), WEEKLY_TITLE);
+			assert.ok(!out.titleLines.some((l) => l.includes('...') || l.includes('…')));
+			assert.equal(out.footerText, safeFooterText(WEEKLY_FOOTER));
+			assert.ok(out.safeLayout);
+			assert.equal(out.safeLayout!.footer.lines.length, 1);
+			assert.ok(out.headlineFontPx <= (mode === 'safe-compact' ? SAFE_COMPACT_SPEC.maxFontPx : SAFE_LARGE_SPEC.maxFontPx));
+			const outside = await darkPixelsOutsideSafe(out.png);
+			assert.equal(outside, 0, `${mode} painted ${outside} dark text pixels outside the centre square`);
+			const crop = await cropWideCardCentreSquare(out.png);
+			const meta = await sharp(crop).metadata();
+			assert.equal(meta.width, 675);
+			assert.equal(meta.height, 675);
+		});
+	}
+
+	it('classic remains the default and still uses wrapTitle', async () => {
+		const out = await renderSocialCard({
+			headline: 'Vivarium Novum founder Luigi Miraglia arrested',
+			footerSegments: WEEKLY_FOOTER,
+			fonts,
+		});
+		assert.equal(out.mode, 'classic');
+		assert.deepEqual(out.titleLines, wrapTitle('Vivarium Novum founder Luigi Miraglia arrested'));
+		assert.equal(out.headlineFontPx, 72);
+	});
+
+	it('square cards ignore --mode and keep the independent square wrap', async () => {
+		const square = await renderSocialCard({
+			headline: 'Vivarium Novum founder Luigi Miraglia arrested',
+			footerSegments: WEEKLY_FOOTER,
+			fonts,
+			format: 'square',
+			mode: 'safe-compact',
+		});
+		assert.equal(square.format, 'square');
+		assert.ok(square.headlineFontPx >= SQUARE_HEADLINE_MIN_FONT_PX);
+	});
+});
+
+describe('generate-social-images CLI --mode flag', () => {
+	it('treats --mode as a value flag so the mode name is not parsed as the slug', () => {
+		const src = readFileSync(new URL('./generate-social-images.ts', import.meta.url), 'utf8');
+		assert.match(src, /VALUE_FLAGS = \[[^\]]*'--mode'/);
+		assert.match(src, /--list-modes/);
 	});
 });
