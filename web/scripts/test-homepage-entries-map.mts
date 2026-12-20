@@ -176,8 +176,11 @@ describe('homepage light query: EmDash loader drift tripwire', () => {
 	// Re-diffed against 1.7.0: loader.ts differs from 1.6.0 only by a `__proto__` key guard in the draft-copy
 	// helper and a locale-first ORDER BY on the translation-group id lookup; the plain collection query
 	// (WHERE deleted_at IS NULL + status + locale + orderBy) is unchanged.
-	const SUPPORTED = { min: [1, 4, 0], belowMinor: [1, 8] } as const;
-	it('installed emdash is within the range the mirror was verified against (>=1.4.0 <1.8.0)', () => {
+	// Re-diffed against 1.8.0: taxonomy hydration and the taxonomy-pivot path changed, and unfiltered
+	// collection loads no longer emit a taxonomy EXISTS. The plain collection query used by the homepage
+	// (WHERE deleted_at IS NULL + status + locale + orderBy published_at/updated_at/id) is unchanged.
+	const SUPPORTED = { min: [1, 4, 0], belowMinor: [1, 9] } as const;
+	it('installed emdash is within the range the mirror was verified against (>=1.4.0 <1.9.0)', () => {
 		const pkg = JSON.parse(
 			readFileSync(fileURLToPath(new URL('../node_modules/emdash/package.json', import.meta.url)), 'utf8'),
 		) as { version: string };
@@ -188,7 +191,7 @@ describe('homepage light query: EmDash loader drift tripwire', () => {
 			(minor > SUPPORTED.min[1] || (minor === SUPPORTED.min[1] && patch >= SUPPORTED.min[2]));
 		assert.ok(
 			ok,
-			`emdash ${pkg.version} is outside >=1.4.0 <1.8.0. Re-diff node_modules/emdash loader (collection query: locale, status, deleted_at, ORDER BY, byline hydration) against src/lib/content/homepage-entries.ts, then update this range.`,
+			`emdash ${pkg.version} is outside >=1.4.0 <1.9.0. Re-diff node_modules/emdash loader (collection query: locale, status, deleted_at, ORDER BY, byline hydration) against src/lib/content/homepage-entries.ts, then update this range.`,
 		);
 	});
 });

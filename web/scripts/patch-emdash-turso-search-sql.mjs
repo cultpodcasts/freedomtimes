@@ -1,87 +1,62 @@
 /**
- * EmDash 1.6.0 and 1.7.0 load FTS column order with
+ * EmDash 1.6.0–1.7.1 loaded FTS column order with
  * `json_group_array(name ORDER BY cid)`. Turso's parser rejects that
- * (`SQL string could not be parsed: near ORDER, "None"`), so /search returns
- * 500. D1 is SQLite and accepts the ordered aggregate; Turso does not.
- * The replacement is one statement both engines accept. It returns each
- * column with its cid. bm25 weights are positional, so this reader sorts
- * by cid. A JSON value may arrive as an object (subtype kept) or as a
- * string (subtype dropped).
+ * (`SQL string could not be parsed: near ORDER, "None"`), so /search returned
+ * 500. Freedom Times patched that SQL in the installed dist.
  *
- * Runs before `astro build` (and `astro dev`). No-op when the dist file is
- * already patched. Exits 1 when the installed emdash no longer matches either
- * shape, so an upgrade cannot silently ship the broken SQL again.
+ * EmDash 1.8.0 (upstream PR #5434) replaced the ordered aggregate with a
+ * derived table:
+ *
+ *   SELECT json_group_array(name) FROM (
+ *     SELECT name FROM pragma_table_info(...)
+ *     WHERE cid >= 2
+ *     ORDER BY cid
+ *   )
+ *
+ * That shape is accepted by Turso and keeps physical FTS column order for
+ * positional bm25 weights. This script is therefore a no-op on 1.8.0.
+ *
+ * Runs before `astro build` (and `astro dev`). Exits 1 when the installed
+ * emdash no longer matches the 1.8.0 SQL, and especially when the old
+ * ordered-aggregate SQL returns, so a regression cannot silently ship.
  */
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const OLD_SQL = "json_group_array(name ORDER BY cid)";
-const NEW_SQL = "json_group_array(json_object('cid', cid, 'name', name))";
-const OLD_JS_RE =
-	/const searchableFields = JSON\.parse\(row\.searchable_fields\);\s*if \(!Array\.isArray\(searchableFields\) \|\| !searchableFields\.every\(\(field\) => typeof field === "string"\)\) throw new Error\("Invalid FTS field metadata"\);/;
-const NEW_JS = `const searchableFields = readTursoSearchableFields(row.searchable_fields);
-			if (!searchableFields) throw new Error("Invalid FTS field metadata");`;
-const READER_MARK = "function readTursoSearchableFields";
-
-/** @param {unknown} raw */
-export function readTursoSearchableFields(raw) {
-	let parsed;
-	try {
-		parsed = JSON.parse(/** @type {string} */ (raw));
-	} catch {
-		return null;
-	}
-	if (!Array.isArray(parsed)) return null;
-	const fields = [];
-	for (const item of parsed) {
-		let field = item;
-		if (typeof field === "string") {
-			try {
-				field = JSON.parse(field);
-			} catch {
-				return null;
-			}
-		}
-		if (!field || typeof field !== "object") return null;
-		const cid = /** @type {{ cid?: unknown, name?: unknown }} */ (field).cid;
-		const name = /** @type {{ cid?: unknown, name?: unknown }} */ (field).name;
-		if (!Number.isInteger(cid) || typeof name !== "string" || !/^[a-z][a-z0-9_]*$/.test(name)) return null;
-		fields.push({ cid, name });
-	}
-	fields.sort((a, b) => a.cid - b.cid);
-	return fields.map((field) => field.name);
-}
+export const BROKEN_ORDERED_AGGREGATE_SQL = "json_group_array(name ORDER BY cid)";
+export const UPSTREAM_FIXED_SQL =
+	"SELECT json_group_array(name) FROM (\n\t\t\t\t\t\tSELECT name FROM pragma_table_info(";
+const UPSTREAM_ORDER_BY_CID = "ORDER BY cid";
+const STRING_ARRAY_READER =
+	'if (!Array.isArray(searchableFields) || !searchableFields.every((field) => typeof field === "string")) throw new Error("Invalid FTS field metadata")';
 
 /**
  * @param {string} source
- * @returns {{ status: "patched" | "already" | "absent" | "mismatch", source: string }}
+ * @returns {{ status: "upstream" | "regressed" | "absent" | "mismatch", source: string }}
  */
-export function patchTursoSearchSql(source) {
-	const oldSql = source.includes(OLD_SQL);
-	const newSql = source.includes(NEW_SQL);
-	const oldJs = OLD_JS_RE.test(source);
-	const newJs = source.includes(READER_MARK);
-	if (!oldSql && !oldJs && !newSql && !newJs) return { status: "absent", source };
-	if (!(oldSql && oldJs) && !(newSql && newJs)) return { status: "mismatch", source };
-	let next = source;
-	if (oldSql) next = next.replaceAll(OLD_SQL, NEW_SQL);
-	if (oldJs) next = next.replace(OLD_JS_RE, NEW_JS);
-	next = ensureReader(next);
-	return { status: oldSql || oldJs ? "patched" : "already", source: next };
+export function inspectTursoSearchSql(source) {
+	const broken = source.includes(BROKEN_ORDERED_AGGREGATE_SQL);
+	const upstream =
+		source.includes("json_group_array(name) FROM (") &&
+		source.includes("pragma_table_info(") &&
+		source.includes(UPSTREAM_ORDER_BY_CID) &&
+		source.includes(STRING_ARRAY_READER);
+	if (broken) return { status: "regressed", source };
+	if (upstream) return { status: "upstream", source };
+	if (
+		source.includes("json_group_array(name)") ||
+		source.includes("searchable_fields") ||
+		source.includes("Invalid FTS field metadata")
+	) {
+		return { status: "mismatch", source };
+	}
+	return { status: "absent", source };
 }
 
-function ensureReader(source) {
-	const fn = readTursoSearchableFields.toString();
-	if (source.includes(READER_MARK)) {
-		return source.replace(
-			/function readTursoSearchableFields\b[\s\S]*?return fields\.map\(\(field\) => field\.name\);\s*\}/,
-			fn,
-		);
-	}
-	const block = `\n${fn}\n`;
-	const mapAt = source.lastIndexOf("//# sourceMappingURL=");
-	return mapAt >= 0 ? source.slice(0, mapAt) + block + source.slice(mapAt) : source + block;
+/** @deprecated Use inspectTursoSearchSql. Kept so older tests can migrate. */
+export function patchTursoSearchSql(source) {
+	return inspectTursoSearchSql(source);
 }
 
 function distDir() {
@@ -90,39 +65,42 @@ function distDir() {
 
 export function patchInstalledEmdash() {
 	const dir = distDir();
-	let patched = 0;
-	let already = 0;
+	let upstream = 0;
+	const regressions = [];
 	const mismatches = [];
 	for (const name of readdirSync(dir)) {
 		if (!name.endsWith(".mjs")) continue;
 		const path = join(dir, name);
 		const original = readFileSync(path, "utf8");
-		const result = patchTursoSearchSql(original);
+		const result = inspectTursoSearchSql(original);
 		if (result.status === "absent") continue;
+		if (result.status === "regressed") {
+			regressions.push(name);
+			continue;
+		}
 		if (result.status === "mismatch") {
 			mismatches.push(name);
 			continue;
 		}
-		if (result.source !== original) {
-			writeFileSync(path, result.source);
-			patched += 1;
-			console.log(`[patch-emdash-turso-search-sql] patched ${name}`);
-		} else {
-			already += 1;
-		}
+		upstream += 1;
+	}
+	if (regressions.length > 0) {
+		throw new Error(
+			`[patch-emdash-turso-search-sql] ${regressions.join(", ")} still has json_group_array(name ORDER BY cid). EmDash 1.8.0 fixed this upstream; refusing to ship the Turso-broken SQL.`,
+		);
 	}
 	if (mismatches.length > 0) {
 		throw new Error(
-			`[patch-emdash-turso-search-sql] ${mismatches.join(", ")} has only half of the EmDash 1.6.0 search SQL. Refusing to leave a partial patch.`,
+			`[patch-emdash-turso-search-sql] ${mismatches.join(", ")} has an unrecognised FTS metadata SQL shape. Update this guard for the installed emdash version.`,
 		);
 	}
-	if (patched + already === 0) {
+	if (upstream === 0) {
 		throw new Error(
-			"[patch-emdash-turso-search-sql] EmDash dist has neither the broken json_group_array ORDER BY nor the Turso-safe replacement. Update this patch for the installed emdash version.",
+			"[patch-emdash-turso-search-sql] EmDash dist has neither the 1.8.0 Turso-safe FTS subquery nor the old ordered aggregate. Update this guard for the installed emdash version.",
 		);
 	}
-	if (patched === 0) console.log("[patch-emdash-turso-search-sql] already patched");
-	return { patched, already };
+	console.log("[patch-emdash-turso-search-sql] EmDash 1.8.0 FTS SQL is already Turso-safe (no-op)");
+	return { patched: 0, already: upstream };
 }
 
 const isDirectRun = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
