@@ -1,5 +1,4 @@
 import { defineConfig } from 'astro/config';
-import type { Plugin } from 'vite';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,35 +93,11 @@ const libsqlClientWebPath = fileURLToPath(
 const sqliteShimPath = fileURLToPath(new URL('./src/shims/better-sqlite3.ts', import.meta.url));
 const bindingsShimPath = fileURLToPath(new URL('./src/shims/bindings.ts', import.meta.url));
 
-const isAstroBuild = process.argv.includes('build');
-const isAstroDev = process.argv.includes('dev') && !isAstroBuild;
+const isAstroDev = process.argv.includes('dev') && !process.argv.includes('build');
 if (isAstroDev && contentBackend === 'turso' && /emdash-production/i.test(tursoDatabaseUrl)) {
   throw new Error(
     'astro dev refuses TURSO_DATABASE_URL that looks like production EmDash (migrations.dev is auto). Use a local or staging URL.',
   );
-}
-
-/**
- * @astrojs/cloudflare 14 prebundles astro/assets/fonts/runtime.js during SSR optimizeDeps.
- * On Astro 7 (Vite 8) that pulls in virtual:astro:* modules esbuild cannot resolve at build time.
- * Restrict SSR dep discovery during `astro build` only; dev keeps the adapter defaults.
- */
-function cloudflareOptimizeDepsBuildFix(): Plugin {
-  const serverEnvs = ['astro', 'ssr', 'prerender'];
-  return {
-    name: 'freedomtimes:cloudflare-optimize-deps-build-fix',
-    enforce: 'post',
-    configEnvironment(environmentName) {
-      if (!isAstroBuild || !serverEnvs.includes(environmentName)) return;
-      return {
-        optimizeDeps: {
-          noDiscovery: true,
-          include: ['@libsql/client', '@libsql/client/web'],
-          exclude: ['astro:*', 'virtual:astro:*', 'virtual:astro-cloudflare:*'],
-        },
-      };
-    },
-  };
 }
 
 // https://astro.build/config
@@ -161,7 +136,6 @@ export default defineConfig({
       noExternal: ['@libsql/kysely-libsql', '@libsql/client', '@libsql/client/web'],
     },
     plugins: [
-      cloudflareOptimizeDepsBuildFix(),
       // EmDash has no magic-link URL builder — rewrite email href for Capacitor Android.
       magicLinkAndroidSchemePlugin(),
     ],
