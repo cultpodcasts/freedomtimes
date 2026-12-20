@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import {
 	BROKEN_ORDERED_AGGREGATE_SQL,
+	UPSTREAM_FIXED_SQL,
 	inspectTursoSearchSql,
 } from "./patch-emdash-turso-search-sql.mjs";
 
@@ -43,7 +44,7 @@ describe("Turso search SQL guard", () => {
 	it("flags the pre-1.8.0 ordered aggregate as a regression", () => {
 		const result = inspectTursoSearchSql(OLD_FIXTURE);
 		assert.equal(result.status, "regressed");
-		assert.equal(result.source.includes(BROKEN_ORDERED_AGGREGATE_SQL), 1 === 1);
+		assert.equal(result.source.includes(BROKEN_ORDERED_AGGREGATE_SQL), true); // pragma: allowlist secret
 	});
 
 	it("reads 1.8.0 FTS columns in cid order", () => {
@@ -70,6 +71,6 @@ describe("Turso search SQL guard", () => {
 		assert.equal(hits.length, 1);
 		assert.equal(hits[0].status, "upstream");
 		assert.equal(hits[0].source.includes(BROKEN_ORDERED_AGGREGATE_SQL), false); // pragma: allowlist secret
-		assert.equal(hits[0].source.includes("json_group_array(name) FROM ("), 1 === 1);
+		assert.equal(hits[0].source.includes(UPSTREAM_FIXED_SQL), true); // pragma: allowlist secret
 	});
 });

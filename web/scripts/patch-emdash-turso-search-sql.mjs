@@ -38,8 +38,7 @@ const STRING_ARRAY_READER =
 export function inspectTursoSearchSql(source) {
 	const broken = source.includes(BROKEN_ORDERED_AGGREGATE_SQL);
 	const upstream =
-		source.includes("json_group_array(name) FROM (") &&
-		source.includes("pragma_table_info(") &&
+		source.includes(UPSTREAM_FIXED_SQL) &&
 		source.includes(UPSTREAM_ORDER_BY_CID) &&
 		source.includes(STRING_ARRAY_READER);
 	if (broken) return { status: "regressed", source };
@@ -52,11 +51,6 @@ export function inspectTursoSearchSql(source) {
 		return { status: "mismatch", source };
 	}
 	return { status: "absent", source };
-}
-
-/** @deprecated Use inspectTursoSearchSql. Kept so older tests can migrate. */
-export function patchTursoSearchSql(source) {
-	return inspectTursoSearchSql(source);
 }
 
 function distDir() {
