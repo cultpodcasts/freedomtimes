@@ -14,6 +14,7 @@ import {
   hasLockedSiteContentRole,
   loginNextPathFromUrl,
   readOptionalEnv,
+  REFRESH_TOKEN_COOKIE,
   tryRefreshAuthCookies,
   verifyIdToken,
 } from '../lib/auth';
@@ -105,7 +106,10 @@ if (payload && accessTokenNeedsRefresh(Astro.cookies.get(ACCESS_TOKEN_COOKIE)?.v
 }
 
 if (!payload) {
-  // Do not clear cookies after a failed silent refresh — see tryRefreshAuthCookies.
+  // Keep cookies when `ft_refresh` was present — a concurrent refresh may have won.
+  if (!Astro.cookies.get(REFRESH_TOKEN_COOKIE)?.value) {
+    clearAuthCookies(Astro.cookies, deleteOptionsList);
+  }
   return Astro.redirect(token ? authLoginPathForNext(loginNextPathFromUrl(Astro.url, '/signed-in')) : '/');
 }
 

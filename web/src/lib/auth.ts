@@ -5,7 +5,7 @@ import {
   ACCESS_TOKEN_COOKIE_MAX_AGE_SECONDS,
   SESSION_COOKIE_MAX_AGE_SECONDS,
 } from './auth-session-lifetime';
-import { refreshTokenCoalescer } from './auth-refresh-coalesce';
+import { digestRefreshTokenKey, refreshTokenCoalescer } from './auth-refresh-coalesce';
 import { sanitizeReturnToPath } from './auth-return-to';
 import { editorialHomePath, siteAccessFromMode } from './root-route';
 import {
@@ -70,11 +70,13 @@ export type AuthConfig = {
   apiAudience: string;
 };
 
+function viteEnv(): Record<string, string | undefined> {
+  return ((import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env) ?? {};
+}
+
 export function readEnv(key: string): string {
   const runtimeEnv = cfEnv as Record<string, string | undefined>;
-  const value =
-    runtimeEnv[key] ??
-    (import.meta.env as Record<string, string | undefined>)[key];
+  const value = runtimeEnv[key] ?? viteEnv()[key];
 
   if (!value) {
     throw new Error(`Missing required env var: ${key}`);
@@ -85,7 +87,7 @@ export function readEnv(key: string): string {
 
 export function readOptionalEnv(key: string): string {
   const runtimeEnv = cfEnv as Record<string, string | undefined>;
-  return runtimeEnv[key] ?? (import.meta.env as Record<string, string | undefined>)[key] ?? '';
+  return runtimeEnv[key] ?? viteEnv()[key] ?? '';
 }
 
 /** Staging (`SITE_ACCESS_MODE=locked`) — `/` is the login wall; newsroom lives at `/homepage`. */
@@ -343,9 +345,11 @@ export async function tryRefreshAuthCookies(params: {
 
   try {
     const config = getAuthConfig();
-    // Coalesce concurrent exchanges of the same rotating refresh token so a
-    // second in-isolate request does not replay a token Auth0 already rotated.
-    const refreshed = await refreshTokenCoalescer.run(refreshToken, () =>
+    // Share only an in-flight exchange. Do not reuse a settled result: a late
+    // Set-Cookie of an older rotated token can overwrite a newer session, and
+    // a cache hit can undo /auth/logout.
+    const coalesceKey = await digestRefreshTokenKey(refreshToken);
+    const refreshed = await refreshTokenCoalescer.run(coalesceKey, () =>
       exchangeRefreshTokenForTokens({ refreshToken, config }),
     );
     const payload = await verifyIdToken(refreshed.idToken, config);

@@ -4,10 +4,13 @@ import type { JWTPayload } from 'jose';
 import {
   ACCESS_TOKEN_COOKIE,
   CSRF_COOKIE,
+  REFRESH_TOKEN_COOKIE,
   SESSION_COOKIE,
   accessTokenNeedsRefresh,
   authLoginPathForNext,
+  clearAuthCookies,
   getAuthConfig,
+  getCookieDeleteOptionsForHost,
   getDisplayName,
   getRoleClaimDebug,
   loginNextPathFromUrl,
@@ -38,6 +41,18 @@ export function jsonAuthError(error: string, status: 401 | 403): Response {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8' },
   });
+}
+
+/**
+ * Clear cookies only when this request carried no `ft_refresh`. A failed refresh
+ * with a refresh cookie may be a concurrent rotation race; wiping would sign out
+ * a winner that already wrote a new session.
+ */
+function clearAuthCookiesIfNoRefresh(cookies: AstroCookies, hostname: string): void {
+  if (cookies.get(REFRESH_TOKEN_COOKIE)?.value) {
+    return;
+  }
+  clearAuthCookies(cookies, getCookieDeleteOptionsForHost(hostname));
 }
 
 export function verifyCsrfToken(cookies: AstroCookies, request: Request): Response | null {
@@ -161,8 +176,10 @@ export async function requireAdminPageSession<T extends AdminSessionBase = Admin
     return params.context.redirect('/?denied=1');
   }
 
-  // Do not clear cookies here. A concurrent refresh may already have rotated
-  // `ft_refresh` and written a new session; wiping would sign that winner out.
+  // Keep cookies when `ft_refresh` was present: a concurrent refresh may already
+  // have rotated it. Clear only when there is no refresh cookie to race with.
+  clearAuthCookiesIfNoRefresh(params.context.cookies, params.context.url.hostname);
+
   const loginPath = authLoginPathForNext(
     loginNextPathFromUrl(params.context.url, params.loginNextPath ?? '/admin'),
   );
@@ -195,6 +212,7 @@ export async function authorizeAdminApiRequest<T extends AdminSessionBase = Admi
     }
 
     // Same race as the page path: a 401 must not delete cookies another request just refreshed.
+    clearAuthCookiesIfNoRefresh(params.cookies, params.url.hostname);
     return jsonAuthError('Unauthorized', 401);
   }
 

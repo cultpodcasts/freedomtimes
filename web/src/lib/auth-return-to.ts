@@ -4,13 +4,37 @@
  */
 
 const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
+const RETURN_TO_BASE = 'https://ft.invalid';
+
+function splitPathAndSearch(value: string): { path: string; search: string } {
+  const hashIndex = value.indexOf('#');
+  const withoutHash = hashIndex === -1 ? value : value.slice(0, hashIndex);
+  const queryIndex = withoutHash.indexOf('?');
+  if (queryIndex === -1) {
+    return { path: withoutHash, search: '' };
+  }
+  return { path: withoutHash.slice(0, queryIndex), search: withoutHash.slice(queryIndex) };
+}
+
+function decodePath(path: string): string | null {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+}
+
+function isAuthLoopPath(pathname: string): boolean {
+  return pathname === '/auth' || pathname.startsWith('/auth/');
+}
 
 /**
  * Validate a post-login redirect target (`?next=`) before it round-trips through a cookie.
  * Only same-site, path-absolute URLs are allowed — this is the standard open-redirect guard
  * for OAuth `returnTo`/`next` params. Rejects protocol-relative (`//host/...`), absolute
- * (`https://...`), backslash-smuggled, control-character, and `/auth/*` paths (would
- * otherwise loop back into the login flow itself). Query strings are preserved.
+ * (`https://...`), backslash-smuggled, control-character, encoded separators, and `/auth`
+ * paths (including `/auth?…` / `/auth#…`). Dot-segments are normalised. Query strings
+ * are preserved.
  */
 export function sanitizeReturnToPath(candidate: string | null | undefined): string | null {
   if (!candidate) {
@@ -26,11 +50,33 @@ export function sanitizeReturnToPath(candidate: string | null | undefined): stri
     return null;
   }
 
-  if (trimmed === '/auth' || trimmed.startsWith('/auth/')) {
+  const { path, search } = splitPathAndSearch(trimmed);
+  const decodedPath = decodePath(path);
+  if (!decodedPath || !decodedPath.startsWith('/') || decodedPath.startsWith('//')) {
+    return null;
+  }
+  if (decodedPath.includes('\\') || decodedPath.includes('//') || CONTROL_CHARS.test(decodedPath)) {
     return null;
   }
 
-  return trimmed;
+  let resolved: URL;
+  try {
+    resolved = new URL(`${path}${search}`, RETURN_TO_BASE);
+  } catch {
+    return null;
+  }
+
+  if (resolved.origin !== RETURN_TO_BASE) {
+    return null;
+  }
+  if (!resolved.pathname.startsWith('/') || resolved.pathname.startsWith('//')) {
+    return null;
+  }
+  if (isAuthLoopPath(resolved.pathname) || isAuthLoopPath(decodedPath)) {
+    return null;
+  }
+
+  return `${resolved.pathname}${resolved.search}`;
 }
 
 /**

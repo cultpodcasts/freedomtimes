@@ -3,62 +3,52 @@
  *
  * Concurrent requests (admin HTML + `/api/admin/*`, two tabs, a retry) often present
  * the same `ft_refresh` value. Rotation invalidates that value on first use, so a
- * second Auth0 exchange can fail and — if the loser clears cookies — sign the user
- * out. Share one in-flight exchange per presented token, then reuse the successful
- * result for a short TTL so a late request in the same isolate never replays the
- * rotated token.
+ * second Auth0 exchange can fail. Share one **in-flight** exchange per presented
+ * token so overlapping callers reuse that single result.
+ *
+ * Do **not** reuse a completed exchange after it settles. A late `Set-Cookie` of
+ * an older rotated refresh token can overwrite a newer one, and a cached result
+ * can sign the browser back in after `/auth/logout`.
  *
  * Cross-isolate races still need Auth0 `refresh_token.leeway` (Terraform).
  */
 
-export const REFRESH_COALESCE_TTL_MS = 60_000;
-
-type CacheEntry<T> = {
-  value: T;
-  expiresAtMs: number;
-};
+export const REFRESH_COALESCE_MAX_INFLIGHT = 256;
 
 export type RefreshCoalescer<T> = {
-  run: (key: string, factory: () => Promise<T>, nowMs?: number) => Promise<T>;
+  run: (key: string, factory: () => Promise<T>) => Promise<T>;
   reset: () => void;
+  inflightCount: () => number;
 };
 
-export function createRefreshCoalescer<T>(ttlMs: number = REFRESH_COALESCE_TTL_MS): RefreshCoalescer<T> {
-  const inflight = new Map<string, Promise<T>>();
-  const recent = new Map<string, CacheEntry<T>>();
+/** SHA-256 hex digest so the in-flight map is not keyed by the raw refresh secret. */
+export async function digestRefreshTokenKey(refreshToken: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(refreshToken));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
-  function prune(nowMs: number): void {
-    for (const [key, entry] of recent) {
-      if (entry.expiresAtMs <= nowMs) {
-        recent.delete(key);
-      }
-    }
-  }
+export function createRefreshCoalescer<T>(
+  maxInflight: number = REFRESH_COALESCE_MAX_INFLIGHT,
+): RefreshCoalescer<T> {
+  const inflight = new Map<string, Promise<T>>();
 
   return {
-    async run(key: string, factory: () => Promise<T>, nowMs: number = Date.now()): Promise<T> {
-      prune(nowMs);
-
-      const cached = recent.get(key);
-      if (cached && cached.expiresAtMs > nowMs) {
-        return cached.value;
-      }
-
+    async run(key: string, factory: () => Promise<T>): Promise<T> {
       const existing = inflight.get(key);
       if (existing) {
         return existing;
       }
 
-      const pending = factory()
-        .then((value) => {
-          recent.set(key, { value, expiresAtMs: nowMs + ttlMs });
-          return value;
-        })
-        .finally(() => {
-          if (inflight.get(key) === pending) {
-            inflight.delete(key);
-          }
-        });
+      // Bound memory if a burst of distinct tokens arrives; skip sharing rather than fail refresh.
+      if (inflight.size >= maxInflight) {
+        return factory();
+      }
+
+      const pending = factory().finally(() => {
+        if (inflight.get(key) === pending) {
+          inflight.delete(key);
+        }
+      });
 
       inflight.set(key, pending);
       return pending;
@@ -66,7 +56,10 @@ export function createRefreshCoalescer<T>(ttlMs: number = REFRESH_COALESCE_TTL_M
 
     reset(): void {
       inflight.clear();
-      recent.clear();
+    },
+
+    inflightCount(): number {
+      return inflight.size;
     },
   };
 }

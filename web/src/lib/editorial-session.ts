@@ -108,8 +108,11 @@ export async function requireEditorialSession(
 		return refreshed;
 	}
 
-	// Keep cookies: a concurrent silent refresh may already have issued a new
-	// `ft_refresh`. Clearing here would sign that winner out.
+	// Keep cookies when `ft_refresh` was present: a concurrent silent refresh may
+	// already have issued a new token. Clear only when there is no refresh cookie.
+	if (!context.cookies.get(REFRESH_TOKEN_COOKIE)?.value) {
+		clearAuthCookies(context.cookies, deleteOptionsList);
+	}
 	return context.redirect('/');
 }
 

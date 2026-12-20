@@ -104,6 +104,7 @@ describe('auth session lifetime', () => {
 		);
 		assert.match(adminSessionSource, /return jsonAuthError\('Unauthorized', 401\);/);
 		assert.match(adminSessionSource, /loginNextPathFromUrl\(params\.context\.url/);
+		assert.match(adminSessionSource, /clearAuthCookiesIfNoRefresh/);
 	});
 
 	it('does not log JWTs or decoded payloads from /signed-in', () => {

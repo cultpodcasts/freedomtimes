@@ -1,30 +1,15 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import {
-	REFRESH_COALESCE_TTL_MS,
+	REFRESH_COALESCE_MAX_INFLIGHT,
 	createRefreshCoalescer,
+	digestRefreshTokenKey,
 } from '../src/lib/auth-refresh-coalesce.ts';
-
-const authSource = readFileSync(fileURLToPath(new URL('../src/lib/auth.ts', import.meta.url)), 'utf8');
-const adminSessionSource = readFileSync(
-	fileURLToPath(new URL('../src/lib/admin-session.ts', import.meta.url)),
-	'utf8',
-);
-const editorialSessionSource = readFileSync(
-	fileURLToPath(new URL('../src/lib/editorial-session.ts', import.meta.url)),
-	'utf8',
-);
-const signedInSource = readFileSync(
-	fileURLToPath(new URL('../src/pages/signed-in.astro', import.meta.url)),
-	'utf8',
-);
 
 describe('refresh token coalescer', () => {
 	it('runs the factory once for concurrent callers of the same refresh token', async () => {
-		const coalescer = createRefreshCoalescer<{ n: number }>(REFRESH_COALESCE_TTL_MS);
+		const coalescer = createRefreshCoalescer<{ n: number }>();
 		let calls = 0;
 		const factory = async () => {
 			calls += 1;
@@ -42,37 +27,36 @@ describe('refresh token coalescer', () => {
 		assert.deepEqual(a, { n: 1 });
 		assert.deepEqual(b, { n: 1 });
 		assert.deepEqual(c, { n: 1 });
+		assert.equal(coalescer.inflightCount(), 0);
 	});
 
-	it('reuses a successful result for the same presented token during the TTL', async () => {
-		const coalescer = createRefreshCoalescer<string>(60_000);
+	it('does not reuse a settled result after the in-flight exchange completes (A/B/C ordering)', async () => {
+		const coalescer = createRefreshCoalescer<string>();
 		let calls = 0;
 		const factory = async () => {
 			calls += 1;
 			return `token-${calls}`;
 		};
 
-		assert.equal(await coalescer.run('rt-old', factory, 1_000), 'token-1');
-		assert.equal(await coalescer.run('rt-old', factory, 1_500), 'token-1');
+		// A and B overlap on RT1 and share one exchange → RT2.
+		const [a, b] = await Promise.all([
+			coalescer.run('rt-1', factory),
+			coalescer.run('rt-1', factory),
+		]);
+		assert.equal(a, 'token-1');
+		assert.equal(b, 'token-1');
 		assert.equal(calls, 1);
-	});
 
-	it('does not reuse a cached result after the TTL or for a different token', async () => {
-		const coalescer = createRefreshCoalescer<string>(100);
-		let calls = 0;
-		const factory = async () => {
-			calls += 1;
-			return `token-${calls}`;
-		};
+		// C later presents RT2 and rotates to RT3.
+		assert.equal(await coalescer.run('rt-2', factory), 'token-2');
 
-		assert.equal(await coalescer.run('rt-old', factory, 1_000), 'token-1');
-		assert.equal(await coalescer.run('rt-old', factory, 1_200), 'token-2');
-		assert.equal(await coalescer.run('rt-other', factory, 1_200), 'token-3');
+		// A slow B must not receive a cached RT1→RT2 result after C has moved on.
+		assert.equal(await coalescer.run('rt-1', factory), 'token-3');
 		assert.equal(calls, 3);
 	});
 
 	it('does not cache a failed exchange', async () => {
-		const coalescer = createRefreshCoalescer<string>(60_000);
+		const coalescer = createRefreshCoalescer<string>();
 		let calls = 0;
 		const factory = async () => {
 			calls += 1;
@@ -86,34 +70,38 @@ describe('refresh token coalescer', () => {
 		assert.equal(await coalescer.run('rt-1', factory), 'recovered');
 		assert.equal(calls, 2);
 	});
+
+	it('does not grow the in-flight map without bound', async () => {
+		const coalescer = createRefreshCoalescer<string>(2);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const first = coalescer.run('a', async () => {
+			await gate;
+			return 'a';
+		});
+		const second = coalescer.run('b', async () => {
+			await gate;
+			return 'b';
+		});
+		assert.equal(coalescer.inflightCount(), 2);
+		const overflow = coalescer.run('c', async () => 'c');
+		assert.equal(await overflow, 'c');
+		assert.equal(coalescer.inflightCount(), 2);
+		release();
+		assert.deepEqual(await Promise.all([first, second]), ['a', 'b']);
+		assert.equal(REFRESH_COALESCE_MAX_INFLIGHT, 256);
+	});
 });
 
-describe('silent refresh wiring', () => {
-	it('coalesces Auth0 refresh exchanges in tryRefreshAuthCookies', () => {
-		assert.match(authSource, /refreshTokenCoalescer\.run\(refreshToken/);
-		assert.match(authSource, /exchangeRefreshTokenForTokens\(\{ refreshToken, config \}\)/);
-	});
-
-	it('does not wipe ft_* cookies after a failed silent refresh', () => {
-		assert.doesNotMatch(adminSessionSource, /wipeAuthCookies/);
-		assert.doesNotMatch(adminSessionSource, /clearAuthCookies/);
-		assert.match(
-			adminSessionSource,
-			/Do not clear cookies here[\s\S]*loginNextPathFromUrl/,
-		);
-		assert.match(
-			adminSessionSource,
-			/a 401 must not delete cookies another request just refreshed/,
-		);
-		assert.match(
-			editorialSessionSource,
-			/Keep cookies: a concurrent silent refresh may already have issued a new/,
-		);
-		assert.doesNotMatch(
-			editorialSessionSource,
-			/clearAuthCookies\(context\.cookies, deleteOptionsList\);\s*return context\.redirect\('\/'\);/,
-		);
-		assert.match(signedInSource, /Do not clear cookies after a failed silent refresh/);
-		assert.match(signedInSource, /clearAuthCookies\(Astro\.cookies, deleteOptionsList\);/);
+describe('refresh token digest key', () => {
+	it('hashes the secret so the map key is not the raw token', async () => {
+		const digest = await digestRefreshTokenKey('refresh-secret-value');
+		assert.equal(digest.length, 64);
+		assert.match(digest, /^[0-9a-f]+$/);
+		assert.notEqual(digest, 'refresh-secret-value');
+		assert.equal(digest, await digestRefreshTokenKey('refresh-secret-value'));
+		assert.notEqual(digest, await digestRefreshTokenKey('other-secret'));
 	});
 });
