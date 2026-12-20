@@ -471,7 +471,19 @@ Sources: `node_modules/emdash/src/database/migrations/101_verify_setup_owner_ema
 
 - `web/src/lib/content/homepage-entries.ts` mirrors the collection loader query. `loader.ts` 1.7.1 to 1.8.0 changes taxonomy hydration, staged-slug reads, and the taxonomy-pivot path. The plain collection query (deleted_at IS NULL, status, locale, ORDER BY) is unchanged, so the verified range is widened to `>=1.4.0 <1.9.0`.
 - `scripts/patch-emdash-turso-search-sql.mjs` recognises the 1.8.0 FTS SQL and no-ops; the build fails if the old ordered-aggregate SQL returns.
-- Bundle patch registry: the required publish-error patch still matches once (`message: "Failed to publish content"` is unchanged); the obsolete entries' regression needles are absent from 1.8.0 and their verified range is widened to `<1.9`. The Windows `createRequire` patch stays as a no-op (the 1.8.0 needle is still `file:///C:/emdash-registry-verification.js`, same as 1.7.1). The request-scoped libsql shim and `@astrojs/cloudflare` 14 `optimizeDeps` build fix stay.
+- Bundle patch registry: the required publish-error patch still matches once (`message: "Failed to publish content"` is unchanged); the obsolete entries' regression needles are absent from 1.8.0 and their verified range is widened to `<1.9`. The Windows `createRequire` patch was removed after EmDash 1.8.0 because the 0.37 needle no longer exists. The request-scoped libsql shim stays. The `@astrojs/cloudflare` 14 `optimizeDeps` build fix was removed after a clean `astro build` on Astro 7.5.2 + adapter 14.4.11 without it.
+
+## Held dependency test-drive (after EmDash 1.8.0)
+
+Follow-up to the 1.8.0 bump. Pins that still cannot move:
+
+- `@astrojs/cloudflare` stays `^14.4.8` (lockfile 14.4.11). Adapter 15.0.0 builds only after `cloudflare.config.ts` exists, writes `.cloudflare/output/v1/` instead of `dist/server` + `dist/client`, and `cf migrate` of `web/wrangler.jsonc` fails because Wrangler env `production` clashes with Vite's default `production` mode. Deploy, bundle patches, and Terraform still use Wrangler.
+- `@cloudflare/kumo` stays exact `2.19.0` because `@emdash-cms/cloudflare` 1.8.0 peer-pins that version (`web/scripts/test-cloudflare-bundle-patches.mts`).
+- Capacitor stays on 8.x (already 8.7.1). Capacitor 9.2.0 is released and bumps Android `minSdk` 24→26, `compileSdk` 36→37, Java 21, and the iOS deployment target 15→16.
+- TypeScript stays `^6.0.3` (latest 6.x). TypeScript 7.1.2 is released and blocked because `@astrojs/check` 0.9.12 only accepts `typescript ^5 || ^6`, and TS 7 dropped `lib/typescript.js` used by the Astro language server.
+- `emdash` / `@emdash-cms/cloudflare` stay exact 1.8.0.
+
+Moved in this follow-up: `satori` 0.64.3 → 0.67.1, `mcp-remote` 0.15.2 → 0.19.0, unused `pdf-parse` removed.
 
 ---
 ## EmDash MCP failure (AI agents)

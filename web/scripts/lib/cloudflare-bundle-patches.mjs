@@ -71,7 +71,7 @@ export const BUNDLE_PATCHES = [
 		package: 'emdash',
 		verifiedRange: { min: '1.3.1', belowMinor: '1.9' },
 		reason:
-			'No server chunk calls createRequire(import.meta.url); the only occurrence is the build-time integration (emdash/dist/astro/index.mjs), handled by scripts/patch-emdash-windows-createrequire.mjs.',
+			'No server chunk calls createRequire(import.meta.url). The EmDash 0.37 Windows createRequire needle is gone, and the former build-time patch script was removed after EmDash 1.8.0.',
 		regressionNeedle: 'createRequire(import.meta.url)',
 	},
 ];

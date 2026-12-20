@@ -35,7 +35,7 @@ There is no silent skip any more: a missing target or an unverified upgrade is a
 | `baseline-security-headers-writable-response` | obsolete | `setBaselineSecurityHeaders()` no longer exists; EmDash middleware clones the response before setting headers. (This also covers the old "return value from `setBaselineSecurityHeaders` call sites" patch.) |
 | `publish-syncdatacolumns-drift-guard` | obsolete | Publish no longer calls `syncDataColumns()`; it filters revision data with `keepKnownFields`, so dropped columns cannot cause "no such column". |
 | `worker-entry-assets-guard` | obsolete | `@astrojs/cloudflare` 14 removed the `worker-entry_` chunk; `ASSETS` is bound by `assets.binding` in `web/wrangler.jsonc` (checked by `verify-worker-placement.mjs`). |
-| `create-require-import-meta-url` | obsolete | No server chunk calls `createRequire(import.meta.url)`; the build-time occurrence is handled by `scripts/patch-emdash-windows-createrequire.mjs`. |
+| `create-require-import-meta-url` | obsolete | No server chunk calls `createRequire(import.meta.url)`. The EmDash 0.37 Windows needle is gone; the former `scripts/patch-emdash-windows-createrequire.mjs` build step was removed after EmDash 1.8.0. |
 
 The exact `reason`, `regressionNeedle` and `verifiedRange` for each entry are in the registry file.
 

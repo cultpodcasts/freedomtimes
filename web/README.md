@@ -65,7 +65,7 @@ Two wrangler configs exist — do not merge them:
 
 | File | Purpose |
 |---|---|
-| `wrangler.build.jsonc` | Used by `npm run build` via `astro.config.mjs`. No `main` field — the Astro adapter generates `dist/server/entry.mjs` at build time. |
+| `wrangler.build.jsonc` | Used by `npm run build` via `astro.config.ts`. No `main` field — the Astro adapter generates `dist/server/entry.mjs` at build time. |
 | `wrangler.jsonc` | Used by `npx wrangler deploy`. Has `main: "dist/server/entry.mjs"` and full `env` blocks for staging and production. |
 
 **Never add `main` to `wrangler.build.jsonc`.**  
