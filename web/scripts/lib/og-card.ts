@@ -354,13 +354,24 @@ export function computeCoverCrop(
 /** Width in px of `text` at `fontSizePx`, as the renderer will lay it out (one line, no padding). */
 export type TextMeasure = (text: string, fontSizePx: number) => number;
 
-/** Split a headline after `,` `:` `;` `.` `!` `?`, keeping the punctuation on the phrase. */
-export function splitHeadlinePhrases(text: string): string[] {
-	return text
-		.trim()
-		.split(/(?<=[,:;!?])\s+|(?<=\.)\s+/)
-		.map((p) => p.trim())
-		.filter(Boolean);
+/** Abbreviations whose trailing period does not end a sentence (compared lower-case, without the period). */
+const NON_BREAKING_ABBREVIATIONS = new Set([
+	'mr', 'mrs', 'ms', 'mx', 'dr', 'prof', 'rev', 'fr', 'sr', 'jr', 'st', 'mt', 'hon', 'sgt', 'capt',
+	'lt', 'col', 'gen', 'gov', 'sen', 'rep', 'pres', 'vs', 'etc', 'no', 'al',
+]);
+
+/**
+ * True when a line may preferentially end after `token`: the token ends a clause (`,` `;` `:`) or a
+ * sentence (`.` `!` `?`, optionally followed by a closing quote or bracket). A period after a single
+ * capital letter (`A.`), a dotted abbreviation (`U.S.`) or a known abbreviation (`Dr.`) is not a break.
+ */
+export function isPreferredBreakToken(token: string): boolean {
+	const core = token.replace(/["'\u2019\u201d)\]]+$/u, '');
+	if (/[,;:!?]$/.test(core)) return true;
+	if (!core.endsWith('.')) return false;
+	if (/^\p{Lu}\.$/u.test(core)) return false;
+	if (/^(?:\p{L}\.){2,}$/u.test(core)) return false;
+	return !NON_BREAKING_ABBREVIATIONS.has(core.slice(0, -1).toLowerCase());
 }
 
 /**
@@ -390,9 +401,24 @@ export function glueNumberUnits(
 	return tokens;
 }
 
+/** Above this many candidate partitions the exhaustive search falls back to plain balancing. */
+const PHRASE_SEARCH_LIMIT = 20000;
+/** A one-word line narrower than this share of the line width is treated as a tiny orphan. */
+const PHRASE_ORPHAN_WIDTH_RATIO = 0.5;
+
+function binomial(n: number, k: number): number {
+	if (k < 0 || k > n) return 0;
+	let r = 1;
+	for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i;
+	return r;
+}
+
 /**
- * Phrase-aware wrap for safe modes: fill each punctuation phrase, wrapping inside a phrase only
- * when it does not fit. Returns `null` when a single token cannot fit.
+ * Phrase-aware wrap for safe modes. Wraps the whole headline by words (never forcing a break after
+ * punctuation), using the same line count as a balanced greedy wrap, then picks the partition whose
+ * lines are most even. Breaks after `,` `;` `:` or a sentence end are preferred when they cost little
+ * evenness, and layouts with a tiny one-word line (under half the line width) are avoided when another layout exists. Initials ("A. B. Smith") and
+ * abbreviations ("Dr.") never attract a break. Returns `null` when a single token cannot fit.
  */
 export function wrapHeadlinePhrases(
 	text: string,
@@ -400,23 +426,43 @@ export function wrapHeadlinePhrases(
 	fontSizePx: number,
 	measure: TextMeasure,
 ): string[] | null {
-	const phrases = splitHeadlinePhrases(text);
-	if (phrases.length === 0) return null;
-	const lines: string[] = [];
-	for (const phrase of phrases) {
-		const words = phrase.split(/\s+/).filter(Boolean);
-		const tokens = glueNumberUnits(words, maxWidthPx, fontSizePx, measure);
-		const joined = tokens.join(' ');
-		if (measure(joined, fontSizePx) <= maxWidthPx) {
-			lines.push(joined);
-			continue;
-		}
-		const wrapped = wrapWords(tokens, maxWidthPx, fontSizePx, measure);
-		if (!wrapped) return null;
-		const balanced = balanceLines(tokens, wrapped, maxWidthPx, fontSizePx, measure);
-		lines.push(...balanced);
-	}
-	return lines;
+	const words = text.trim().split(/\s+/).filter(Boolean);
+	if (words.length === 0) return null;
+	const tokens = glueNumberUnits(words, maxWidthPx, fontSizePx, measure);
+	const greedy = wrapWords(tokens, maxWidthPx, fontSizePx, measure);
+	if (!greedy) return null;
+	if (greedy.length < 2) return greedy;
+	const balanced = balanceLines(tokens, greedy, maxWidthPx, fontSizePx, measure);
+	const lineCount = balanced.length;
+	if (binomial(tokens.length - 1, lineCount - 1) > PHRASE_SEARCH_LIMIT) return balanced;
+
+	const lastTokenOf = (line: string) => line.split(' ').at(-1) ?? '';
+	const candidates = splitWordsIntoLines(tokens, lineCount)
+		.filter((lines) => lines.every((line) => measure(line, fontSizePx) <= maxWidthPx))
+		.map((lines) => {
+			const raggedness = lines.reduce((sum, line) => sum + ((maxWidthPx - measure(line, fontSizePx)) / maxWidthPx) ** 2, 0);
+			const internalBreaks = lines.slice(0, -1).map(lastTokenOf);
+			// Reward each preferred break; breaking straight after an initial is mildly discouraged.
+			const phraseBonus = internalBreaks.reduce(
+				(sum, t) => sum + (isPreferredBreakToken(t) ? 0.35 : /^\p{Lu}\.$/u.test(t) ? -0.5 : 0),
+				0,
+			);
+			// A one-word line counts as an orphan only when it is tiny (under half the line width), such as
+			// "victims:", "No!" or "A.". A long single word that fills most of the line is fine.
+			const orphans = lines.filter(
+				(line) => lineWordCount(line) === 1 && measure(line, fontSizePx) < PHRASE_ORPHAN_WIDTH_RATIO * maxWidthPx,
+			).length;
+			return { lines, raggedness, phraseBonus, orphans };
+		});
+	if (candidates.length === 0) return balanced;
+	const noOrphans = candidates.filter((c) => c.orphans === 0);
+	const pool = noOrphans.length > 0 ? noOrphans : candidates;
+	pool.sort(
+		(a, b) => a.orphans - b.orphans
+			|| (a.raggedness - a.phraseBonus) - (b.raggedness - b.phraseBonus)
+			|| a.raggedness - b.raggedness,
+	);
+	return pool[0]!.lines;
 }
 
 /**
@@ -653,32 +699,17 @@ export type LayoutCardInput = {
 	area?: SafeAreaOptions;
 	/** Override the default max headline size (the square card uses a larger default). */
 	maxFontPx?: number;
-	minFontPx?: number;
-	maxLines?: number;
-	preferFewerLines?: boolean;
-	phraseAware?: boolean;
-	footerOneLine?: boolean;
 };
 
 /** Full text layout: footer first (it is small), then the headline gets the remaining height. */
 export function layoutCard(input: LayoutCardInput): CardLayout {
 	const area = computeSafeArea(input.area);
-	const footer = fitFooter(
-		input.footerSegments,
-		input.footerSeparator,
-		input.measureFooter,
-		area.textRegion.width,
-		input.footerOneLine ? { oneLineOnly: true } : {}, // pragma: allowlist secret
-	);
+	const footer = fitFooter(input.footerSegments, input.footerSeparator, input.measureFooter, area.textRegion.width);
 	const availableHeight = area.anchorBottom - area.textRegion.top;
 	const headline = fitHeadline(input.headline, input.measureHeadline, {
 		maxWidthPx: area.textRegion.width,
 		maxHeightPx: availableHeight - footer.blockHeightPx - FOOTER_TOP_GAP_PX,
 		...(input.maxFontPx !== undefined ? { maxFontPx: input.maxFontPx } : {}),
-		...(input.minFontPx !== undefined ? { minFontPx: input.minFontPx } : {}),
-		...(input.maxLines !== undefined ? { maxLines: input.maxLines } : {}),
-		...(input.preferFewerLines !== undefined ? { preferFewerLines: input.preferFewerLines } : {}),
-		...(input.phraseAware !== undefined ? { phraseAware: input.phraseAware } : {}),
 	});
 	const stackHeightPx = headline.blockHeightPx + FOOTER_TOP_GAP_PX + footer.blockHeightPx;
 	return { area, headline, footer, stackHeightPx, stackTopPx: area.anchorBottom - stackHeightPx };
@@ -701,32 +732,25 @@ export function fitHeadlineForSafeMode(
 	spec: SafeModeSpec,
 	box: { maxWidthPx: number; maxHeightPx: number },
 ): HeadlineFit {
-	const attempts: FitHeadlineOptions[] = [
-		{
+	const attempts: FitHeadlineOptions[] = [];
+	const seen = new Set<string>();
+	for (const [minFontPx, maxLines] of [
+		[spec.preferredMinFontPx, spec.targetLines],
+		[spec.preferredMinFontPx, spec.maxLines],
+		[spec.minFontPx, spec.maxLines],
+	] as const) {
+		const key = `${minFontPx}/${maxLines}`;
+		if (seen.has(key)) continue; // safe-large: targetLines === maxLines, so the first two attempts coincide
+		seen.add(key);
+		attempts.push({
 			...box,
 			maxFontPx: spec.maxFontPx,
-			minFontPx: spec.preferredMinFontPx,
-			maxLines: spec.targetLines,
+			minFontPx,
+			maxLines,
 			preferFewerLines: spec.preferFewerLines,
 			phraseAware: true, // pragma: allowlist secret
-		},
-		{
-			...box,
-			maxFontPx: spec.maxFontPx,
-			minFontPx: spec.preferredMinFontPx,
-			maxLines: spec.maxLines,
-			preferFewerLines: spec.preferFewerLines,
-			phraseAware: true, // pragma: allowlist secret
-		},
-		{
-			...box,
-			maxFontPx: spec.maxFontPx,
-			minFontPx: spec.minFontPx,
-			maxLines: spec.maxLines,
-			preferFewerLines: spec.preferFewerLines,
-			phraseAware: true, // pragma: allowlist secret
-		},
-	];
+		});
+	}
 	let lastError: unknown;
 	for (const attempt of attempts) {
 		try {
@@ -740,7 +764,7 @@ export function fitHeadlineForSafeMode(
 
 /** Layout for `safe-compact` or `safe-large` on the wide card. */
 export function layoutSafeCard(
-	input: Omit<LayoutCardInput, 'footerSeparator' | 'maxFontPx' | 'minFontPx' | 'maxLines' | 'preferFewerLines' | 'phraseAware' | 'footerOneLine'> & {
+	input: Omit<LayoutCardInput, 'footerSeparator' | 'maxFontPx'> & {
 		mode: SafeLayoutMode;
 	},
 ): CardLayout {
@@ -758,8 +782,11 @@ export function layoutSafeCard(
 		maxWidthPx: area.textRegion.width,
 		maxHeightPx: availableHeight - footer.blockHeightPx - FOOTER_TOP_GAP_PX,
 	});
-	if (headline.lines.some((line) => /(?:\.\.\.|…)/.test(line))) {
-		throw new OgCardLayoutError('Safe-mode headlines must not truncate with an ellipsis');
+	// Safe modes never add an ellipsis (an unfittable headline throws above), so only check that no word
+	// was dropped or changed. A title that itself contains "..." or "…" is legitimate.
+	const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).join(' ');
+	if (words(headline.lines.join(' ')) !== words(input.headline)) {
+		throw new OgCardLayoutError('Safe-mode headline layout dropped or changed words');
 	}
 	const stackHeightPx = headline.blockHeightPx + FOOTER_TOP_GAP_PX + footer.blockHeightPx;
 	return { area, headline, footer, stackHeightPx, stackTopPx: area.anchorBottom - stackHeightPx };

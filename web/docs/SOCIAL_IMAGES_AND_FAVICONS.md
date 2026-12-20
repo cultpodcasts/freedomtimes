@@ -69,7 +69,7 @@ Until the field exists, the generator still renders and uploads both PNGs, write
 
 The **default** wide card uses the **classic full-width text layout** from `main` (`wrapTitle` + `buildClassicTextStack`). Switch the wide card with `--mode` (or env `SOCIAL_CARD_MODE`) when you want the headline and footer to survive Reddit's centred 1:1 crop. The square card always uses its own independent wrap.
 
-`--list-modes` on `generate-social-images.ts` or `render-social-card-preview.ts` prints the catalogue. Default mode: **`classic`**.
+`--list-modes` on `generate-social-images.ts` or `render-social-card-preview.ts` prints the catalogue. Default mode: **`classic`**. `--help` on either script prints its full usage plus the catalogue. `--preview-crop` writes the centred 1:1 crop (`<name>-social-crop.png`) on `render-social-card-preview.ts`, and `.release/<slug>-social-crop.png` on `generate-social-images.ts` together with `--render-only` (without `--render-only` the generator rejects it). The crop is the `--safe-size` square (default 675×675). When the square card cannot fit the headline, `render-social-card-preview.ts` still writes the wide card and crop but exits 1, as before; `--allow-square-skip` makes it exit 0.
 
 | Mode | Wide 16:9 layout | Use when |
 |---|---|---|

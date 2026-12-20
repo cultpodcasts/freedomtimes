@@ -10,13 +10,18 @@
  *     --out-dir .release --name my-card
  *
  * Writes `<out-dir>/<name>-social.png` (wide) and `<out-dir>/<name>-social-square.png` (square).
- * `--preview-crop` also writes `<out-dir>/<name>-social-crop.png` (centred 1:1 of the wide card).
+ * `--preview-crop` also writes `<out-dir>/<name>-social-crop.png` (centred 1:1 of the wide card, the
+ * `--safe-size` square, default 675x675).
+ *
+ * Exit status: if the square card cannot fit the headline (`OgCardLayoutError`) the wide card and crop
+ * are still written, the JSON summary marks the square as skipped, and the script exits 1, as on main.
+ * Pass `--allow-square-skip` to exit 0 in that case (for example while previewing wide safe modes).
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { SITE_DISPLAY_NAME } from '../src/lib/site-brand';
-import { OgCardLayoutError, cardLayoutModesHelp } from './lib/og-card.ts';
+import { OgCardLayoutError, cardLayoutModesHelp, computeSafeArea } from './lib/og-card.ts';
 import { cropWideCardCentreSquare, loadCardFonts, renderSocialCard, type RenderedCard } from './lib/og-card-render.ts';
 import { cardOptionsFromArgs, formatCardDate, normalizeCardText, readFlagValue, wantsHelp } from './lib/og-card-cli.ts';
 
@@ -35,7 +40,7 @@ function summarise(label: string, rendered: RenderedCard, file: string) {
 
 function previewUsage(): string {
 	return [
-		'Usage: tsx scripts/render-social-card-preview.ts --title "<headline>" [--date YYYY-MM-DD] [--bg-file <path>] [--focal x,y] [--mode classic|safe-compact|safe-large] [--preview-crop] [--out-dir <dir>] [--name <name>]',
+		'Usage: tsx scripts/render-social-card-preview.ts --title "<headline>" [--date YYYY-MM-DD] [--bg-file <path>] [--focal x,y] [--mode classic|safe-compact|safe-large] [--preview-crop] [--allow-square-skip] [--out-dir <dir>] [--name <name>]',
 		'       tsx scripts/render-social-card-preview.ts --list-modes',
 		cardLayoutModesHelp(),
 	].join('\n');
@@ -83,7 +88,12 @@ async function main() {
 	} catch (e) {
 		if (!(e instanceof OgCardLayoutError)) throw e;
 		squareError = e.message;
+		const allowed = argv.includes('--allow-square-skip'); // pragma: allowlist secret
 		console.error(`Square card skipped: ${e.message}`);
+		if (!allowed) {
+			console.error('Exiting 1 because the square card failed (pass --allow-square-skip to exit 0).');
+			process.exitCode = 1;
+		}
 	}
 	await fs.mkdir(outDir, { recursive: true });
 	const widePath = path.join(outDir, `${name}-social.png`);
@@ -103,7 +113,8 @@ async function main() {
 		const cropPng = await cropWideCardCentreSquare(wide.png, opts.area);
 		const cropPath = path.join(outDir, `${name}-social-crop.png`);
 		await fs.writeFile(cropPath, cropPng);
-		summary.crop = { label: 'centre-crop', file: cropPath, size: '675x675' };
+		const cropSafe = computeSafeArea(opts.area).safe;
+		summary.crop = { label: 'centre-crop', file: cropPath, size: `${cropSafe.width}x${cropSafe.height}` };
 	}
 	console.log(JSON.stringify(summary, null, 2));
 }

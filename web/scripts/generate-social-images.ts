@@ -6,6 +6,7 @@ import { SITE_DISPLAY_NAME } from '../src/lib/site-brand';
 import {
 	OgCardLayoutError,
 	cardLayoutModesHelp,
+	computeSafeArea,
 	parseFocalPoint,
 	type CardFormat,
 	type CardLayoutMode,
@@ -13,6 +14,7 @@ import {
 	type SafeAreaOptions,
 } from './lib/og-card.ts';
 import {
+	cropWideCardCentreSquare,
 	loadCardFonts,
 	renderSocialCard,
 	type CardFonts,
@@ -139,6 +141,8 @@ type GenerateSlugOptions = {
 	area?: SafeAreaOptions;
 	/** Wide-card layout mode. Default `classic`. */
 	mode?: CardLayoutMode;
+	/** `--preview-crop` with `--render-only`: also write `.release/<slug>-social-crop.png`. */
+	previewCrop?: boolean;
 	/** Render the card + square preview into `.release` only: no upload, no PUT, no publish. */
 	renderOnly?: boolean;
 };
@@ -904,6 +908,12 @@ async function generateSocialImageForSlug(
 
 	const outPath = await writeOptimized(wide.png, `${slug}-social.png`);
 	const squarePath = await writeOptimized(square.png, `${slug}-social-square.png`);
+	if (options.previewCrop && options.renderOnly) {
+		const cropPath = path.join(process.cwd(), '.release', `${slug}-social-crop.png`);
+		await fs.writeFile(cropPath, await cropWideCardCentreSquare(wide.png, options.area));
+		const cropSafe = computeSafeArea(options.area).safe;
+		console.log(`Saved centre crop (${cropSafe.width}x${cropSafe.height}) to ${cropPath}`);
+	}
 	if (options.renderOnly) {
 		console.log('--render-only: skipping upload, PUT and publish.');
 		return;
@@ -1057,6 +1067,33 @@ function parseCliArgs(argv: string[]): {
 	};
 }
 
+/** Usage lines shared by `--help` and the no-slug error. */
+function generatorUsageLines(): string[] {
+	const lines: string[] = [];
+	lines.push('Usage: tsx scripts/generate-social-images.ts <slug>');
+	lines.push('       tsx scripts/generate-social-images.ts --all   # draft + published posts');
+	lines.push('       tsx scripts/generate-social-images.ts --all --published-only');
+	lines.push('       tsx scripts/generate-social-images.ts --all --no-publish   # skip content_publish');
+	lines.push(
+	'       tsx scripts/generate-social-images.ts --all --drop-social-image-field   # remove Social Image field + regenerate + orphan cleanup',
+	);
+	lines.push('       tsx scripts/generate-social-images.ts --all --no-cleanup-media   # skip deleting orphan *-social.png');
+	lines.push(
+	'       tsx scripts/generate-social-images.ts <slug> --render-only [--mode classic|safe-compact|safe-large] [--card-title "<short headline>"] [--focal 0.5,0.3] [--safe-size 675] [--safe-margin 0.06] [--scrim 0.3]   # wide + square cards in .release, no upload',
+	);
+	lines.push(
+	'       tsx scripts/generate-social-images.ts --list-modes   # classic (default), safe-compact, safe-large',
+	);
+	lines.push(
+	'       tsx scripts/generate-social-images.ts --repair-seo-image-shape --all   # fix admin OG field (no PNG regen)',
+	);
+	lines.push(
+	'       tsx scripts/generate-social-images.ts --repair-seo-image-shape --all --force   # re-fetch media + rewrite every post',
+	);
+
+	return lines;
+}
+
 async function main() {
 	const {
 		slug,
@@ -1075,12 +1112,17 @@ async function main() {
 		console.log(cardLayoutModesHelp());
 		return;
 	}
+	const cardOpts = cardOptionsFromArgs(argv);
 	if (wantsHelp(argv)) {
+		for (const line of generatorUsageLines()) console.log(line);
 		console.log(cardLayoutModesHelp());
-		console.log('Pass --mode classic|safe-compact|safe-large on generate-social-images.ts or render-social-card-preview.ts.');
+		console.log('--preview-crop writes .release/<slug>-social-crop.png and needs --render-only.');
 		return;
 	}
-	const cardOpts = cardOptionsFromArgs(argv);
+	if (cardOpts.previewCrop && !renderOnly) {
+		console.error('--preview-crop only works with --render-only (it writes a local .release/<slug>-social-crop.png and never uploads).');
+		process.exit(1);
+	}
 	const genOpts: GenerateSlugOptions = {
 		noPublish,
 		omitSocialImageClear: dropSocialImageField,
@@ -1091,6 +1133,7 @@ async function main() {
 		scrimOpacity: cardOpts.scrimOpacity,
 		area: cardOpts.area,
 		mode: cardOpts.mode,
+		previewCrop: cardOpts.previewCrop,
 	};
 
 	const { apiUrl, token } = await resolveApiAndToken();
@@ -1160,27 +1203,9 @@ async function main() {
 		return;
 	}
 
+
 	if (!slug && !all) {
-		console.error('Usage: tsx scripts/generate-social-images.ts <slug>');
-		console.error('       tsx scripts/generate-social-images.ts --all   # draft + published posts');
-		console.error('       tsx scripts/generate-social-images.ts --all --published-only');
-		console.error('       tsx scripts/generate-social-images.ts --all --no-publish   # skip content_publish');
-		console.error(
-			'       tsx scripts/generate-social-images.ts --all --drop-social-image-field   # remove Social Image field + regenerate + orphan cleanup',
-		);
-		console.error('       tsx scripts/generate-social-images.ts --all --no-cleanup-media   # skip deleting orphan *-social.png');
-		console.error(
-			'       tsx scripts/generate-social-images.ts <slug> --render-only [--mode classic|safe-compact|safe-large] [--card-title "<short headline>"] [--focal 0.5,0.3] [--safe-size 675] [--safe-margin 0.06] [--scrim 0.3]   # wide + square cards in .release, no upload',
-		);
-		console.error(
-			'       tsx scripts/generate-social-images.ts --list-modes   # classic (default), safe-compact, safe-large',
-		);
-		console.error(
-			'       tsx scripts/generate-social-images.ts --repair-seo-image-shape --all   # fix admin OG field (no PNG regen)',
-		);
-		console.error(
-			'       tsx scripts/generate-social-images.ts --repair-seo-image-shape --all --force   # re-fetch media + rewrite every post',
-		);
+		for (const line of generatorUsageLines()) console.error(line);
 		process.exit(1);
 	}
 
