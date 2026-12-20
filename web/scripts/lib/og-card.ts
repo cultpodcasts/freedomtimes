@@ -488,7 +488,7 @@ export type FitHeadlineOptions = {
 	/** Width of the text region (px); panel padding is subtracted here. */
 	maxWidthPx: number;
 	/**
-	 * When true (default), a slightly smaller size is accepted if it saves a line. */ // pragma: allowlist secret
+	 * When true (default), a slightly smaller size is accepted if it saves a line. // pragma: allowlist secret
 	 * Safe-large sets this false so the largest fitting type wins even with more lines. // pragma: allowlist secret
 	 */
 	preferFewerLines?: boolean;
