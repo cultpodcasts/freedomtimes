@@ -58,8 +58,16 @@ describe('author page (#221)', () => {
 
 	it('the author page states the pseudonym is used for survivor safety', () => {
 		const page = read('../src/pages/authors/[slug].astro');
-		assert.match(page, /pseudonym, used for survivor safety/);
+		const view = read('../src/components/AuthorPageView.astro');
+		assert.match(view, /pseudonym, used for survivor safety/);
 		assert.match(page, /requireEditorialSession/, 'locked staging requires a session');
+		assert.match(page, /<NotFoundView \/>/, 'unknown author slugs use the standard 404');
+	});
+
+	it('Terms & Conditions is not linked from the footer (owner decision, #221)', () => {
+		const footer = read('../src/components/Footer.astro');
+		assert.doesNotMatch(footer, /terms-conditions/);
+		assert.match(footer, /href="\/editorial-standards"/);
 	});
 });
 
@@ -122,6 +130,27 @@ describe('visible publish date and time (#221)', () => {
 		assert.equal(formatArticleDateTime('2026-05-10'), '10 May 2026');
 		assert.equal(formatArticleTime('2026-05-10'), null);
 		assert.equal(articleDateTimeAttr('2026-05-10'), '2026-05-10');
+	});
+
+	it('exact midnight UTC is date-only: no made-up 01:00 in BST (#221 review)', () => {
+		for (const v of [
+			'2026-04-30T00:00:00.000Z',
+			'2026-04-30T00:00:00Z',
+			'2026-04-30T00:00:00+00:00',
+			'2026-04-30T01:00:00+01:00',
+			'2026-04-30 00:00:00',
+			'2026-12-20T00:00:00.000Z',
+		]) {
+			assert.equal(formatArticleTime(v), null, v);
+			assert.equal(articleDateTimeAttr(v), v.slice(0, 10), v);
+		}
+		assert.equal(formatArticleDateTime('2026-04-30T00:00:00.000Z'), '30 Apr 2026');
+		assert.equal(formatArticleDateTime('2026-12-20T00:00:00.000Z'), '20 Dec 2026');
+		assert.equal(formatArticleDate('2026-04-30 00:00:00'), '30 Apr 2026');
+		// One second past midnight UTC is a real time.
+		assert.equal(formatArticleDateTime('2026-04-30T00:00:01.000Z'), '30 Apr 2026, 01:00');
+		// A midnight in another zone that is not midnight UTC keeps its time.
+		assert.equal(formatArticleTime('2026-04-30T00:00:00+01:00'), '00:00');
 	});
 
 	it('datetime attribute is ISO 8601 UTC; unparseable values pass through', () => {

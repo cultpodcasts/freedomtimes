@@ -6,6 +6,9 @@
  * - `/` (newsroom; lastmod = newest update over published posts, the set the homepage lists,
  *   noindex posts included)
  * - `/about-us`, `/contact-us`, `/privacy-policy` (the `pages` entries in SITEMAP_PAGE_SLUGS)
+ * - `/editorial-standards` (code-backed, #221)
+ * - `/authors/he-who-shant-be-named` (code-backed, #221; only while there is at least one
+ *   indexable published post)
  * - each `/subjects/<slug>` that has at least one indexable published post (lastmod =
  *   newest update among the posts listed on that subject page). `/search` is not listed.
  *
@@ -25,7 +28,7 @@ import { AUTHOR_PATH } from './authors';
 export const SITE_SITEMAP_PATH = '/sitemap-site-pages.xml';
 
 /** `pages` entries listed at `/<slug>`. Other page slugs (e.g. staging's `homepage`) are never listed. */
-export const SITEMAP_PAGE_SLUGS = ['about-us', 'contact-us', 'privacy-policy', 'terms-conditions'] as const;
+export const SITEMAP_PAGE_SLUGS = ['about-us', 'contact-us', 'privacy-policy'] as const;
 
 export const HOME_PATH = '/';
 
@@ -96,7 +99,10 @@ function url(origin: string, path: string, lastmod: string | null): SiteSitemapU
 	return lastmod ? { loc, lastmod } : { loc };
 }
 
-/** Sitemap URLs, in a stable order: `/`, pages (SITEMAP_PAGE_SLUGS order), then `/subjects/<slug>`. */
+/**
+ * Sitemap URLs, in a stable order: `/`, pages (SITEMAP_PAGE_SLUGS order), `/editorial-standards`,
+ * `/authors/he-who-shant-be-named` (when `hasAuthorPosts` is not false), then `/subjects/<slug>`.
+ */
 export function buildSiteSitemapUrls(originInput: string, input: SiteSitemapInput): SiteSitemapUrl[] {
 	const origin = originInput.replace(/\/+$/, '');
 	const urls: SiteSitemapUrl[] = [url(origin, HOME_PATH, toW3CDate(input.postsUpdatedAt))];

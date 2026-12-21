@@ -21,10 +21,9 @@ function iso(value: unknown): string | null {
 	return Number.isNaN(t) ? null : new Date(t).toISOString();
 }
 
-export async function loadAuthorPosts(): Promise<AuthorPost[]> {
-	const db = await getDb();
-	const result = await sql<Record<string, unknown>>`
-		SELECT c.slug, c.title, c.published_at
+/** FROM/JOIN/WHERE shared by the author post list and the sitemap's existence check. */
+function authorPostsFrom() {
+	return sql`
 		FROM ${sql.ref('ec_posts')} AS c
 		LEFT JOIN ${sql.ref('_emdash_seo')} AS s
 			ON ${sql.ref('s.collection')} = ${'posts'}
@@ -34,6 +33,27 @@ export async function loadAuthorPosts(): Promise<AuthorPost[]> {
 		AND ${sql.ref('c.slug')} IS NOT NULL
 		AND TRIM(${sql.ref('c.slug')}) <> ''
 		AND (${sql.ref('s.seo_no_index')} IS NULL OR ${sql.ref('s.seo_no_index')} = 0)
+		AND ${sql.ref('c.title')} IS NOT NULL
+		AND TRIM(${sql.ref('c.title')}) <> ''`;
+}
+
+/**
+ * True when at least one post the author page would list exists. Used by
+ * `/sitemap-site-pages.xml` so it does not load every author post just to decide whether to
+ * list the author page. Same filter as `loadAuthorPosts()`, including a non-empty title, so
+ * the sitemap never lists an author page that would say "No published articles yet".
+ */
+export async function hasAuthorPosts(): Promise<boolean> {
+	const db = await getDb();
+	const result = await sql<{ one: number }>`SELECT 1 AS one ${authorPostsFrom()} LIMIT 1`.execute(db);
+	return result.rows.length > 0;
+}
+
+export async function loadAuthorPosts(): Promise<AuthorPost[]> {
+	const db = await getDb();
+	const result = await sql<Record<string, unknown>>`
+		SELECT c.slug, c.title, c.published_at
+		${authorPostsFrom()}
 		ORDER BY ${sql.ref('c.published_at')} DESC, ${sql.ref('c.updated_at')} DESC, ${sql.ref('c.id')} DESC
 	`.execute(db);
 	const posts: AuthorPost[] = [];

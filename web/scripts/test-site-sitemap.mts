@@ -26,22 +26,23 @@ const FULL: SiteSitemapInput = {
 };
 
 describe('site sitemap (#34): / and reader pages', () => {
-	it('lists / and the four reader pages with canonical production URLs', () => {
+	it('lists / and the three reader pages with canonical production URLs', () => {
 		const urls = buildSiteSitemapUrls(ORIGIN, FULL);
 		assert.deepEqual(urls, [
 			{ loc: 'https://freedomtimes.news/', lastmod: '2026-10-27T19:43:17.473Z' },
 			{ loc: 'https://freedomtimes.news/about-us', lastmod: '2026-08-01T09:00:00.000Z' },
 			{ loc: 'https://freedomtimes.news/contact-us', lastmod: '2026-08-02T09:00:00.000Z' },
 			{ loc: 'https://freedomtimes.news/privacy-policy', lastmod: '2026-09-01T10:00:00.000Z' },
-			{ loc: 'https://freedomtimes.news/terms-conditions', lastmod: '2026-09-02T10:00:00.000Z' },
 			{ loc: 'https://freedomtimes.news/editorial-standards' },
 			{ loc: 'https://freedomtimes.news/authors/he-who-shant-be-named' },
 		]);
 	});
 
 	it('never lists pages outside SITEMAP_PAGE_SLUGS (staging-only /homepage, unknown pages)', () => {
-		assert.deepEqual([...SITEMAP_PAGE_SLUGS], ['about-us', 'contact-us', 'privacy-policy', 'terms-conditions']);
+		assert.deepEqual([...SITEMAP_PAGE_SLUGS], ['about-us', 'contact-us', 'privacy-policy']);
 		const locs = buildSiteSitemapUrls(ORIGIN, FULL).map((u) => u.loc);
+		// Owner decision (#221): /terms-conditions is not surfaced in the sitemap (or the footer).
+		assert.ok(!locs.some((loc) => loc.includes('/terms-conditions')), 'terms-conditions is not listed');
 		assert.ok(!locs.some((loc) => /\/homepage$/.test(loc)));
 		assert.ok(!locs.some((loc) => loc.includes('/posts/')), 'pages are listed at /<slug>, never /posts/<slug> (a 301)');
 	});
