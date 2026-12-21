@@ -1,10 +1,16 @@
 ---
 import SubjectList from './SubjectList.astro';
+import {
+	articleDateTimeAttr,
+	displayedArticleStamp,
+	formatArticleDateTime,
+} from '../../lib/article-dates';
 
 const {
 	title,
 	issueDate,
 	primaryByline,
+	primaryBylineHref = null,
 	publishedAt,
 	updatedAt,
 	isPreview = false,
@@ -13,25 +19,19 @@ const {
 	title: string;
 	issueDate: string | null;
 	primaryByline: string | null;
+	/** Author page for the byline (#221); the byline is plain text when null. */
+	primaryBylineHref?: string | null;
 	publishedAt: string | null;
 	updatedAt: string | null;
 	isPreview?: boolean;
 	subjects: string[];
 };
 
-function formatShortDate(value: string): string {
-	const parsed = new Date(value);
-	if (Number.isNaN(parsed.getTime())) {
-		return value;
-	}
-	return parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-}
-
-/** Show Updated only when the displayed date differs from Published. */
+/** Show Updated only when the displayed date and time differ from Published. */
 function shouldShowUpdatedDate(publishedAt: string | null, updatedAt: string | null): boolean {
 	if (!updatedAt) return false;
 	if (!publishedAt) return true;
-	return formatShortDate(updatedAt) !== formatShortDate(publishedAt);
+	return displayedArticleStamp(updatedAt) !== displayedArticleStamp(publishedAt);
 }
 
 const showUpdatedDate = shouldShowUpdatedDate(publishedAt, updatedAt);
@@ -42,9 +42,11 @@ const showUpdatedDate = shouldShowUpdatedDate(publishedAt, updatedAt);
 	{issueDate && <p class="issue-date">Issue date {new Date(issueDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</p>}
 
 	<div class="article-meta">
-		{primaryByline && <p>By {primaryByline}</p>}
-		{publishedAt && <p>Published {formatShortDate(publishedAt)}</p>}
-		{showUpdatedDate && updatedAt && <p>Updated {formatShortDate(updatedAt)}</p>}
+		{primaryByline && (
+			<p>By {primaryBylineHref ? <a href={primaryBylineHref} rel="author">{primaryByline}</a> : primaryByline}</p>
+		)}
+		{publishedAt && <p>Published <time datetime={articleDateTimeAttr(publishedAt)}>{formatArticleDateTime(publishedAt)}</time></p>}
+		{showUpdatedDate && updatedAt && <p>Updated <time datetime={articleDateTimeAttr(updatedAt)}>{formatArticleDateTime(updatedAt)}</time></p>}
 		{isPreview && <p class="preview">Preview mode</p>}
 	</div>
 	<SubjectList subjects={subjects} />

@@ -21,22 +21,26 @@ const FULL: SiteSitemapInput = {
 		{ slug: 'about-us', updatedAt: '2026-08-01T09:00:00.000Z' },
 		{ slug: 'contact-us', updatedAt: '2026-08-02T09:00:00.000Z', seoCanonical: '' },
 		{ slug: 'homepage', updatedAt: '2026-10-01T00:00:00.000Z' },
+		{ slug: 'terms-conditions', updatedAt: '2026-09-02T10:00:00.000Z' },
 	],
 };
 
 describe('site sitemap (#34): / and reader pages', () => {
-	it('lists / and the three reader pages with canonical production URLs', () => {
+	it('lists / and the four reader pages with canonical production URLs', () => {
 		const urls = buildSiteSitemapUrls(ORIGIN, FULL);
 		assert.deepEqual(urls, [
 			{ loc: 'https://freedomtimes.news/', lastmod: '2026-10-27T19:43:17.473Z' },
 			{ loc: 'https://freedomtimes.news/about-us', lastmod: '2026-08-01T09:00:00.000Z' },
 			{ loc: 'https://freedomtimes.news/contact-us', lastmod: '2026-08-02T09:00:00.000Z' },
 			{ loc: 'https://freedomtimes.news/privacy-policy', lastmod: '2026-09-01T10:00:00.000Z' },
+			{ loc: 'https://freedomtimes.news/terms-conditions', lastmod: '2026-09-02T10:00:00.000Z' },
+			{ loc: 'https://freedomtimes.news/editorial-standards' },
+			{ loc: 'https://freedomtimes.news/authors/he-who-shant-be-named' },
 		]);
 	});
 
 	it('never lists pages outside SITEMAP_PAGE_SLUGS (staging-only /homepage, unknown pages)', () => {
-		assert.deepEqual([...SITEMAP_PAGE_SLUGS], ['about-us', 'contact-us', 'privacy-policy']);
+		assert.deepEqual([...SITEMAP_PAGE_SLUGS], ['about-us', 'contact-us', 'privacy-policy', 'terms-conditions']);
 		const locs = buildSiteSitemapUrls(ORIGIN, FULL).map((u) => u.loc);
 		assert.ok(!locs.some((loc) => /\/homepage$/.test(loc)));
 		assert.ok(!locs.some((loc) => loc.includes('/posts/')), 'pages are listed at /<slug>, never /posts/<slug> (a 301)');
@@ -44,7 +48,12 @@ describe('site sitemap (#34): / and reader pages', () => {
 
 	it('leaves out pages the database did not return (drafts, unpublished, deleted, noindex)', () => {
 		const urls = buildSiteSitemapUrls(ORIGIN, { postsUpdatedAt: null, pages: [{ slug: 'about-us', updatedAt: null }] });
-		assert.deepEqual(urls, [{ loc: 'https://freedomtimes.news/' }, { loc: 'https://freedomtimes.news/about-us' }]);
+		assert.deepEqual(urls, [
+			{ loc: 'https://freedomtimes.news/' },
+			{ loc: 'https://freedomtimes.news/about-us' },
+			{ loc: 'https://freedomtimes.news/editorial-standards' },
+			{ loc: 'https://freedomtimes.news/authors/he-who-shant-be-named' },
+		]);
 	});
 
 	it('leaves out rows whose SEO canonical points at another URL; keeps self-canonical overrides', () => {
@@ -58,12 +67,19 @@ describe('site sitemap (#34): / and reader pages', () => {
 		assert.deepEqual(urls.map((u) => u.loc), [
 			'https://freedomtimes.news/',
 			'https://freedomtimes.news/contact-us',
+			'https://freedomtimes.news/editorial-standards',
+			'https://freedomtimes.news/authors/he-who-shant-be-named',
 		]);
 	});
 
 	it('uses the request origin without trailing slash duplication', () => {
 		const urls = buildSiteSitemapUrls('https://freedomtimes.news/', { postsUpdatedAt: null, pages: [{ slug: 'about-us', updatedAt: null }] });
-		assert.deepEqual(urls.map((u) => u.loc), ['https://freedomtimes.news/', 'https://freedomtimes.news/about-us']);
+		assert.deepEqual(urls.map((u) => u.loc), [
+			'https://freedomtimes.news/',
+			'https://freedomtimes.news/about-us',
+			'https://freedomtimes.news/editorial-standards',
+			'https://freedomtimes.news/authors/he-who-shant-be-named',
+		]);
 	});
 
 	it('normalises lastmod to W3C Datetime like EmDash (space form is UTC; junk is dropped)', () => {
@@ -146,5 +162,20 @@ describe('middleware wiring (production only; staging unchanged)', () => {
 		assert.doesNotMatch(published, /seo_no_index/, 'the homepage lists noindex posts too');
 		const homepage = readFileSync(new URL('../src/lib/content/homepage-entries.ts', import.meta.url), 'utf8');
 		assert.match(homepage, /WHERE deleted_at IS NULL AND status = \$\{'published'\}/, 'homepage filter this mirrors');
+	});
+});
+
+describe('site sitemap (#221): code-backed editorial standards and author pages', () => {
+	it('leaves the author page out when there is no indexable published post', () => {
+		const locs = buildSiteSitemapUrls(ORIGIN, { ...FULL, hasAuthorPosts: false }).map((u) => u.loc);
+		assert.ok(locs.includes('https://freedomtimes.news/editorial-standards'));
+		assert.ok(!locs.some((loc) => loc.includes('/authors/')));
+	});
+
+	it('lists the code-backed pages before subject pages, without lastmod', () => {
+		const urls = buildSiteSitemapUrls(ORIGIN, { ...FULL, subjects: [{ slug: 'france', updatedAt: null }] });
+		const locs = urls.map((u) => u.loc);
+		assert.ok(locs.indexOf('https://freedomtimes.news/authors/he-who-shant-be-named') < locs.indexOf('https://freedomtimes.news/subjects/france'));
+		assert.equal(urls.find((u) => u.loc.endsWith('/editorial-standards'))?.lastmod, undefined);
 	});
 });

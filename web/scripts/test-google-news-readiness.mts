@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+
+import {
+	AUTHOR_NAME,
+	AUTHOR_PATH,
+	authorPathForByline,
+	buildAuthorProfileJsonLd,
+	isSiteAuthorByline,
+} from '../src/lib/authors.ts';
+import {
+	articleDateTimeAttr,
+	formatArticleDate,
+	formatArticleDateTime,
+	formatArticleTime,
+} from '../src/lib/article-dates.ts';
+import { buildNewsArticleJsonLd, readArticleStructuredFields } from '../src/lib/seo/article-seo.ts';
+import { SITE_DISPLAY_NAME, SITE_PUBLISHER_NAME } from '../src/lib/site-brand.ts';
+
+const ORIGIN = 'https://freedomtimes.news';
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+
+describe('author page (#221)', () => {
+	it('matches the single site byline, including curly apostrophes and spacing', () => {
+		assert.equal(AUTHOR_PATH, '/authors/he-who-shant-be-named');
+		assert.equal(AUTHOR_NAME, "He Who Shan't Be Named");
+		for (const name of ["He Who Shan't Be Named", 'He Who Shan\u2019t Be Named', "  he who shan't be named "]) {
+			assert.equal(isSiteAuthorByline(name), true, name);
+			assert.equal(authorPathForByline(name), AUTHOR_PATH);
+		}
+		for (const name of [null, undefined, '', 'freedom times', 'Someone Else']) {
+			assert.equal(authorPathForByline(name), null, String(name));
+		}
+	});
+
+	it('builds ProfilePage + Person JSON-LD with absolute URLs and the listed articles', () => {
+		const ld = buildAuthorProfileJsonLd({
+			origin: ORIGIN,
+			description: 'A pseudonym used for survivor safety.',
+			posts: [{ slug: 'weekly-summary-20-december-2026', title: 'Weekly', publishedAt: '2026-12-20T21:36:19.105Z' }],
+			publisherName: SITE_PUBLISHER_NAME,
+		});
+		assert.equal(ld['@type'], 'ProfilePage');
+		assert.equal(ld.url, `${ORIGIN}${AUTHOR_PATH}`);
+		const person = ld.mainEntity as Record<string, unknown>;
+		assert.equal(person['@type'], 'Person');
+		assert.equal(person.name, AUTHOR_NAME);
+		assert.deepEqual(person.worksFor, { '@type': 'NewsMediaOrganization', name: 'Freedom Times', url: `${ORIGIN}/` });
+		assert.deepEqual(ld.hasPart, [{
+			'@type': 'NewsArticle',
+			headline: 'Weekly',
+			url: `${ORIGIN}/posts/weekly-summary-20-december-2026`,
+			datePublished: '2026-12-20T21:36:19.105Z',
+			author: { '@id': `${ORIGIN}${AUTHOR_PATH}#person` },
+		}]);
+	});
+
+	it('the author page states the pseudonym is used for survivor safety', () => {
+		const page = read('../src/pages/authors/[slug].astro');
+		assert.match(page, /pseudonym, used for survivor safety/);
+		assert.match(page, /requireEditorialSession/, 'locked staging requires a session');
+	});
+});
+
+describe('NewsArticle author.url and publisher name (#221)', () => {
+	const base = {
+		origin: ORIGIN,
+		canonicalUrl: `${ORIGIN}/posts/x`,
+		headline: 'Headline',
+		description: 'Desc',
+		fields: readArticleStructuredFields({}),
+		publishedAt: '2026-12-20T21:36:19.105Z',
+		updatedAt: null,
+		bylineName: AUTHOR_NAME,
+		imageUrls: [],
+		subjects: [],
+		siteName: SITE_DISPLAY_NAME,
+	};
+
+	it('author.url points at the author page when the byline has one', () => {
+		const ld = buildNewsArticleJsonLd({ ...base, authorPageUrl: authorPathForByline(AUTHOR_NAME) });
+		assert.deepEqual(ld.author, { '@type': 'Person', name: AUTHOR_NAME, url: `${ORIGIN}${AUTHOR_PATH}` });
+	});
+
+	it('author.url falls back to the byline record URL for other bylines', () => {
+		const ld = buildNewsArticleJsonLd({ ...base, bylineName: 'Jane Doe', bylineUrl: 'https://example.org/jane', authorPageUrl: null });
+		assert.deepEqual(ld.author, { '@type': 'Person', name: 'Jane Doe', url: 'https://example.org/jane' });
+	});
+
+	it('publisher.name is the capitalised "Freedom Times"; the logotype stays lowercase', () => {
+		assert.equal(SITE_PUBLISHER_NAME, 'Freedom Times');
+		assert.equal(SITE_DISPLAY_NAME, 'freedom times');
+		const ld = buildNewsArticleJsonLd({ ...base, publisherName: SITE_PUBLISHER_NAME });
+		assert.equal((ld.publisher as Record<string, unknown>).name, 'Freedom Times');
+		const legacy = buildNewsArticleJsonLd(base);
+		assert.equal((legacy.publisher as Record<string, unknown>).name, 'freedom times');
+	});
+
+	it('article pages wire the author page and publisher name; og:site_name is capitalised', () => {
+		const view = read('../src/components/EmDashContentView.astro');
+		assert.match(view, /authorPageUrl: authorPathForByline\(primaryByline\)/);
+		assert.match(view, /publisherName: SITE_PUBLISHER_NAME/);
+		assert.match(view, /primaryBylineHref=\{authorPathForByline\(primaryByline\)\}/);
+		assert.match(read('../src/layouts/Layout.astro'), /<meta property="og:site_name" content=\{SITE_PUBLISHER_NAME\} \/>/);
+		const header = read('../src/components/content/EntryHeader.astro');
+		assert.match(header, /<a href=\{primaryBylineHref\} rel="author">/);
+		assert.match(header, /<time datetime=\{articleDateTimeAttr\(publishedAt\)\}>/);
+	});
+});
+
+describe('visible publish date and time (#221)', () => {
+	it('shows the UK date and 24-hour UK time', () => {
+		// 21:36 UTC on 20 Dec is 21:36 GMT.
+		assert.equal(formatArticleDateTime('2026-12-20T21:36:19.105Z'), '20 Dec 2026, 21:36');
+		// 23:30 UTC on 30 June is 00:30 BST on 1 July.
+		assert.equal(formatArticleDateTime('2026-06-30T23:30:00.000Z'), '01 Jul 2026, 00:30');
+		assert.equal(formatArticleTime('2026-12-20T21:36:19.105Z'), '21:36');
+	});
+
+	it('date-only values show the date without a time', () => {
+		assert.equal(formatArticleDateTime('2026-05-10'), '10 May 2026');
+		assert.equal(formatArticleTime('2026-05-10'), null);
+		assert.equal(articleDateTimeAttr('2026-05-10'), '2026-05-10');
+	});
+
+	it('datetime attribute is ISO 8601 UTC; unparseable values pass through', () => {
+		assert.equal(articleDateTimeAttr('2026-12-20T21:36:19.105Z'), '2026-12-20T21:36:19.105Z');
+		assert.equal(articleDateTimeAttr('2026-12-20 21:36:19Z'), '2026-12-20T21:36:19.000Z');
+		assert.equal(formatArticleDate('soon'), 'soon');
+		assert.equal(articleDateTimeAttr('soon'), 'soon');
+	});
+});

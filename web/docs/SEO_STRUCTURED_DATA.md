@@ -99,11 +99,11 @@ and the retired `/weekly-summaries` URL 301s to `/`.
 |---|---|---|
 | `/sitemap.xml` | index: `/sitemap-posts(-n).xml`, plus `/sitemap-site-pages.xml` on the public site | EmDash; the middleware adds the site-pages entry |
 | `/sitemap-posts(-n).xml` | every indexable post at `/posts/<slug>` | EmDash (`posts` is the only collection with SEO + a URL pattern) |
-| `/sitemap-site-pages.xml` | `/`, `/about-us`, `/contact-us`, `/privacy-policy`, each indexable `/subjects/<slug>`. `/search` is not listed. | middleware (`site-sitemap.ts`, #34) |
+| `/sitemap-site-pages.xml` | `/`, `/about-us`, `/contact-us`, `/privacy-policy`, `/terms-conditions`, `/editorial-standards`, `/authors/he-who-shant-be-named`, each indexable `/subjects/<slug>`. `/search` is not listed. | middleware (`site-sitemap.ts`, #34) |
 
 `/sitemap-site-pages.xml` uses the same row rule as EmDash's sitemaps: published, not deleted,
 non-empty slug, not `seo_no_index`; drafts and unpublished items are never listed. Pages are
-limited to `SITEMAP_PAGE_SLUGS` (about, contact, privacy). A row whose SEO canonical points
+limited to `SITEMAP_PAGE_SLUGS` (about, contact, privacy, terms). The code-backed `/editorial-standards` and `/authors/he-who-shant-be-named` pages (#221) are listed without `lastmod`; the author page only while there is at least one indexable published post. A row whose SEO canonical points
 elsewhere is left out, so every `<loc>` equals the page's `<link rel="canonical">`. `lastmod`:
 the row's `updated_at`. `/` uses the newest update over published, non-deleted posts, the
 set the homepage lists (`loadHomepageEntries()`, noindex posts included), so it moves when `/`
@@ -135,3 +135,7 @@ paths never 404 on the public site. Header `X-FT-Sitemap: generated|cache|stale`
 Locked staging (`SITE_ACCESS_MODE` not `public`): unchanged. `/sitemap.xml` and
 `/sitemap-posts.xml` pass through EmDash uncached (`private, no-store`), the index does not list
 `/sitemap-site-pages.xml`, and that path is EmDash's 404. Who can fetch sitemaps is unchanged.
+
+## Author page and publisher name (#221)
+
+Posts show the byline as a link (`rel="author"`) to `/authors/he-who-shant-be-named`, and post `NewsArticle` JSON-LD sets `author.url` to that page. The author page carries `ProfilePage` + `Person` JSON-LD and lists the published, indexable posts. `publisher.name` in `NewsArticle` JSON-LD and `og:site_name` use `SITE_PUBLISHER_NAME` ("Freedom Times"); the visible logotype `SITE_DISPLAY_NAME` stays lowercase. Published and Updated dates on articles show the UK date and time inside `<time datetime>`.

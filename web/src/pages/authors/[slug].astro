@@ -1,0 +1,212 @@
+---
+/**
+ * Author page for the site's single byline (#221): /authors/he-who-shant-be-named.
+ * Any other author slug is the standard 404. Locked staging requires a session, like /subjects/<slug>.
+ */
+import Layout from '../../layouts/Layout.astro';
+import Header from '../../components/Header.astro';
+import { readOptionalEnv } from '../../lib/auth';
+import { rethrowLookupFailure } from '../../lib/content-store-guard';
+import { assertContentStoreReady } from '../../lib/content-store-guard-db';
+import { getOptionalEditorialSession, requireEditorialSession } from '../../lib/editorial-session';
+import { SITE_PUBLISHER_NAME } from '../../lib/site-brand';
+import { AUTHOR_NAME, AUTHOR_PATH, AUTHOR_SLUG, buildAuthorProfileJsonLd, type AuthorPost } from '../../lib/authors';
+import { loadAuthorPosts } from '../../lib/authors-db';
+import { articleDateTimeAttr, formatArticleDate } from '../../lib/article-dates';
+
+const isLocked = readOptionalEnv('SITE_ACCESS_MODE').trim().toLowerCase() !== 'public';
+
+let isAdmin = false;
+let isEditor = false;
+let isSignedIn = false;
+
+const sessionContext = {
+	cookies: Astro.cookies,
+	url: Astro.url,
+	request: Astro.request,
+	redirect: Astro.redirect,
+};
+
+if (isLocked) {
+	const session = await requireEditorialSession(sessionContext);
+	if (session instanceof Response) return session;
+	isAdmin = session.isAdmin;
+	isEditor = session.isEditor;
+	isSignedIn = true;
+} else {
+	const session = await getOptionalEditorialSession(sessionContext);
+	if (session) {
+		isAdmin = session.isAdmin;
+		isEditor = session.isEditor;
+		isSignedIn = true;
+	}
+}
+
+const slug = Astro.params.slug ?? '';
+const found = slug === AUTHOR_SLUG;
+let posts: AuthorPost[] = [];
+if (found) {
+	try {
+		posts = await loadAuthorPosts();
+	} catch (error) {
+		await rethrowLookupFailure(error, assertContentStoreReady);
+	}
+} else {
+	await assertContentStoreReady();
+}
+
+if (!found) Astro.response.status = 404;
+
+const description = `${AUTHOR_NAME} is the byline on Freedom Times articles. It is a pseudonym used for survivor safety.`;
+const jsonLd = found
+	? [buildAuthorProfileJsonLd({ origin: Astro.url.origin, description, posts, publisherName: SITE_PUBLISHER_NAME })]
+	: [];
+---
+
+<Layout
+	title={found ? AUTHOR_NAME : 'Page not found'}
+	description={found ? description : 'The page you asked for does not exist.'}
+	canonicalUrl={found ? AUTHOR_PATH : null}
+	noindex={!found}
+	jsonLd={jsonLd}
+>
+	<div class="author-page">
+		<Header isAdmin={isAdmin} isSignedIn={isSignedIn} isEditor={isEditor} />
+		<div class="author-body">
+			{!found ? (
+				<>
+					<h1>Page not found</h1>
+					<p class="notice">The page you asked for doesn't exist. It may have been moved or removed, or the address may be mistyped.</p>
+					<p class="notice"><a href="/">Back to homepage</a></p>
+				</>
+			) : (
+			<>
+			<p class="kicker">Author</p>
+			<h1>{AUTHOR_NAME}</h1>
+			<div class="bio">
+				<p>
+					<strong>{AUTHOR_NAME}</strong> is the byline on Freedom Times articles. It is a
+					pseudonym, used for survivor safety.
+				</p>
+				<p>
+					Freedom Times is written by cult-abuse survivors with experience of working with the
+					media and of supporting survivors online. We tell survivor truths, protect our sources
+					and hold cults to account.
+				</p>
+				<p>
+					Read more <a href="/about-us">about Freedom Times</a> and our
+					<a href="/editorial-standards">editorial standards and corrections policy</a>, or
+					<a href="/contact-us">contact the newsroom</a>.
+				</p>
+			</div>
+
+			<h2>Articles by {AUTHOR_NAME}</h2>
+			{posts.length > 0 ? (
+				<ul class="author-posts">
+					{posts.map((post) => (
+						<li>
+							{post.publishedAt && (
+								<time datetime={articleDateTimeAttr(post.publishedAt)}>{formatArticleDate(post.publishedAt)}</time>
+							)}
+							<a href={`/posts/${post.slug}`}>{post.title}</a>
+						</li>
+					))}
+				</ul>
+			) : (
+				<p class="notice">No published articles yet.</p>
+			)}
+			</>
+			)}
+		</div>
+	</div>
+</Layout>
+
+<style>
+	.author-page {
+		max-width: var(--max-width-main);
+		margin: 0 auto;
+	}
+
+	.author-body {
+		padding: 0 var(--page-padding-side) 4rem;
+	}
+
+	.kicker {
+		margin: 0 0 0.4rem;
+		font-family: 'Inter', sans-serif;
+		font-size: 0.75rem;
+		font-weight: 700;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+		color: #555555;
+	}
+
+	h1 {
+		margin: 0 0 1.25rem;
+		font-family: 'Playfair Display', serif;
+		font-weight: 900;
+		font-size: clamp(2rem, 4vw, 3rem);
+		line-height: 1.05;
+		letter-spacing: -0.02em;
+	}
+
+	h2 {
+		margin: 2.5rem 0 1rem;
+		font-family: 'Playfair Display', serif;
+		font-weight: 800;
+		font-size: 1.6rem;
+	}
+
+	.bio p,
+	.notice {
+		font-family: 'Source Serif 4', serif;
+		font-size: 1.1rem;
+		line-height: 1.6;
+		color: #333333;
+		max-width: 44rem;
+	}
+
+	.author-posts {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+
+	.author-posts li {
+		display: flex;
+		gap: 1rem;
+		align-items: baseline;
+		padding: 0.7rem 0;
+		border-bottom: 1px solid #eeeeee;
+		font-family: 'Source Serif 4', serif;
+		font-size: 1.1rem;
+	}
+
+	.author-posts time {
+		flex: 0 0 7.5rem;
+		font-family: 'Inter', sans-serif;
+		font-size: 0.8rem;
+		color: #777777;
+	}
+
+	.author-posts a,
+	.bio a {
+		color: #0044bb;
+	}
+
+	.author-posts a {
+		color: #111111;
+		text-decoration: none;
+	}
+
+	.author-posts a:hover {
+		text-decoration: underline;
+	}
+
+	@media (max-width: 768px) {
+		.author-posts li {
+			flex-direction: column;
+			gap: 0.2rem;
+		}
+	}
+</style>
