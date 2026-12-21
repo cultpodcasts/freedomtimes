@@ -3,8 +3,18 @@ import path from 'path';
 import sharp from 'sharp';
 
 import { SITE_DISPLAY_NAME } from '../src/lib/site-brand';
-import { OgCardLayoutError, parseFocalPoint, type CardFormat, type Point, type SafeAreaOptions } from './lib/og-card.ts';
 import {
+	OgCardLayoutError,
+	cardLayoutModesHelp,
+	computeSafeArea,
+	parseFocalPoint,
+	type CardFormat,
+	type CardLayoutMode,
+	type Point,
+	type SafeAreaOptions,
+} from './lib/og-card.ts';
+import {
+	cropWideCardCentreSquare,
 	loadCardFonts,
 	renderSocialCard,
 	type CardFonts,
@@ -13,6 +23,7 @@ import {
 	cardOptionsFromArgs,
 	formatCardDate,
 	normalizeCardText,
+	wantsHelp,
 } from './lib/og-card-cli.ts';
 import { SEO_IMAGE_SQUARE_FIELD } from '../src/lib/seo/og-images';
 import { isUnknownFieldError } from './lib/unknown-field-error';
@@ -128,6 +139,10 @@ type GenerateSlugOptions = {
 	scrimOpacity?: number;
 	/** Safe-square geometry (size, margin). */
 	area?: SafeAreaOptions;
+	/** Wide-card layout mode. Default `classic`. */
+	mode?: CardLayoutMode;
+	/** `--preview-crop` with `--render-only`: also write `.release/<slug>-social-crop.png`. */
+	previewCrop?: boolean;
 	/** Render the card + square preview into `.release` only: no upload, no PUT, no publish. */
 	renderOnly?: boolean;
 };
@@ -850,6 +865,7 @@ async function generateSocialImageForSlug(
 		focal,
 		scrimOpacity: options.scrimOpacity,
 		area: options.area,
+		mode: options.mode,
 	};
 
 	async function renderOne(format: CardFormat) {
@@ -869,7 +885,7 @@ async function generateSocialImageForSlug(
 
 	function logLayout(label: string, rendered: typeof wide) {
 		console.log(
-			`${label}: ${rendered.width}x${rendered.height}, headline ${rendered.headlineFontPx}px, lines: ${rendered.titleLines.join(' | ')}; footer ${rendered.footerFontPx}px: ${rendered.footerText}`,
+			`${label}: ${rendered.width}x${rendered.height}, mode ${rendered.mode}, headline ${rendered.headlineFontPx}px, lines: ${rendered.titleLines.join(' | ')}; footer ${rendered.footerFontPx}px: ${rendered.footerText}`,
 		);
 	}
 	logLayout('Wide card', wide);
@@ -892,6 +908,12 @@ async function generateSocialImageForSlug(
 
 	const outPath = await writeOptimized(wide.png, `${slug}-social.png`);
 	const squarePath = await writeOptimized(square.png, `${slug}-social-square.png`);
+	if (options.previewCrop && options.renderOnly) {
+		const cropPath = path.join(process.cwd(), '.release', `${slug}-social-crop.png`);
+		await fs.writeFile(cropPath, await cropWideCardCentreSquare(wide.png, options.area));
+		const cropSafe = computeSafeArea(options.area).safe;
+		console.log(`Saved centre crop (${cropSafe.width}x${cropSafe.height}) to ${cropPath}`);
+	}
 	if (options.renderOnly) {
 		console.log('--render-only: skipping upload, PUT and publish.');
 		return;
@@ -993,7 +1015,7 @@ ${banner}`,
 }
 
 /** Flags that take a value; the value must not be mistaken for the slug. */
-const VALUE_FLAGS = ['--bg-url', '--card-title', '--focal', '--safe-size', '--safe-margin', '--scrim'] as const;
+const VALUE_FLAGS = ['--bg-url', '--card-title', '--focal', '--safe-size', '--safe-margin', '--scrim', '--mode'] as const;
 
 function parseCliArgs(argv: string[]): {
 	slug?: string;
@@ -1045,6 +1067,33 @@ function parseCliArgs(argv: string[]): {
 	};
 }
 
+/** Usage lines shared by `--help` and the no-slug error. */
+function generatorUsageLines(): string[] {
+	const lines: string[] = [];
+	lines.push('Usage: tsx scripts/generate-social-images.ts <slug>');
+	lines.push('       tsx scripts/generate-social-images.ts --all   # draft + published posts');
+	lines.push('       tsx scripts/generate-social-images.ts --all --published-only');
+	lines.push('       tsx scripts/generate-social-images.ts --all --no-publish   # skip content_publish');
+	lines.push(
+	'       tsx scripts/generate-social-images.ts --all --drop-social-image-field   # remove Social Image field + regenerate + orphan cleanup',
+	);
+	lines.push('       tsx scripts/generate-social-images.ts --all --no-cleanup-media   # skip deleting orphan *-social.png');
+	lines.push(
+	'       tsx scripts/generate-social-images.ts <slug> --render-only [--mode classic|safe-compact|safe-large] [--card-title "<short headline>"] [--focal 0.5,0.3] [--safe-size 675] [--safe-margin 0.06] [--scrim 0.3]   # wide + square cards in .release, no upload',
+	);
+	lines.push(
+	'       tsx scripts/generate-social-images.ts --list-modes   # classic (default), safe-compact, safe-large',
+	);
+	lines.push(
+	'       tsx scripts/generate-social-images.ts --repair-seo-image-shape --all   # fix admin OG field (no PNG regen)',
+	);
+	lines.push(
+	'       tsx scripts/generate-social-images.ts --repair-seo-image-shape --all --force   # re-fetch media + rewrite every post',
+	);
+
+	return lines;
+}
+
 async function main() {
 	const {
 		slug,
@@ -1058,7 +1107,22 @@ async function main() {
 		repairSeoImageForce,
 		bgUrl,
 	} = parseCliArgs(process.argv.slice(2));
-	const cardOpts = cardOptionsFromArgs(process.argv.slice(2));
+	const argv = process.argv.slice(2);
+	if (cardOptionsFromArgs(argv).listModes) {
+		console.log(cardLayoutModesHelp());
+		return;
+	}
+	const cardOpts = cardOptionsFromArgs(argv);
+	if (wantsHelp(argv)) {
+		for (const line of generatorUsageLines()) console.log(line);
+		console.log(cardLayoutModesHelp());
+		console.log('--preview-crop writes .release/<slug>-social-crop.png and needs --render-only.');
+		return;
+	}
+	if (cardOpts.previewCrop && !renderOnly) {
+		console.error('--preview-crop only works with --render-only (it writes a local .release/<slug>-social-crop.png and never uploads).');
+		process.exit(1);
+	}
 	const genOpts: GenerateSlugOptions = {
 		noPublish,
 		omitSocialImageClear: dropSocialImageField,
@@ -1068,15 +1132,12 @@ async function main() {
 		focal: cardOpts.focal,
 		scrimOpacity: cardOpts.scrimOpacity,
 		area: cardOpts.area,
+		mode: cardOpts.mode,
+		previewCrop: cardOpts.previewCrop,
 	};
 
-	const { apiUrl, token } = await resolveApiAndToken();
-
-	if (!token) {
-		console.error('No bearer token: set EMDASH_TOKEN / EMDASH_STAGING_TOKEN or use ~/.config/emdash/auth.json');
-		process.exit(1);
-	}
-
+	// Validate arguments before looking for an EmDash token, so usage errors are reported
+	// even on machines (and CI) with no token or ~/.config/emdash/auth.json.
 	if (repairSeoImageShape) {
 		if (dropSocialImageField) {
 			console.error('Cannot combine --repair-seo-image-shape with --drop-social-image-field.');
@@ -1099,7 +1160,31 @@ async function main() {
 			console.error('Use either --repair-seo-image-shape --all or one slug, not both.');
 			process.exit(1);
 		}
+	} else {
+		if (!slug && !all) {
+			for (const line of generatorUsageLines()) console.error(line);
+			process.exit(1);
+		}
 
+		if (all && slug) {
+			console.error('Use either --all or one slug, not both.');
+			process.exit(1);
+		}
+
+		if (publishedOnly && !all) {
+			console.error('--published-only only applies with --all');
+			process.exit(1);
+		}
+	}
+
+	const { apiUrl, token } = await resolveApiAndToken();
+
+	if (!token) {
+		console.error('No bearer token: set EMDASH_TOKEN / EMDASH_STAGING_TOKEN or use ~/.config/emdash/auth.json');
+		process.exit(1);
+	}
+
+	if (repairSeoImageShape) {
 		const repairOpts: RepairSeoImageOptions = {
 			noPublish,
 			...(repairSeoImageForce ? { forceRepair: true } : {}),
@@ -1137,27 +1222,6 @@ async function main() {
 		return;
 	}
 
-	if (!slug && !all) {
-		console.error('Usage: tsx scripts/generate-social-images.ts <slug>');
-		console.error('       tsx scripts/generate-social-images.ts --all   # draft + published posts');
-		console.error('       tsx scripts/generate-social-images.ts --all --published-only');
-		console.error('       tsx scripts/generate-social-images.ts --all --no-publish   # skip content_publish');
-		console.error(
-			'       tsx scripts/generate-social-images.ts --all --drop-social-image-field   # remove Social Image field + regenerate + orphan cleanup',
-		);
-		console.error('       tsx scripts/generate-social-images.ts --all --no-cleanup-media   # skip deleting orphan *-social.png');
-		console.error(
-			'       tsx scripts/generate-social-images.ts <slug> --render-only [--card-title "<short headline>"] [--focal 0.5,0.3] [--safe-size 675] [--safe-margin 0.06] [--scrim 0.3]   # wide + square cards in .release, no upload',
-		);
-		console.error(
-			'       tsx scripts/generate-social-images.ts --repair-seo-image-shape --all   # fix admin OG field (no PNG regen)',
-		);
-		console.error(
-			'       tsx scripts/generate-social-images.ts --repair-seo-image-shape --all --force   # re-fetch media + rewrite every post',
-		);
-		process.exit(1);
-	}
-
 	if (dropSocialImageField) {
 		const { emdashMcpToolsCall } = await import('./emdash-mcp-client.mjs');
 		console.log('Removing posts.social_image from schema (schema_delete_field)...');
@@ -1173,16 +1237,6 @@ async function main() {
 				err instanceof Error ? err.message : err,
 			);
 		}
-	}
-
-	if (all && slug) {
-		console.error('Use either --all or one slug, not both.');
-		process.exit(1);
-	}
-
-	if (publishedOnly && !all) {
-		console.error('--published-only only applies with --all');
-		process.exit(1);
 	}
 
 	const fonts = await loadCardFonts();

@@ -67,12 +67,24 @@ Until the field exists, the generator still renders and uploads both PNGs, write
 
 ## Text layout
 
-The wide and square cards share the **classic full-width text layout** from `main` (`wrapTitle` + `buildClassicTextStack`). The headline, date and branding are **not** constrained to a centred square.
+The **default** wide card uses the **classic full-width text layout** from `main` (`wrapTitle` + `buildClassicTextStack`). Switch the wide card with `--mode` (or env `SOCIAL_CARD_MODE`) when you want the headline and footer to survive Reddit's centred 1:1 crop. The square card always uses its own independent wrap.
+
+`--list-modes` on `generate-social-images.ts` or `render-social-card-preview.ts` prints the catalogue. Default mode: **`classic`**. `--help` on either script prints its full usage plus the catalogue. `--preview-crop` writes the centred 1:1 crop (`<name>-social-crop.png`) on `render-social-card-preview.ts`, and `.release/<slug>-social-crop.png` on `generate-social-images.ts` together with `--render-only` (without `--render-only` the generator rejects it). The crop is the `--safe-size` square (default 675×675). When the square card cannot fit the headline, `render-social-card-preview.ts` still writes the wide card and crop but exits 1, as before; `--allow-square-skip` makes it exit 0.
+
+| Mode | Wide 16:9 layout | Use when |
+|---|---|---|
+| `classic` (default) | Full width, 60 px insets, 72 px headline, up to 4 lines. Long titles may end with `...`. | Current published cards; X/Bluesky 16:9. |
+| `safe-compact` | Headline **and** one-line footer inside the centred 675×675 square (`computeSafeArea`, ~6% inner margin, ~593 px text width). Playfair about 36–42 px, typically 3 lines. Never ellipsizes. | Reddit/WhatsApp centre crop, with more of the photo left open. |
+| `safe-large` | Same safe square. Larger Playfair about 48–56 px, up to 5 lines. Never ellipsizes. | Stronger type in small thumbnails. |
+
+Safe modes shrink type or add a line rather than truncating. Phrase wrap keeps pairs such as `16 years` together and prefers breaks after `,` / `:`. The footer (`freedom times • freedomtimes.news • <date>`) stays on **one line** inside the safe square. The stack is anchored above the same bottom reserve used for X's title strip (`DEFAULT_BOTTOM_RESERVE_PX`, 45 px). <!-- pragma: allowlist secret -->
+
+`--safe-size` / `--safe-margin` (or `SOCIAL_CARD_SAFE_SIZE` / `SOCIAL_CARD_SAFE_MARGIN`) adjust the safe square in the safe modes. Classic ignores them.
 
 - **Canvas.** Wide: `1200×675`. Square: `1200×1200`. Both use the same visual style (translucent white panels, Playfair Display 900 with Noto Sans fallback, bottom-anchored stack). On the square card the photo fills the space above the text; the type is not laid out to reveal the photo under the words.
-- **Wide type.** 60 px side margins (max text width 1080 px). Headline at 72 px, footer at 32 px. `wrapTitle` fills up to 4 lines at about 28 characters each, matching `main`. A title that still overflows gets a word-boundary ellipsis on the last line (the same as `main`).
-- **Square type.** Same 60 px insets and bottom anchor, but the title is wrapped independently (`fitSquareTitle`) at the largest size in 100–130 px that fits in at most 4 lines in the lower ~55% of the card. Wraps are balanced and avoid a one-word line when the word count allows. The footer is scaled to 40–44 px. The square card does not reuse the wide card's line breaks.
-- **Brand/date line.** `freedom times  •  freedomtimes.news  •  <date>` on one panel under the headline.
+- **Classic wide type.** 60 px side margins (max text width 1080 px). Headline at 72 px, footer at 32 px. `wrapTitle` fills up to 4 lines at about 28 characters each, matching `main`. A title that still overflows gets a word-boundary ellipsis on the last line (the same as `main`).
+- **Square type.** Same 60 px insets and bottom anchor, but the title is wrapped independently (`fitSquareTitle`) at the largest size in 100–130 px that fits in at most 4 lines in the lower ~55% of the card. Wraps are balanced and avoid a one-word line when the word count allows. The footer is scaled to 40–44 px. The square card does not reuse the wide card's line breaks. `--mode` does not change the square card.
+- **Brand/date line.** Classic: `freedom times  •  freedomtimes.news  •  <date>`. Safe modes: `freedom times • freedomtimes.news • <date>` on one panel under the headline. <!-- pragma: allowlist secret -->
 - **Card headline override.** `--card-title "<text>"`, then the optional post field `social_card_title`, then the post title.
 - **Background focal point.** `--focal x,y` (fractions 0..1 or percentages, e.g. `0.42,0.2` or `42%,20%`), env `SOCIAL_CARD_FOCAL`, or the optional post field `social_card_focal`. This only moves the **photo crop**; it does not change the text layout. Default: centre. A source image the exact shape of the canvas has no slack to move.
 
@@ -87,6 +99,11 @@ npx --yes dotenv-cli -e "..\.env.dev" -- tsx scripts/generate-social-images.ts <
 
 # Fully offline: local background file, no EmDash access (fonts still download from Google Fonts).
 npx tsx scripts/render-social-card-preview.ts --title "Vivarium Novum founder arrested" --date 2026-12-07 --bg-file .\hero.jpg --focal 0.42,0.2 --out-dir .release --name my-card
+
+# Compare safe-area modes and write the Reddit-style centre crop next to the 1200×675 card.
+npx tsx scripts/render-social-card-preview.ts --list-modes
+npx tsx scripts/render-social-card-preview.ts --title "Chris Brain jailed 16 years, Vivarium Novum leaders held: Europe cult news" --date 2026-12-20 --bg-file .\hero.jpg --mode safe-compact --preview-crop --out-dir .release --name weekly-compact
+npx tsx scripts/render-social-card-preview.ts --title "Chris Brain jailed 16 years, Vivarium Novum leaders held: Europe cult news" --date 2026-12-20 --bg-file .\hero.jpg --mode safe-large --preview-crop --out-dir .release --name weekly-large
 ```
 
 ## Post image generation
@@ -96,7 +113,7 @@ Script: `web/scripts/generate-social-images.ts`
 What it does:
 
 1. Fetches post data and featured image.
-2. Composes both social cards with Satori + Resvg, using the classic full-width text layout (see above).
+2. Composes both social cards with Satori + Resvg. The wide card uses `--mode` (`classic` by default; `safe-compact` or `safe-large` to keep type inside the centre square). The square card keeps its independent wrap.
 3. Applies PNG optimization pass (palette/compression attempts).
 4. Enforces hard limit (`<= 600KB`), failing if still above threshold.
 5. Uploads media to EmDash.
@@ -205,6 +222,7 @@ npx --yes dotenv-cli -e "..\.env.dev" -- npm run build
    - Post social images in `.release` are under `600KB`.
    - `web/public/social/homepage-og.png` looks correct.
    - For a weekly or any new post card: open `.release/<slug>-social-square-preview.png` and confirm the headline is whole, then re-test the Reddit/WhatsApp thumbnail.
+   - To check a 16:9 card against Reddit's centre crop, render with `--mode safe-compact` or `--mode safe-large` and `--preview-crop`, then open `.release/<name>-social-crop.png`.
 3. Confirm metadata output on a target page:
    - `og:image`, `og:image:width`, `og:image:height`
    - `twitter:image` and `twitter:card`
