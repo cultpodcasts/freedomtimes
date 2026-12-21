@@ -5,7 +5,8 @@
  * pattern, which on Freedom Times is `posts` alone. This child sitemap adds:
  * - `/` (newsroom; lastmod = newest update over published posts, the set the homepage lists,
  *   noindex posts included)
- * - `/about-us`, `/contact-us`, `/privacy-policy` (the `pages` entries in SITEMAP_PAGE_SLUGS)
+ * - `/about-us`, `/contact-us`, `/privacy-policy`, `/terms-conditions` (the `pages` entries in
+ *   SITEMAP_PAGE_SLUGS)
  * - `/editorial-standards` (code-backed, #221)
  * - `/authors/he-who-shant-be-named` (code-backed, #221; only while there is at least one
  *   indexable published post)
@@ -28,7 +29,7 @@ import { AUTHOR_PATH } from './authors';
 export const SITE_SITEMAP_PATH = '/sitemap-site-pages.xml';
 
 /** `pages` entries listed at `/<slug>`. Other page slugs (e.g. staging's `homepage`) are never listed. */
-export const SITEMAP_PAGE_SLUGS = ['about-us', 'contact-us', 'privacy-policy'] as const;
+export const SITEMAP_PAGE_SLUGS = ['about-us', 'contact-us', 'privacy-policy', 'terms-conditions'] as const;
 
 export const HOME_PATH = '/';
 

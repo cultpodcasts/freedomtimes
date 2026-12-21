@@ -17,6 +17,7 @@ import {
 } from '../src/lib/article-dates.ts';
 import { buildNewsArticleJsonLd, readArticleStructuredFields } from '../src/lib/seo/article-seo.ts';
 import { SITE_DISPLAY_NAME, SITE_PUBLISHER_NAME } from '../src/lib/site-brand.ts';
+import { SITEMAP_PAGE_SLUGS } from '../src/lib/site-sitemap.ts';
 
 const ORIGIN = 'https://freedomtimes.news';
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -68,6 +69,10 @@ describe('author page (#221)', () => {
 		const footer = read('../src/components/Footer.astro');
 		assert.doesNotMatch(footer, /terms-conditions/);
 		assert.match(footer, /href="\/editorial-standards"/);
+	});
+
+	it('Terms & Conditions stays listed in the site-pages sitemap (#221; only the footer link was dropped)', () => {
+		assert.ok((SITEMAP_PAGE_SLUGS as readonly string[]).includes('terms-conditions'));
 	});
 });
 

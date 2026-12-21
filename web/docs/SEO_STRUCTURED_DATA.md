@@ -99,11 +99,11 @@ and the retired `/weekly-summaries` URL 301s to `/`.
 |---|---|---|
 | `/sitemap.xml` | index: `/sitemap-posts(-n).xml`, plus `/sitemap-site-pages.xml` on the public site | EmDash; the middleware adds the site-pages entry |
 | `/sitemap-posts(-n).xml` | every indexable post at `/posts/<slug>` | EmDash (`posts` is the only collection with SEO + a URL pattern) |
-| `/sitemap-site-pages.xml` | `/`, `/about-us`, `/contact-us`, `/privacy-policy`, `/editorial-standards`, `/authors/he-who-shant-be-named`, each indexable `/subjects/<slug>`. `/search` is not listed. | middleware (`site-sitemap.ts`, #34) |
+| `/sitemap-site-pages.xml` | `/`, `/about-us`, `/contact-us`, `/privacy-policy`, `/terms-conditions`, `/editorial-standards`, `/authors/he-who-shant-be-named`, each indexable `/subjects/<slug>`. `/search` is not listed. | middleware (`site-sitemap.ts`, #34) |
 
 `/sitemap-site-pages.xml` uses the same row rule as EmDash's sitemaps: published, not deleted,
 non-empty slug, not `seo_no_index`; drafts and unpublished items are never listed. Pages are
-limited to `SITEMAP_PAGE_SLUGS` (about, contact, privacy). `/terms-conditions` is not listed, and is not linked from the footer (owner decision, #221). The code-backed `/editorial-standards` and `/authors/he-who-shant-be-named` pages (#221) are listed without `lastmod`; the author page only while there is at least one indexable published post. A row whose SEO canonical points
+limited to `SITEMAP_PAGE_SLUGS` (about, contact, privacy, terms). `/terms-conditions` is listed here but is not linked from the footer (owner decision, #221: the footer link was dropped because Google News does not require a T&Cs page). The code-backed `/editorial-standards` and `/authors/he-who-shant-be-named` pages (#221) are listed without `lastmod`; the author page only while there is at least one indexable published post. A row whose SEO canonical points
 elsewhere is left out, so every `<loc>` equals the page's `<link rel="canonical">`. `lastmod`:
 the row's `updated_at`. `/` uses the newest update over published, non-deleted posts, the
 set the homepage lists (`loadHomepageEntries()`, noindex posts included), so it moves when `/`
