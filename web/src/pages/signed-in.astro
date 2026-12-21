@@ -4,6 +4,7 @@ import {
   ACCESS_TOKEN_COOKIE,
   SESSION_COOKIE,
   accessTokenNeedsRefresh,
+  authLoginPathForNext,
   clearAuthCookies,
   getAuthConfig,
   getCookieDeleteOptionsForHost,
@@ -11,7 +12,9 @@ import {
   getRoleClaimDebug,
   hasEditorialRole,
   hasLockedSiteContentRole,
+  loginNextPathFromUrl,
   readOptionalEnv,
+  REFRESH_TOKEN_COOKIE,
   tryRefreshAuthCookies,
   verifyIdToken,
 } from '../lib/auth';
@@ -43,7 +46,7 @@ if (sessionCookieValues.length > 1) {
   });
 
   clearAuthCookies(Astro.cookies, deleteOptionsList);
-  return Astro.redirect('/auth/login');
+  return Astro.redirect(authLoginPathForNext(loginNextPathFromUrl(Astro.url, '/signed-in')));
 }
 
 let payload: JWTPayload | null = null;
@@ -103,8 +106,11 @@ if (payload && accessTokenNeedsRefresh(Astro.cookies.get(ACCESS_TOKEN_COOKIE)?.v
 }
 
 if (!payload) {
-  clearAuthCookies(Astro.cookies, deleteOptionsList);
-  return Astro.redirect(token ? '/auth/login' : '/');
+  // Keep cookies when `ft_refresh` was present — a concurrent refresh may have won.
+  if (!Astro.cookies.get(REFRESH_TOKEN_COOKIE)?.value) {
+    clearAuthCookies(Astro.cookies, deleteOptionsList);
+  }
+  return Astro.redirect(token ? authLoginPathForNext(loginNextPathFromUrl(Astro.url, '/signed-in')) : '/');
 }
 
 const name = getDisplayName(payload);

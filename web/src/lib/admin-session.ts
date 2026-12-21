@@ -4,13 +4,16 @@ import type { JWTPayload } from 'jose';
 import {
   ACCESS_TOKEN_COOKIE,
   CSRF_COOKIE,
+  REFRESH_TOKEN_COOKIE,
   SESSION_COOKIE,
   accessTokenNeedsRefresh,
+  authLoginPathForNext,
   clearAuthCookies,
   getAuthConfig,
   getCookieDeleteOptionsForHost,
   getDisplayName,
   getRoleClaimDebug,
+  loginNextPathFromUrl,
   tryRefreshAuthCookies,
   verifyIdToken,
 } from './auth';
@@ -40,7 +43,24 @@ export function jsonAuthError(error: string, status: 401 | 403): Response {
   });
 }
 
-function wipeAuthCookies(cookies: AstroCookies, hostname: string): void {
+/**
+ * Clear cookies only when this request carried no `ft_refresh`. A failed refresh
+ * with a refresh cookie may be a concurrent rotation race; wiping would sign out
+ * a winner that already wrote a new session.
+ *
+ * Trade-off (deliberate): a genuinely dead session (revoked or expired
+ * `ft_refresh`) keeps its stale `ft_*` cookies, so later admin requests retry the
+ * Auth0 exchange before redirecting to login. Clearing on `invalid_grant` is not
+ * safe: the loser of a concurrent rotation can get `invalid_grant` for a token
+ * whose replacement another response already wrote, and this request cannot see
+ * that newer cookie. The dead cookies are bounded by the `ft_refresh` cookie
+ * maxAge (14 days) and are replaced on the next successful sign-in. See
+ * web/docs/AUTH.md.
+ */
+function clearAuthCookiesIfNoRefresh(cookies: AstroCookies, hostname: string): void {
+  if (cookies.get(REFRESH_TOKEN_COOKIE)?.value) {
+    return;
+  }
   clearAuthCookies(cookies, getCookieDeleteOptionsForHost(hostname));
 }
 
@@ -142,7 +162,8 @@ export async function verifyAdminSession(params: {
 export async function requireAdminPageSession<T extends AdminSessionBase = AdminSessionBase>(params: {
   context: AdminPageContext;
   roleCheck: (payload: JWTPayload) => boolean;
-  loginNextPath: string;
+  /** Fallback when the request URL is not a safe return target. Prefer the live URL. */
+  loginNextPath?: string;
   logPrefix: string;
   buildSession?: (base: AdminSessionBase, payload: JWTPayload) => T;
 }): Promise<T | Response> {
@@ -164,9 +185,13 @@ export async function requireAdminPageSession<T extends AdminSessionBase = Admin
     return params.context.redirect('/?denied=1');
   }
 
-  wipeAuthCookies(params.context.cookies, params.context.url.hostname);
+  // Keep cookies when `ft_refresh` was present: a concurrent refresh may already
+  // have rotated it. Clear only when there is no refresh cookie to race with.
+  clearAuthCookiesIfNoRefresh(params.context.cookies, params.context.url.hostname);
 
-  const loginPath = `/auth/login?next=${encodeURIComponent(params.loginNextPath)}`;
+  const loginPath = authLoginPathForNext(
+    loginNextPathFromUrl(params.context.url, params.loginNextPath ?? '/admin'),
+  );
   return params.context.redirect(loginPath);
 }
 
@@ -195,7 +220,8 @@ export async function authorizeAdminApiRequest<T extends AdminSessionBase = Admi
       return jsonAuthError('Forbidden', 403);
     }
 
-    wipeAuthCookies(params.cookies, params.url.hostname);
+    // Same race as the page path: a 401 must not delete cookies another request just refreshed.
+    clearAuthCookiesIfNoRefresh(params.cookies, params.url.hostname);
     return jsonAuthError('Unauthorized', 401);
   }
 
