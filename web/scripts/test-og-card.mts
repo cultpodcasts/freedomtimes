@@ -4,7 +4,8 @@
  * Google fonts, so no network is needed).
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -627,11 +628,27 @@ describe('renderSocialCard safe modes (offline)', () => {
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// Empty home dir so no ~/.config/emdash/auth.json can be found, matching a clean CI runner.
+const CLEAN_HOME = mkdtempSync(path.join(tmpdir(), 'og-card-cli-home-'));
+
+/** process.env without any EMDASH_* variable, with HOME/USERPROFILE/XDG_CONFIG_HOME on an empty temp dir. */
+function cleanCiEnv(): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = {};
+	for (const [k, v] of Object.entries(process.env)) {
+		if (!k.startsWith('EMDASH_')) env[k] = v;
+	}
+	env.HOME = CLEAN_HOME;
+	env.USERPROFILE = CLEAN_HOME;
+	env.XDG_CONFIG_HOME = path.join(CLEAN_HOME, '.config');
+	env.SOCIAL_CARD_MODE = '';
+	return env;
+}
+
 function runScript(script: string, args: string[], env: Record<string, string> = {}) {
 	const res = spawnSync(process.execPath, [path.join(WEB_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), path.join('scripts', script), ...args], {
 		cwd: WEB_ROOT,
 		encoding: 'utf8',
-		env: { ...process.env, SOCIAL_CARD_MODE: '', EMDASH_TOKEN: '', EMDASH_STAGING_TOKEN: '', ...env },
+		env: { ...cleanCiEnv(), ...env },
 		timeout: 120000,
 	});
 	return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
@@ -679,6 +696,30 @@ describe('generate-social-images CLI behaviour', () => {
 		const r = runScript('generate-social-images.ts', ['some-slug', '--preview-crop']);
 		assert.equal(r.status, 1);
 		assert.match(r.stderr, /--preview-crop only works with --render-only/);
+	});
+
+	it('other argument errors are reported before the missing-token error', () => {
+		const cases: [string[], RegExp][] = [
+			[[], /Usage: tsx scripts\/generate-social-images\.ts <slug>/],
+			[['--all', 'some-slug'], /Use either --all or one slug, not both/],
+			[['some-slug', '--published-only'], /--published-only only applies with --all/],
+			[['--repair-seo-image-shape'], /Usage: tsx scripts\/generate-social-images\.ts --repair-seo-image-shape <slug>/],
+			[['--repair-seo-image-shape', '--all', 'some-slug'], /Use either --repair-seo-image-shape --all or one slug, not both/],
+			[['--repair-seo-image-shape', '--drop-social-image-field', 'some-slug'], /Cannot combine --repair-seo-image-shape with --drop-social-image-field/],
+			[['--repair-seo-image-shape', '--published-only', 'some-slug'], /--published-only only applies with --all/],
+		];
+		for (const [args, expected] of cases) {
+			const r = runScript('generate-social-images.ts', args);
+			assert.equal(r.status, 1, args.join(' '));
+			assert.match(r.stderr, expected, args.join(' '));
+			assert.doesNotMatch(r.stderr, /No bearer token/, args.join(' '));
+		}
+	});
+
+	it('a valid invocation with no token still stops at the missing-token error', () => {
+		const r = runScript('generate-social-images.ts', ['some-slug', '--render-only']);
+		assert.equal(r.status, 1);
+		assert.match(r.stderr, /No bearer token/);
 	});
 });
 

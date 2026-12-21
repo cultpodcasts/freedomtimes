@@ -1136,13 +1136,8 @@ async function main() {
 		previewCrop: cardOpts.previewCrop,
 	};
 
-	const { apiUrl, token } = await resolveApiAndToken();
-
-	if (!token) {
-		console.error('No bearer token: set EMDASH_TOKEN / EMDASH_STAGING_TOKEN or use ~/.config/emdash/auth.json');
-		process.exit(1);
-	}
-
+	// Validate arguments before looking for an EmDash token, so usage errors are reported
+	// even on machines (and CI) with no token or ~/.config/emdash/auth.json.
 	if (repairSeoImageShape) {
 		if (dropSocialImageField) {
 			console.error('Cannot combine --repair-seo-image-shape with --drop-social-image-field.');
@@ -1165,7 +1160,31 @@ async function main() {
 			console.error('Use either --repair-seo-image-shape --all or one slug, not both.');
 			process.exit(1);
 		}
+	} else {
+		if (!slug && !all) {
+			for (const line of generatorUsageLines()) console.error(line);
+			process.exit(1);
+		}
 
+		if (all && slug) {
+			console.error('Use either --all or one slug, not both.');
+			process.exit(1);
+		}
+
+		if (publishedOnly && !all) {
+			console.error('--published-only only applies with --all');
+			process.exit(1);
+		}
+	}
+
+	const { apiUrl, token } = await resolveApiAndToken();
+
+	if (!token) {
+		console.error('No bearer token: set EMDASH_TOKEN / EMDASH_STAGING_TOKEN or use ~/.config/emdash/auth.json');
+		process.exit(1);
+	}
+
+	if (repairSeoImageShape) {
 		const repairOpts: RepairSeoImageOptions = {
 			noPublish,
 			...(repairSeoImageForce ? { forceRepair: true } : {}),
@@ -1203,12 +1222,6 @@ async function main() {
 		return;
 	}
 
-
-	if (!slug && !all) {
-		for (const line of generatorUsageLines()) console.error(line);
-		process.exit(1);
-	}
-
 	if (dropSocialImageField) {
 		const { emdashMcpToolsCall } = await import('./emdash-mcp-client.mjs');
 		console.log('Removing posts.social_image from schema (schema_delete_field)...');
@@ -1224,16 +1237,6 @@ async function main() {
 				err instanceof Error ? err.message : err,
 			);
 		}
-	}
-
-	if (all && slug) {
-		console.error('Use either --all or one slug, not both.');
-		process.exit(1);
-	}
-
-	if (publishedOnly && !all) {
-		console.error('--published-only only applies with --all');
-		process.exit(1);
 	}
 
 	const fonts = await loadCardFonts();
