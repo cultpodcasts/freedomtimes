@@ -165,3 +165,36 @@ describe('visible publish date and time (#221)', () => {
 		assert.equal(articleDateTimeAttr('soon'), 'soon');
 	});
 });
+
+describe('inline link spacing (#221)', () => {
+	// Astro drops the whitespace when a line break sits between text and an inline tag, which
+	// rendered "emailingnewsroom@..." on /editorial-standards. Such breaks need an explicit {' '}.
+	// Lines ending in } (e.g. the author list's {post.publishedAt && (...)} block before the
+	// title link) are skipped: those are flex items separated by a CSS gap, not running text.
+	const INLINE = '(?:a|strong|em|b|i|span|time|code|abbr|small|sup|sub)';
+
+	it('editorial standards and author pages never put a line break right before or after an inline tag', () => {
+		for (const rel of ['../src/pages/editorial-standards.astro', '../src/components/AuthorPageView.astro']) {
+			const lines = read(rel).split(/\r?\n/);
+			for (let i = 0; i < lines.length - 1; i++) {
+				const a = lines[i].trimEnd();
+				const b = lines[i + 1].trimStart();
+				if (/[\w,.;:!?)']$/.test(a) && !a.endsWith("{' '}")) {
+					assert.doesNotMatch(b, new RegExp('^<' + INLINE + '[\\s>]'), rel + ':' + (i + 1) + ' line break before inline tag loses the space');
+				}
+				if (new RegExp('</' + INLINE + '>$').test(a)) {
+					assert.doesNotMatch(b, /^[\w(&'"{]/, rel + ':' + (i + 1) + ' line break after inline tag loses the space');
+				}
+			}
+		}
+	});
+
+	it('the corrected sentences keep an explicit space before each link', () => {
+		const standards = read('../src/pages/editorial-standards.astro');
+		assert.match(standards, /by emailing\{' '\}\s*<a href="mailto:newsroom@freedomtimes\.news">/);
+		assert.match(standards, /or through our\{' '\}\s*<a href="\/contact-us">/);
+		const author = read('../src/components/AuthorPageView.astro');
+		assert.match(author, /and our\{' '\}\s*<a href="\/editorial-standards">/);
+		assert.match(author, /policy<\/a>, or\{' '\}\s*<a href="\/contact-us">/);
+	});
+});
