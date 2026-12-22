@@ -208,9 +208,19 @@ export interface ArticleJsonLdInput {
 	bylineName: string | null;
 	/** Byline record's profile / website URL, when set. */
 	bylineUrl?: string | null;
+	/**
+	 * Author page path or URL for this byline (#221). Used as author.url when set; otherwise the
+	 * byline record's URL.
+	 */
+	authorPageUrl?: string | null;
 	imageUrls: string[];
 	subjects: string[];
 	siteName: string;
+	/**
+	 * Publisher name for NewsArticle publisher.name (#221). Defaults to siteName. The visible
+	 * logotype is lowercase; the publisher name is the capitalised "Freedom Times".
+	 */
+	publisherName?: string;
 	section?: { name: string; url?: string } | null;
 }
 
@@ -247,7 +257,7 @@ export function buildNewsArticleJsonLd(input: ArticleJsonLdInput): Record<string
 	const { fields } = input;
 	const publisher = {
 		'@type': 'NewsMediaOrganization',
-		name: input.siteName,
+		name: input.publisherName ?? input.siteName,
 		url: absolute(input.origin, '/'),
 		logo: {
 			'@type': 'ImageObject',
@@ -259,7 +269,11 @@ export function buildNewsArticleJsonLd(input: ArticleJsonLdInput): Record<string
 	const author = input.bylineName
 		? (input.bylineName.trim().toLowerCase() === input.siteName.trim().toLowerCase()
 			? { '@type': 'Organization', name: input.bylineName, url: absolute(input.origin, '/') }
-			: withoutUndefined({ '@type': 'Person', name: input.bylineName, url: httpUrl(input.bylineUrl) }))
+			: withoutUndefined({
+					'@type': 'Person',
+					name: input.bylineName,
+					url: input.authorPageUrl ? absolute(input.origin, input.authorPageUrl) : httpUrl(input.bylineUrl),
+				}))
 		: undefined;
 
 	const about = [

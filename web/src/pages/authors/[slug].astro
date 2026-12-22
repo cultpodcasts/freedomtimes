@@ -1,0 +1,76 @@
+---
+/**
+ * Author page for the site's single byline (#221): /authors/he-who-shant-be-named.
+ * Any other author slug is the standard 404. Locked staging requires a session, like /subjects/<slug>.
+ */
+import AuthorPageView from '../../components/AuthorPageView.astro';
+import NotFoundView from '../../components/NotFoundView.astro';
+import { readOptionalEnv } from '../../lib/auth';
+import { rethrowLookupFailure } from '../../lib/content-store-guard';
+import { assertContentStoreReady } from '../../lib/content-store-guard-db';
+import { getOptionalEditorialSession, requireEditorialSession } from '../../lib/editorial-session';
+import { SITE_PUBLISHER_NAME } from '../../lib/site-brand';
+import { AUTHOR_NAME, AUTHOR_SLUG, buildAuthorProfileJsonLd, type AuthorPost } from '../../lib/authors';
+import { loadAuthorPosts } from '../../lib/authors-db';
+
+const isLocked = readOptionalEnv('SITE_ACCESS_MODE').trim().toLowerCase() !== 'public';
+
+let isAdmin = false;
+let isEditor = false;
+let isSignedIn = false;
+
+const sessionContext = {
+	cookies: Astro.cookies,
+	url: Astro.url,
+	request: Astro.request,
+	redirect: Astro.redirect,
+};
+
+if (isLocked) {
+	const session = await requireEditorialSession(sessionContext);
+	if (session instanceof Response) return session;
+	isAdmin = session.isAdmin;
+	isEditor = session.isEditor;
+	isSignedIn = true;
+} else {
+	const session = await getOptionalEditorialSession(sessionContext);
+	if (session) {
+		isAdmin = session.isAdmin;
+		isEditor = session.isEditor;
+		isSignedIn = true;
+	}
+}
+
+const slug = Astro.params.slug ?? '';
+const found = slug === AUTHOR_SLUG;
+let posts: AuthorPost[] = [];
+if (found) {
+	try {
+		posts = await loadAuthorPosts();
+	} catch (error) {
+		await rethrowLookupFailure(error, assertContentStoreReady);
+	}
+} else {
+	await assertContentStoreReady();
+}
+
+if (!found) Astro.response.status = 404;
+
+const description = `${AUTHOR_NAME} is the byline on Freedom Times articles. It is a pseudonym used for survivor safety.`;
+const jsonLd = found
+	? [buildAuthorProfileJsonLd({ origin: Astro.url.origin, description, posts, publisherName: SITE_PUBLISHER_NAME })]
+	: [];
+---
+
+{!found ? (
+	<NotFoundView />
+) : (
+	<AuthorPageView
+		isAdmin={isAdmin}
+		isSignedIn={isSignedIn}
+		isEditor={isEditor}
+		posts={posts}
+		description={description}
+		jsonLd={jsonLd}
+	/>
+)}

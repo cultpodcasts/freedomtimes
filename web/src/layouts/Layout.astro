@@ -10,7 +10,7 @@ import {
 	twitterImageSrc,
 	type OgImageSpec,
 } from '../lib/seo/og-images';
-import { SITE_DISPLAY_NAME } from '../lib/site-brand';
+import { SITE_DISPLAY_NAME, SITE_PUBLISHER_NAME } from '../lib/site-brand';
 import '../styles/global.css';
 
 interface Props {
@@ -110,7 +110,7 @@ const absoluteTwitterImage = twitterImageSrc(wideSpec);
 		<meta name="description" content={resolvedDescription} />
 		{!omitRobotsMeta && <meta name="robots" content={noindex ? 'noindex,nofollow' : 'index,follow,max-image-preview:large'} />}
 		{absoluteCanonical && <link rel="canonical" href={absoluteCanonical} />}
-		<meta property="og:site_name" content={siteName} />
+		<meta property="og:site_name" content={SITE_PUBLISHER_NAME} />
 		<meta property="og:type" content={ogType} />
 		<meta property="og:title" content={resolvedSocialTitle} />
 		<meta property="og:description" content={resolvedDescription} />

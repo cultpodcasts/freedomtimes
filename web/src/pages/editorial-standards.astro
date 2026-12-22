@@ -1,0 +1,149 @@
+---
+/**
+ * Editorial standards and corrections policy (#221, Google News readiness). Code-backed so it
+ * does not depend on CMS copy. Locked staging requires a session, like /subjects/<slug>.
+ */
+import Layout from '../layouts/Layout.astro';
+import Header from '../components/Header.astro';
+import { readOptionalEnv } from '../lib/auth';
+import { getOptionalEditorialSession, requireEditorialSession } from '../lib/editorial-session';
+import { AUTHOR_NAME, AUTHOR_PATH } from '../lib/authors';
+import { SITE_PUBLISHER_NAME } from '../lib/site-brand';
+
+const isLocked = readOptionalEnv('SITE_ACCESS_MODE').trim().toLowerCase() !== 'public';
+
+let isAdmin = false;
+let isEditor = false;
+let isSignedIn = false;
+
+const sessionContext = {
+	cookies: Astro.cookies,
+	url: Astro.url,
+	request: Astro.request,
+	redirect: Astro.redirect,
+};
+
+if (isLocked) {
+	const session = await requireEditorialSession(sessionContext);
+	if (session instanceof Response) return session;
+	isAdmin = session.isAdmin;
+	isEditor = session.isEditor;
+	isSignedIn = true;
+} else {
+	const session = await getOptionalEditorialSession(sessionContext);
+	if (session) {
+		isAdmin = session.isAdmin;
+		isEditor = session.isEditor;
+		isSignedIn = true;
+	}
+}
+
+const path = '/editorial-standards';
+const description = 'How Freedom Times reports, checks and sources its stories, and how to ask for a correction.';
+const jsonLd = [{
+	'@context': 'https://schema.org',
+	'@type': 'WebPage',
+	name: 'Editorial standards and corrections',
+	description,
+	url: new URL(path, Astro.url.origin).toString(),
+	publisher: { '@type': 'NewsMediaOrganization', name: SITE_PUBLISHER_NAME, url: new URL('/', Astro.url.origin).toString() },
+}];
+---
+
+<Layout title="Editorial standards and corrections" description={description} canonicalUrl={path} jsonLd={jsonLd}>
+	<div class="policy-page">
+		<Header isAdmin={isAdmin} isSignedIn={isSignedIn} isEditor={isEditor} />
+		<div class="policy-body">
+			<p class="kicker">Editorial policy</p>
+			<h1>Editorial standards and corrections</h1>
+
+			<h2>Who we are</h2>
+			<p>
+				Freedom Times is an independent publication covering cults, coercive groups and the people
+				affected by them, with a focus on the UK and Europe. It is written by cult-abuse survivors
+				with experience of working with the media and of supporting survivors online. Our articles
+				appear under the byline <a href={AUTHOR_PATH}>{AUTHOR_NAME}</a>, a pseudonym used for
+				survivor safety. Read more <a href="/about-us">about Freedom Times</a>.
+			</p>
+
+			<h2>Our reporting</h2>
+			<ul>
+				<li>We aim to report accurately and fairly, and to distinguish clearly between reported fact, allegation and comment.</li>
+				<li>We base our stories on sources such as court records, official statements and reporting by established news organisations, and we link to or name those sources in the article.</li>
+				<li>Where a person or organisation is accused of wrongdoing, we say what stage any legal proceedings have reached, for example charged, on trial, convicted or acquitted.</li>
+				<li>Allegations are reported as allegations unless they have been established, for example by a court.</li>
+			</ul>
+
+			<h2>Sources and privacy</h2>
+			<p>
+				We take the privacy and protection of sources very seriously. We do not publish information
+				that could identify a confidential source or put a survivor at risk. If you have information
+				for us, you can <a href="/submit-a-tip">submit a tip</a>.
+			</p>
+
+			<h2>Corrections</h2>
+			<p>
+				If you think something we have published is wrong, please tell us by emailing{' '}
+				<a href="mailto:newsroom@freedomtimes.news">newsroom@freedomtimes.news</a> or through our{' '}
+				<a href="/contact-us">contact page</a>. Please include the article link and what you believe
+				is inaccurate.
+			</p>
+			<p>
+				We review every correction request. When we find an error, we correct the article. When we
+				update an article after publication, the article shows an Updated date and time.
+			</p>
+
+
+		</div>
+	</div>
+</Layout>
+
+<style>
+	.policy-page {
+		max-width: var(--max-width-main);
+		margin: 0 auto;
+	}
+
+	.policy-body {
+		padding: 0 var(--page-padding-side) 4rem;
+	}
+
+	.kicker {
+		margin: 0 0 0.4rem;
+		font-family: 'Inter', sans-serif;
+		font-size: 0.75rem;
+		font-weight: 700;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+		color: #555555;
+	}
+
+	h1 {
+		margin: 0 0 1.25rem;
+		font-family: 'Playfair Display', serif;
+		font-weight: 900;
+		font-size: clamp(2rem, 4vw, 3rem);
+		line-height: 1.05;
+		letter-spacing: -0.02em;
+	}
+
+	h2 {
+		margin: 2rem 0 0.6rem;
+		font-family: 'Playfair Display', serif;
+		font-weight: 800;
+		font-size: 1.5rem;
+	}
+
+	.policy-body p,
+	.policy-body li {
+		font-family: 'Source Serif 4', serif;
+		font-size: 1.1rem;
+		line-height: 1.6;
+		color: #333333;
+		max-width: 44rem;
+	}
+
+	.policy-body a {
+		color: #0044bb;
+	}
+</style>
