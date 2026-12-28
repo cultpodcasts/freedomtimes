@@ -127,7 +127,7 @@ export function ciStagingTarget({ databases, env = {}, provenanceMatches = [] })
 	return { identified: false, names, note: `staging DB ${configured} not found in the organisation` };
 }
 
-/** @typedef {{ prefix: string, family: string, environment: "staging" | "production", keepNewest: number, keepDays: number, maxAgeDays: number, floorNewest: number, legacyMinuteStamp?: boolean }} RetentionRule */
+/** @typedef {{ prefix: string, family: string, environment: "staging" | "production", keepNewest: number, keepDays: number, maxAgeDays: number, floorNewest: number, legacyMinuteStamp?: boolean, preSuffix?: boolean }} RetentionRule */
 
 /** @returns {RetentionRule[]} */
 export function defaultRules({
@@ -159,14 +159,16 @@ export function defaultRules({
 	// prod-backup-* / staging-backup-* (and legacy prod-rollback-* checkpoints) are the same backups.
 	const prodFamily = "prod-rollback-*/prod-backup-*";
 	const stagingFamily = "staging-rollback-*/staging-backup-*";
+	// preSuffix (#177): operator checkpoints named <prefix><stamp>-pre-<what> are the same backups.
 	return [
 		{ prefix: "staging-rollback-", family: stagingFamily, ...staging },
 		{ prefix: "staging-backup-", family: stagingFamily, ...staging },
+		{ prefix: "staging-prerollback-", family: stagingFamily, ...staging },
 		{ prefix: "ci-staging-backup-", family: "ci-staging-backup-*", ...staging },
 		{ prefix: "prod-rollback-", family: prodFamily, ...production, legacyMinuteStamp: true },
 		{ prefix: "prod-backup-", family: prodFamily, ...production },
 		{ prefix: "ci-rollback-", family: "ci-rollback-*", ...production },
-	];
+	].map((rule) => ({ ...rule, preSuffix: true }));
 }
 
 /**
@@ -196,7 +198,11 @@ const STAMP_RE = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/;
 /** Old-style prod-rollback-YYYYMMDD-HHMM (no seconds), only for rules with legacyMinuteStamp. */
 const LEGACY_MINUTE_STAMP_RE = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})$/;
 
-function stampMatch(rest, rule) {
+/** `-pre-<what>` after the stamp, only for rules with preSuffix (never --ci-staging-only). */
+const PRE_SUFFIX_RE = /-pre-[a-z0-9-]+$/;
+
+function stampMatch(value, rule) {
+	const rest = rule.preSuffix ? value.replace(PRE_SUFFIX_RE, "") : value;
 	const m = STAMP_RE.exec(rest);
 	if (m) return m.slice(1).map(Number);
 	if (rule.legacyMinuteStamp) {
@@ -208,7 +214,8 @@ function stampMatch(rest, rule) {
 
 /**
  * The rule a database name belongs to, or null. The rest of the name after the prefix must be
- * exactly a YYYYMMDD-HHMMSS stamp, so e.g. prod-backup-manual or prod-rollback-pre-x never match.
+ * a YYYYMMDD-HHMMSS stamp (operator mode also allows a `-pre-<what>` after it), so e.g.
+ * prod-backup-manual or prod-rollback-pre-x never match.
  * @param {string} name
  * @param {RetentionRule[]} rules
  */
@@ -597,7 +604,7 @@ Dry-run by default: lists CI backup branches with ages and what the policy would
 /** Local .db path for a branch: .release/backups/emdash-<production|staging>-<stamp>.db */
 export function localBackupPath(entry, backupsDir) {
 	const stamp = entry.name.slice(entry.prefix.length);
-	if (!/^\d{8}-\d{4}(\d{2})?$/.test(stamp)) throw new Error(`unexpected backup branch name ${entry.name}`);
+	if (!/^\d{8}-\d{4}(\d{2})?(-pre-[a-z0-9-]+)?$/.test(stamp)) throw new Error(`unexpected backup branch name ${entry.name}`);
 	return path.join(backupsDir, `emdash-${entry.environment}-${stamp}.db`);
 }
 

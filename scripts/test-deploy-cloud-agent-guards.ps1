@@ -1197,8 +1197,7 @@ Assert-True ($commonText -match 'Assert-TursoDatabaseHeadroom -RepoRoot \(Split-
 $wfText = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "../.github/workflows/deploy-worker.yml")
 $pruneIdx = $wfText.IndexOf("turso-backup-retention.mjs --ci-staging-only --delete")
 $stagingDeployIdx = $wfText.IndexOf("deploy-staging-local.ps1 -WorkerOnly -TursoBranchBackup")
-# The workflow step lands separately (needs a token with workflow scope); once present it must precede the staging backup.
-Assert-True ($pruneIdx -lt 0 -or $pruneIdx -lt $stagingDeployIdx) "deploy-worker.yml prunes staging-rollback branches (if wired) before the staging backup"
+Assert-True ($pruneIdx -gt 0 -and $pruneIdx -lt $stagingDeployIdx) "deploy-worker.yml prunes staging-rollback branches before the staging backup"
 Assert-True (([regex]::Matches($wfText, 'turso-backup-retention\.mjs[^\n]*--delete')).Count -eq ([regex]::Matches($wfText, 'turso-backup-retention\.mjs --ci-staging-only --delete')).Count) "deploy-worker.yml runs retention --delete only in --ci-staging-only mode"
 
 Write-Host "=== PR #198 content backend / Turso bypass ==="

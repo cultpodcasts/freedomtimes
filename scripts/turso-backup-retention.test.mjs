@@ -608,3 +608,16 @@ test("run --check-limit: no token skips locally, fails closed on Actions; non-20
 	assert.equal(await run(["--check-limit"], { env: CI_ENV, fetch: full.fetch, ...quiet }), 4);
 	assert.equal(await run(["--check-limit", "--limit-threshold", "96"], { env: CI_ENV, fetch: full.fetch, ...quiet }), 0);
 });
+
+test("operator rules recognise -pre- suffixes and staging-prerollback; --ci-staging-only does not (#177)", () => {
+	const names = [
+		"staging-prerollback-20261001-120000",
+		"staging-backup-20261001-120000-pre-upgrade",
+		"prod-rollback-20261001-120000-pre-emdash-18",
+	];
+	for (const n of names) assert.ok(matchRule(n, defaultRules()), n);
+	assert.equal(matchRule("prod-rollback-pre-x", defaultRules()), null);
+	for (const n of [...names, "staging-rollback-20261001-120000-pre-x"]) assert.equal(matchRule(n, ciStagingOnlyRules()), null, n);
+	const rule = matchRule(names[2], defaultRules());
+	assert.equal(parseNameStamp(names[2], rule).toISOString(), "2026-10-01T12:00:00.000Z");
+});

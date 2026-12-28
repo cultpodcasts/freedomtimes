@@ -156,6 +156,18 @@ jobs:
       - name: Install pinned Turso CLI (sha256-verified, no secrets)
         run: bash ./scripts/ci-install-turso-cli.sh
 
+      # #177: delete-only, staging-rollback-<stamp> only; newest 10 and anything under 7 days stay.
+      # Never fails the deploy. Production backups are never deleted in CI.
+      - name: Prune old staging-rollback branches
+        continue-on-error: true
+        env:
+          TURSO_API_TOKEN: ${{ secrets.TURSO_TOKEN_STAGING }}
+          TF_VAR_TURSO_ORGANIZATION: ${{ vars.TF_VAR_TURSO_ORGANIZATION }}
+          TF_VAR_TURSO_DATABASE_NAME_STAGING: ${{ vars.TF_VAR_TURSO_DATABASE_NAME_STAGING }}
+          # Optional: lets live staging provenance resolve; without it the name above identifies the target.
+          DEPLOY_PROVENANCE_TOKEN: ${{ secrets.DEPLOY_PROVENANCE_TOKEN }}
+        run: node ./scripts/turso-backup-retention.mjs --ci-staging-only --delete --max-delete 20
+
       - name: Deploy staging Worker (backup branch, build, migrate, deploy, verify)
         shell: pwsh
         env:
