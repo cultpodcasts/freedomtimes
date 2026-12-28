@@ -157,17 +157,19 @@ jobs:
         run: bash ./scripts/ci-install-turso-cli.sh
 
       # #177: delete-only, staging-rollback-<stamp> only; newest 10 and anything under 7 days stay.
-      # Never fails the deploy. Production backups are never deleted in CI.
+      # At most 20 per run, oldest first. Never fails the deploy. Production backups are never deleted in CI.
       # Skipped on the PR that added it, so nothing is deleted before that PR is merged.
       - name: Prune old staging-rollback branches
-        if: github.head_ref != 'fix/177-turso-staging-prune'
+        if: github.head_ref != 'fix/177-turso-staging-prune' && steps.content_backend.outputs.skip_turso != 'true'
         continue-on-error: true
+        timeout-minutes: 5
         env:
           TURSO_API_TOKEN: ${{ secrets.TURSO_TOKEN_STAGING }}
           TF_VAR_TURSO_ORGANIZATION: ${{ vars.TF_VAR_TURSO_ORGANIZATION }}
           TF_VAR_TURSO_DATABASE_NAME_STAGING: ${{ vars.TF_VAR_TURSO_DATABASE_NAME_STAGING }}
-          # Optional: lets live staging provenance resolve; without it the name above identifies the target.
-          DEPLOY_PROVENANCE_TOKEN: ${{ secrets.DEPLOY_PROVENANCE_TOKEN }}
+          # Never deleted: the database this URL names (the live staging one, whatever it is called).
+          # Matched by host and never printed. Staging provenance is behind the Auth0 lock.
+          TURSO_STAGING_EMDASH_DB_URL: ${{ secrets.TURSO_STAGING_EMDASH_DB_URL }}
         run: node ./scripts/turso-backup-retention.mjs --ci-staging-only --delete --max-delete 20
 
       - name: Deploy staging Worker (backup branch, build, migrate, deploy, verify)

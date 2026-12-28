@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
 import {
+	ciStagingBatch,
 	ciStagingDeleteRefusals,
 	ciStagingOnlyRules,
 	databaseLimitCheck,
@@ -512,9 +513,10 @@ test("--ci-staging-only delete is allowed on Actions but capped and staging-only
 	assert.match(ciStagingDeleteRefusals({ plan: [] }).join(" "), /staging target was not identified/);
 	const ok = [del("staging-rollback-20250101-000000")];
 	assert.deepEqual(deleteRefusals({ plan: ok, env: { GITHUB_ACTIONS: "true" }, ciStagingOnly: true, liveStaging: LS }), []);
-	assert.equal(ciStagingDeleteRefusals({ plan: ok, maxDelete: 0, liveStaging: LS }).length, 1);
+	assert.equal(ciStagingDeleteRefusals({ plan: ok, maxDelete: -1, liveStaging: LS }).length, 1);
+	// A plan above the cap is not refused: ciStagingBatch trims it.
 	const many = Array.from({ length: 21 }, (_, i) => del(`staging-rollback-2025010${1 + (i % 9)}-0000${String(i).padStart(2, "0")}`));
-	assert.match(ciStagingDeleteRefusals({ plan: many, liveStaging: LS }).join(" "), /above --max-delete 20/);
+	assert.deepEqual(ciStagingDeleteRefusals({ plan: many, liveStaging: LS }), []);
 	for (const bad of [
 		del("prod-rollback-20250101-000000", { prefix: "prod-rollback-", environment: "production" }),
 		del("freedomtimes-emdash-staging"),
@@ -525,6 +527,14 @@ test("--ci-staging-only delete is allowed on Actions but capped and staging-only
 	// Every other mode still refuses on GitHub Actions.
 	const r = deleteRefusals({ plan: ok, expectCount: 1, env: { GITHUB_ACTIONS: "true" }, liveProduction: { identified: true }, liveStaging: { identified: true } });
 	assert.ok(r.some((x) => /never run on GitHub Actions/.test(x)));
+});
+
+test("ciStagingBatch takes the oldest deletions first, up to the cap", () => {
+	const e = (day, action = "delete") => ({ name: `staging-rollback-202501${day}-000000`, createdUtc: `2025-01-${day}T00:00:00.000Z`, action });
+	const plan = [e("04"), e("03"), e("01", "keep"), e("02")];
+	assert.deepEqual(ciStagingBatch(plan, 2).map((x) => x.createdUtc.slice(8, 10)), ["02", "03"]);
+	assert.equal(ciStagingBatch(plan).length, 3);
+	assert.deepEqual(ciStagingBatch(plan, 0), []);
 });
 
 test("databaseLimitCheck fails at 95+ with the MSI retention command", () => {
@@ -540,13 +550,16 @@ test("databaseLimitCheck fails at 95+ with the MSI retention command", () => {
 
 // --- PR #176 cycle 1: main() end to end via run() with a stubbed fetch ---
 
-function stubTurso(names, { listStatus = 200 } = {}) {
+function stubTurso(names, { listStatus = 200, failDelete = [] } = {}) {
 	const calls = [];
 	const fetch = async (url, init = {}) => {
 		const u = String(url);
 		calls.push({ method: init.method || "GET", url: u });
 		if (u.includes("deploy-provenance")) return { ok: false, status: 401, json: async () => ({}) };
-		if ((init.method || "GET") === "DELETE") return { ok: true, status: 200, json: async () => ({}) };
+		if ((init.method || "GET") === "DELETE") {
+			const ok = !failDelete.includes(decodeURIComponent(u.split("/").pop()));
+			return { ok, status: ok ? 200 : 500, json: async () => ({}) };
+		}
 		if (listStatus !== 200) return { ok: false, status: listStatus, json: async () => ({}) };
 		return { ok: true, status: 200, json: async () => ({ databases: names.map((n) => db(n)) }) };
 	};
@@ -571,14 +584,40 @@ test("run --ci-staging-only --delete on Actions deletes only old staging-rollbac
 	const t = stubTurso([...others, ...old]);
 	const code = await run(["--ci-staging-only", "--delete", ...emptyDirs], { env: CI_ENV, fetch: t.fetch, ...quiet });
 	assert.equal(code, 0);
-	assert.deepEqual(t.deletes().sort(), old.slice(10).sort());
+	assert.deepEqual(t.deletes(), old.slice(10).reverse()); // oldest first
 });
 
-test("run --ci-staging-only refuses above --max-delete and when the staging target is missing", async () => {
+test("run --ci-staging-only above the cap deletes the oldest --max-delete and leaves the rest", async () => {
+	const old = Array.from({ length: 35 }, (_, i) => `staging-rollback-${realStamp(20 + i)}`);
+	const t = stubTurso(["freedomtimes-emdash-staging", ...old]);
+	const lines = [];
+	const code = await run(["--ci-staging-only", "--delete", "--max-delete", "20", ...emptyDirs], { env: CI_ENV, fetch: t.fetch, out: () => {}, err: (l) => lines.push(l) });
+	assert.equal(code, 0);
+	assert.deepEqual(t.deletes(), old.slice(15).reverse());
+	assert.match(lines.join("\n"), /deleted 20 staging-rollback branch\(es\), 0 failed, 5 left for later runs/);
+});
+
+test("run --ci-staging-only carries on after a failed delete and exits non-zero", async () => {
+	const old = Array.from({ length: 13 }, (_, i) => `staging-rollback-${realStamp(20 + i)}`);
+	const t = stubTurso(["freedomtimes-emdash-staging", ...old], { failDelete: [old[12]] });
+	const lines = [];
+	const code = await run(["--ci-staging-only", "--delete", ...emptyDirs], { env: CI_ENV, fetch: t.fetch, out: () => {}, err: (l) => lines.push(l) });
+	assert.equal(code, 3);
+	assert.deepEqual(t.deletes(), [old[12], old[11], old[10]]);
+	assert.match(lines.join("\n"), new RegExp(`NOT deleted ${old[12]} .*HTTP 500`));
+	assert.match(lines.join("\n"), /deleted 2 staging-rollback branch\(es\), 1 failed, 0 left/);
+});
+
+test("run --ci-staging-only never deletes the database TURSO_STAGING_EMDASH_DB_URL names", async () => {
 	const old = Array.from({ length: 13 }, (_, i) => `staging-rollback-${realStamp(20 + i)}`);
 	const t = stubTurso(["freedomtimes-emdash-staging", ...old]);
-	assert.equal(await run(["--ci-staging-only", "--delete", "--max-delete", "2", ...emptyDirs], { env: CI_ENV, fetch: t.fetch, ...quiet }), 2);
-	assert.deepEqual(t.deletes(), []);
+	const env = { ...CI_ENV, TURSO_STAGING_EMDASH_DB_URL: `libsql://${old[12]}-${ORG}.aws-eu-west-1.turso.io` };
+	assert.equal(await run(["--ci-staging-only", "--delete", ...emptyDirs], { env, fetch: t.fetch, ...quiet }), 0);
+	assert.deepEqual(t.deletes(), [old[11], old[10]]);
+});
+
+test("run --ci-staging-only refuses when the staging target is missing", async () => {
+	const old = Array.from({ length: 13 }, (_, i) => `staging-rollback-${realStamp(20 + i)}`);
 	const t2 = stubTurso(old);
 	assert.equal(await run(["--ci-staging-only", "--delete", ...emptyDirs], { env: CI_ENV, fetch: t2.fetch, ...quiet }), 2);
 	assert.deepEqual(t2.deletes(), []);
