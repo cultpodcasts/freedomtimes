@@ -22,8 +22,8 @@ import { maybeInlinePdfMediaDisposition } from './lib/inline-pdf-media';
 import { recordPageView } from './lib/page-view-analytics';
 import { buildRobotsTxt } from './lib/robots-txt';
 import { resolveRemovedRouteResponse } from './lib/removed-routes';
-import { refuseAnonymousContentRead } from './lib/content-read-guard';
-import { authorizeReaderApiRequest } from './lib/editorial-session';
+import { hasActiveEmDashSession, isSitemapXmlPath, refuseAnonymousContentRead } from './lib/content-read-guard';
+import { authorizeEditorialApiRequest } from './lib/editorial-session';
 import { resolveCanonicalRedirect } from './lib/seo/article-seo';
 import {
   defaultSitemapCache,
@@ -178,6 +178,15 @@ async function maybeInjectNativeShellBridge(path: string, response: Response): P
   });
 }
 
+/** The one query this file runs on EmDash's database. */
+type EmDashUsersDb = {
+  selectFrom(table: 'users'): {
+    select(column: 'disabled'): {
+      where(column: 'id', op: '=', value: string): { executeTakeFirst(): Promise<{ disabled: number } | undefined> };
+    };
+  };
+};
+
 // #128: a 500.astro render marked "content store unavailable" leaves as a 503 + Retry-After (Astro
 // pins 500.astro to status 500). Wraps every return path, including the error-page render.
 // PR #198: every 5xx HTML page (500.astro, its 503 variant, EmDash 503s, a middleware throw) also
@@ -283,6 +292,14 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
     if (canonicalTarget) {
       return context.redirect(canonicalTarget, 301);
     }
+  }
+
+  // Locked staging has no sitemaps: they would list post URLs and media keys to anyone (#264).
+  if (isLockedSiteAccess() && isSitemapXmlPath(path)) {
+    return new Response('Not Found', {
+      status: 404,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store' },
+    });
   }
 
   // Sitemaps: edge-cached, never 404 on a generation failure (last-known-good, else 503 + Retry-After).
@@ -435,8 +452,18 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
     locked: isLockedSiteAccess(),
     pathname: path,
     hasEmDashUser: Boolean((context.locals as { user?: unknown }).user),
-    authorizeSiteSession: () => authorizeReaderApiRequest(context),
-    hasEmDashSession: async () => Boolean(await context.session?.get('user')),
+    authorizeSiteSession: () => authorizeEditorialApiRequest(context),
+    hasEmDashSession: () =>
+      hasActiveEmDashSession({
+        readSessionUser: () => context.session?.get('user'),
+        findUser: async (id) =>
+          (context.locals as { emdash?: { db?: EmDashUsersDb } }).emdash?.db
+            ?.selectFrom('users')
+            .select('disabled')
+            .where('id', '=', id)
+            .executeTakeFirst(),
+        waitUntil,
+      }),
   });
   if (contentReadRefusal) return contentReadRefusal;
 

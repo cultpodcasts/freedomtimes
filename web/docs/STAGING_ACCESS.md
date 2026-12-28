@@ -34,9 +34,11 @@ EmDash serves some `/_emdash/api/*` routes to anyone. On locked staging the midd
 - `/_emdash/api/search` and `/_emdash/api/search/suggest` (titles and snippets)
 - `/_emdash/api/comments/*`
 
-A Freedom Times session (`admin`, `editor`, `staging-reader`) or an EmDash admin session gets through. An API or OAuth **token** does not on these routes: EmDash does not read tokens on its public routes. Use the MCP `search` tool instead.
+It also answers **404** to `/sitemap.xml` and every `/sitemap-*.xml` there: they list post URLs and media keys.
 
-Still anonymous on staging, on purpose: sign-in, OAuth and MCP discovery, setup status, `health`, `auth/mode`, toolbar labels, `snapshot` (needs a signed preview header), and `media/file/<key>` (images the site, emails and social previews load; a file needs its exact storage key).
+A Freedom Times session (`admin`, `editor`, `staging-reader`) or an EmDash session for a user who still exists and is not disabled gets through. An API or OAuth **token** does not on these routes: EmDash does not read tokens on its public routes. Use the MCP `search` tool instead.
+
+Still anonymous on staging, on purpose: sign-in, OAuth and MCP discovery, setup status, `health`, `auth/mode`, toolbar labels, `site/domain-proof` (POST only; answers the token of a domain check in progress), `snapshot` (needs a signed preview header), and `media/file/<key>` (images the site, emails and social previews load; a file needs its exact storage key).
 
 **Never** add staging-only public exceptions. Do not add reader or editorial paths to `AUTH_BYPASS_RULES` in middleware.
 

@@ -5,8 +5,9 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
-	ANONYMOUS_CONTENT_ROUTES,
+	hasActiveEmDashSession,
 	isEmDashContentRoutePath,
+	isSitemapXmlPath,
 	refuseAnonymousContentRead,
 } from '../src/lib/content-read-guard.ts';
 
@@ -71,6 +72,64 @@ describe('refusal', () => {
 		assert.equal(await refuse({ authorizeSiteSession: async () => ({ user: 'reader' }) as never }), null);
 		assert.equal(await refuse({ hasEmDashSession: async () => true }), null);
 	});
+
+	it('does not read the site session when the EmDash session is enough', async () => {
+		let reads = 0;
+		const authorizeSiteSession = async () => {
+			reads += 1;
+			return refusal;
+		};
+		assert.equal(await refuse({ hasEmDashSession: async () => true, authorizeSiteSession }), null);
+		assert.equal(reads, 0);
+	});
+});
+
+describe('EmDash session', () => {
+	const active = {
+		readSessionUser: async () => ({ id: 'u1' }),
+		findUser: async () => ({ disabled: 0 }),
+		waitUntil: () => {},
+	};
+	const check = (overrides: Partial<Parameters<typeof hasActiveEmDashSession>[0]> = {}) =>
+		hasActiveEmDashSession({ ...active, ...overrides });
+
+	it('counts only for a user who exists and is not disabled', async () => {
+		assert.equal(await check(), true);
+		assert.equal(await check({ findUser: async () => ({ disabled: 1 }) }), false);
+		assert.equal(await check({ findUser: async () => undefined }), false);
+		assert.equal(await check({ readSessionUser: async () => undefined }), false);
+		assert.equal(await check({ readSessionUser: () => undefined }), false);
+	});
+
+	it('fails closed on errors and on a session read that never settles', async () => {
+		assert.equal(await check({ readSessionUser: async () => Promise.reject(new Error('kv')) }), false);
+		assert.equal(await check({ findUser: async () => Promise.reject(new Error('db')) }), false);
+		const anchored: Promise<unknown>[] = [];
+		const stalled = check({
+			readSessionUser: () => new Promise(() => {}),
+			timeoutMs: 20,
+			waitUntil: (task) => anchored.push(task),
+		});
+		assert.equal(await stalled, false);
+		assert.equal(anchored.length, 1);
+	});
+});
+
+describe('sitemaps', () => {
+	it('matches every sitemap XML path', () => {
+		for (const path of ['/sitemap.xml', '/sitemap-posts.xml', '/sitemap-posts-2.xml', '/sitemap-pages.xml', '/sitemap-site-pages.xml', '/SITEMAP.XML', '/%73itemap.xml', '//sitemap.xml', '/sitemap.xml/']) {
+			assert.equal(isSitemapXmlPath(path), true, path);
+		}
+		for (const path of ['/sitemap', '/posts/sitemap.xml', '/robots.txt']) {
+			assert.equal(isSitemapXmlPath(path), false, path);
+		}
+	});
+
+	it('are refused on a locked site before anything generates them', () => {
+		const middleware = read('../src/middleware.ts');
+		const gate = middleware.indexOf('if (isLockedSiteAccess() && isSitemapXmlPath(path))');
+		assert.ok(gate > 0 && gate < middleware.indexOf('serveSitemapResiliently({'));
+	});
 });
 
 describe('EmDash public API routes', () => {
@@ -94,7 +153,7 @@ describe('EmDash public API routes', () => {
 		const lists = ['const PUBLIC_API_PREFIXES = [', 'const PUBLIC_API_EXACT = new Set(['].map((start) => {
 			const from = source.indexOf(start);
 			assert.ok(from >= 0, `EmDash no longer has "${start}": review its public routes`);
-			const body = source.slice(from + start.length, source.indexOf(']', from + start.length));
+			const body = source.slice(from + start.length, source.indexOf('\n]', from + start.length));
 			return [...body.matchAll(/^\s*"([^"]+)",/gm)].map((match) => match[1]!);
 		});
 		const routes = lists.flat();
@@ -103,7 +162,6 @@ describe('EmDash public API routes', () => {
 			const harmless = HARMLESS.some((entry) => (entry.endsWith('/') ? route.startsWith(entry) : route === entry));
 			assert.ok(harmless || isEmDashContentRoutePath(route), `unclassified EmDash public route ${route}`);
 		}
-		assert.equal(ANONYMOUS_CONTENT_ROUTES.length, 2);
 	});
 
 	it('the guard runs ahead of the /_emdash auth bypass', () => {
