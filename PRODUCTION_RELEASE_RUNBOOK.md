@@ -188,8 +188,10 @@ Required manual checks after the diff and before content promotion:
 
 ```powershell
 # Confirm collection metadata in both environments
-npx --prefix web emdash schema get posts -u $env:EMDASH_STAGING_URL -t $env:EMDASH_STAGING_TOKEN --json
-npx --prefix web emdash schema get posts -u $env:EMDASH_PRODUCTION_URL -t $env:EMDASH_PRODUCTION_TOKEN --json
+cd web
+node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_STAGING_URL schema_get_collection '{"slug":"posts"}'
+node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_PRODUCTION_URL schema_get_collection '{"slug":"posts"}'
+cd ..
 ```
 
 Then verify runtime visibility in production:
@@ -210,7 +212,7 @@ This includes content-integrity controls, not just content existence:
 2. Manual copy/paste or ad hoc shell transfer of JSON payloads is not an approved production method.
 3. Promoted text-bearing fields must be compared between staging and production before release sign-off.
 4. Mojibake signatures such as `ΓÇ`, `â€™`, `â€œ`, `â€`, or `╬ô├ç├û` are release blockers.
-5. If corruption is found in production while staging is clean, use `./scripts/repair-production-content-from-staging.ps1` with a rollback checkpoint rather than editing production content manually.
+5. If corruption is found in production while staging is clean, repair only the affected fields with MCP `content_update` (verified backup first, then `content_publish`). Do not use `scripts/repair-production-content-from-staging.ps1` on `posts` or `pages` ([#241](https://github.com/cultpodcasts/freedomtimes/issues/241)).
 
 Minimal single-item example:
 

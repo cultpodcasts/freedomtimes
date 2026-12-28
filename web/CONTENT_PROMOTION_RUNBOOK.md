@@ -372,11 +372,7 @@ node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_STAGING_URL content_get
 node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_PRODUCTION_URL content_get '{"collection":"posts","id":"example-post"}' | Out-File -Encoding utf8 ..\.tmp\integrity-production.json
 ```
 
-If production text is corrupted and staging is clean, use the guarded repair helper instead of manual edits:
-
-```powershell
-.\scripts\repair-production-content-from-staging.ps1 -Collection posts -Ids example-post -FieldNames excerpt -RollbackMetadataFile .\.release\rollback-branches\<timestamp>-<rollback-db>.json -AllowProduction
-```
+If production text is corrupted and staging is clean, repair only the affected fields with MCP `content_update`: take the [Step 0](#0-step-0-verified-production-backup-mandatory) backup first, then `content_publish`. Do **not** use `scripts/repair-production-content-from-staging.ps1` on `posts` or `pages`: it can damage the body and publish the damage ([#241](https://github.com/cultpodcasts/freedomtimes/issues/241)).
 
 ## 4. Media/R2 Preflight
 
@@ -393,6 +389,8 @@ npx --prefix web emdash media get <media-id> -u $env:EMDASH_PRODUCTION_URL -t $e
 # Upload missing media into production
 npx --prefix web emdash media upload .\path\to\asset.png --alt "Describe the asset" -u $env:EMDASH_PRODUCTION_URL -t $env:EMDASH_PRODUCTION_TOKEN --json
 ```
+
+An upload gets a new production media id and `storageKey`, so then remap `featured_image`, inline images and `seo.image` to them, as the [images HARD RULE](#hard-rule--never-break-production-images-21-september-2026) requires.
 
 Operational rule:
 
