@@ -16,7 +16,7 @@
  * EmDash media; `ctx.http.fetch` of that URL from inside the Worker hangs
  * until AbortSignal.timeout (see #192), so uploadBlueskyCardThumb returned
  * null and posts went out without embed.external.thumb. Read MEDIA by
- * storage key instead (same idea as archive-pdf’s env.MEDIA head).
+ * storage key instead.
  */
 import { composeSocialText, socialHashtagLine } from './hashtags';
 import type { FetchLike, ShareProvider } from './panel';
@@ -58,7 +58,7 @@ export type ReadBlueskyCardImageBytes = (
 
 /**
  * Storage key for an allowlisted Freedom Times EmDash media file URL, or null.
- * Matches archive-pdf’s path rules (percent-decode once; reject `..`).
+ * Percent-decodes once and rejects `.` / `..` segments.
  */
 export function blueskyCardImageStorageKey(cardImageUrl: string | null | undefined): string | null {
 	if (typeof cardImageUrl !== 'string' || !cardImageUrl.trim()) return null;
