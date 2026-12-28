@@ -91,7 +91,7 @@ describe('locked staging plugin route gate', () => {
 		const mw = readFileSync(fileURLToPath(new URL('../src/middleware.ts', import.meta.url)), 'utf8');
 		const gate = mw.indexOf('await refuseAnonymousPluginRequest({');
 		assert.ok(gate > 0 && gate < mw.indexOf('if (isAuthBypassPath(path))'));
-		assert.match(mw, /hasEmDashUser: Boolean\(context\.locals\.user\)/);
+		assert.match(mw, /hasEmDashUser: Boolean\(\(context\.locals as \{ user\?: unknown \}\)\.user\)/);
 		assert.match(mw, /authorizeSiteSession: \(\) => authorizeReaderApiRequest\(context\)/);
 	});
 

@@ -434,7 +434,7 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
   const pluginRefusal = await refuseAnonymousPluginRequest({
     locked: isLockedSiteAccess(),
     pathname: path,
-    hasEmDashUser: Boolean(context.locals.user),
+    hasEmDashUser: Boolean((context.locals as { user?: unknown }).user),
     authorizeSiteSession: () => authorizeReaderApiRequest(context),
   });
   if (pluginRefusal) return pluginRefusal;
