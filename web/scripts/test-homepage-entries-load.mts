@@ -240,10 +240,12 @@ describe('homepage loader behavior', () => {
 		const entries = await loadHomepageEntriesCore(100, depsFor(sql, { editMode: true })); // pragma: allowlist secret
 		assert.deepEqual(
 			entries.map((e) => e.slug),
-			['weekly-21-dec-revised', 'weekly-27-dec', 'weekly-20-dec'],
+			['weekly-21-dec', 'weekly-27-dec', 'weekly-20-dec'],
 		);
 		const lead = entries[0]!;
 		assert.ok(isHomepageDraftEntry(lead));
+		assert.equal(lead.slug, 'weekly-21-dec', 'card link stays on the stored slug Edit mode can open');
+		assert.equal(lead.data.slug, 'weekly-21-dec');
 		assert.equal(lead.data.title, 'Revised older draft');
 		assert.equal(lead.data.excerpt, 'Fresh dek');
 		assert.deepEqual(lead.data.subjects, ['Italy']);
@@ -341,10 +343,10 @@ describe('homepage loader behavior', () => {
 			args: ['rev-d1', 'd1', JSON.stringify({ title: 'Fallback overlay title' }), '2026-12-28 10:00:00'],
 		});
 		const staleDraft: HomepageEntry = {
-			id: 'weekly-27-dec',
-			slug: 'weekly-27-dec',
+			id: 'staged-27-dec',
+			slug: 'staged-27-dec',
 			status: 'draft',
-			data: { slug: 'weekly-27-dec', status: 'draft', title: 'Stale draft title', updatedAt: new Date('2026-12-21T08:00:00.000Z') },
+			data: { id: 'd1', slug: 'staged-27-dec', status: 'draft', title: 'Stale draft title', updatedAt: new Date('2026-12-21T08:00:00.000Z') },
 		};
 		const entries = await loadHomepageEntriesCore(
 			100,
@@ -356,8 +358,71 @@ describe('homepage loader behavior', () => {
 			}),
 		);
 		assert.equal(entries[0]?.slug, 'weekly-27-dec');
+		assert.equal(entries[0]?.data.slug, 'weekly-27-dec');
 		assert.equal(entries[0]?.data.title, 'Fallback overlay title');
 		assert.ok(isHomepageDraftEntry(entries[0]!));
+	});
+
+	it('fallback overlay matches by database id when a staged slug collides with another draft', async () => {
+		const { client, sql } = await openDb();
+		await insertPost(client, {
+			id: 'p1',
+			slug: 'weekly-20-dec',
+			status: 'published',
+			title: 'Live weekly',
+			updated_at: '2026-12-20T12:00:00.000Z',
+			published_at: '2026-12-20T12:00:00.000Z',
+		});
+		await insertPost(client, {
+			id: 'd-a',
+			slug: 'old-a',
+			status: 'draft',
+			title: 'Draft A base',
+			updated_at: '2026-12-21T08:00:00.000Z',
+			draft_revision_id: 'rev-a',
+		});
+		await insertPost(client, {
+			id: 'd-b',
+			slug: 'new-a',
+			status: 'draft',
+			title: 'Draft B base',
+			updated_at: '2026-12-22T08:00:00.000Z',
+			draft_revision_id: 'rev-b',
+		});
+		await client.execute({
+			sql: `INSERT INTO revisions (id, collection, entry_id, data, created_at) VALUES (?, 'posts', ?, ?, ?)`,
+			args: ['rev-a', 'd-a', JSON.stringify({ title: 'Draft A revised', _slug: 'new-a' }), '2026-12-28 11:00:00'],
+		});
+		await client.execute({
+			sql: `INSERT INTO revisions (id, collection, entry_id, data, created_at) VALUES (?, 'posts', ?, ?, ?)`,
+			args: ['rev-b', 'd-b', JSON.stringify({ title: 'Draft B revised' }), '2026-12-27 11:00:00'],
+		});
+		const collectionDrafts: HomepageEntry[] = [
+			{
+				id: 'new-a',
+				slug: 'new-a',
+				status: 'draft',
+				data: { id: 'd-a', slug: 'new-a', status: 'draft', title: 'Draft A revised', updatedAt: new Date('2026-12-21T08:00:00.000Z') },
+			},
+			{
+				id: 'new-a',
+				slug: 'new-a',
+				status: 'draft',
+				data: { id: 'd-b', slug: 'new-a', status: 'draft', title: 'Draft B revised', updatedAt: new Date('2026-12-22T08:00:00.000Z') },
+			},
+		];
+		const entries = await loadHomepageEntriesCore(
+			100,
+			depsFor(sql, { editMode: true }, { // pragma: allowlist secret
+				loadDraftsLight: async () => {
+					throw new Error('light draft query failed');
+				},
+				loadDraftCollection: async () => collectionDrafts,
+			}),
+		);
+		assert.deepEqual(entries.map((e) => e.slug), ['old-a', 'new-a', 'weekly-20-dec']);
+		assert.equal(entries[0]?.data.title, 'Draft A revised');
+		assert.equal(entries[1]?.data.title, 'Draft B revised');
 	});
 
 	it('when both draft load paths fail, the error is rethrown instead of a published-only homepage', async () => {

@@ -269,11 +269,10 @@ describe('homepage Edit mode: unpublished drafts ahead of published posts', () =
 
 describe('homepage loader: public SQL stays published-only; drafts only in Edit mode', () => {
 	it('public light query still filters status = published and deleted_at IS NULL', () => {
-		assert.match(homepageEntries, /WHERE deleted_at IS NULL AND status = \$\{'published'\}/);
-		assert.match(
-			homepageEntries,
-			/ORDER BY \$\{sql\.ref\('published_at'\)\} DESC, \$\{sql\.ref\('updated_at'\)\} DESC, \$\{sql\.ref\('id'\)\} DESC/,
-		);
+		const publishedSql = readFileSync(fileURLToPath(new URL('../src/lib/content/homepage-entries-sql.ts', import.meta.url)), 'utf8');
+		assert.match(homepageEntries, /queryHomepagePublishedRows/);
+		assert.match(publishedSql, /WHERE deleted_at IS NULL AND status = 'published'/);
+		assert.match(publishedSql, /ORDER BY published_at DESC, updated_at DESC, id DESC/);
 		const core = readFileSync(fileURLToPath(new URL('../src/lib/content/homepage-entries-core.ts', import.meta.url)), 'utf8');
 		assert.match(core, /if \(!needsPublishedDraftOverlays\)/);
 	});

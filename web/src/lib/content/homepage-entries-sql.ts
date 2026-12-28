@@ -6,7 +6,6 @@ import {
   HOMEPAGE_POST_COLUMNS,
   mapHomepageDraftRow,
   mapHomepageRow,
-  overlayHomepageDraftRevision,
   type HomepageEntry,
 } from './homepage-entries-map';
 
@@ -44,9 +43,7 @@ SELECT
   json_type(r.data, '$.subjects') AS revision_subjects_type,
   json_extract(r.data, '$.subjects') AS revision_subjects,
   json_type(r.data, '$.featured_image') AS revision_featured_image_type,
-  json_extract(r.data, '$.featured_image') AS revision_featured_image,
-  json_type(r.data, '$._slug') AS revision_slug_type,
-  json_extract(r.data, '$._slug') AS revision_slug
+  json_extract(r.data, '$.featured_image') AS revision_featured_image
 FROM ec_posts AS p
 LEFT JOIN revisions AS r ON r.id = p.draft_revision_id
 WHERE p.deleted_at IS NULL AND p.status = 'draft'
@@ -61,8 +58,20 @@ ORDER BY
 LIMIT ?
 `.trim();
 
+/** Same narrow revision extracts as the light draft query, without LIMIT. */
 export const HOMEPAGE_DRAFT_REVISION_META_SQL = `
-SELECT p.id, p.slug, p.updated_at, r.created_at AS revision_created_at, r.data AS revision_data
+SELECT
+  p.id, p.slug, p.status, p.title, p.excerpt, p.subjects, p.featured_image,
+  p.created_at, p.updated_at, p.published_at, p.draft_revision_id,
+  r.created_at AS revision_created_at,
+  json_type(r.data, '$.title') AS revision_title_type,
+  json_extract(r.data, '$.title') AS revision_title,
+  json_type(r.data, '$.excerpt') AS revision_excerpt_type,
+  json_extract(r.data, '$.excerpt') AS revision_excerpt,
+  json_type(r.data, '$.subjects') AS revision_subjects_type,
+  json_extract(r.data, '$.subjects') AS revision_subjects,
+  json_type(r.data, '$.featured_image') AS revision_featured_image_type,
+  json_extract(r.data, '$.featured_image') AS revision_featured_image
 FROM ec_posts AS p
 LEFT JOIN revisions AS r ON r.id = p.draft_revision_id
 WHERE p.deleted_at IS NULL AND p.status = 'draft'
@@ -91,25 +100,18 @@ export async function overlayHomepageDraftCollectionEntries(
 ): Promise<HomepageEntry[]> {
   if (entries.length === 0) return entries;
   const rows = await db.execute(HOMEPAGE_DRAFT_REVISION_META_SQL);
-  const byKey = new Map<string, Record<string, unknown>>();
+  const byId = new Map<string, Record<string, unknown>>();
   for (const row of rows) {
-    if (typeof row.slug === 'string') byKey.set(row.slug, row);
-    if (typeof row.id === 'string') byKey.set(row.id, row);
+    if (typeof row.id === 'string') byId.set(row.id, row);
   }
   return entries.map((entry) => {
-    const row = byKey.get(entry.slug) ?? byKey.get(entry.id);
+    const dbId = typeof entry.data.id === 'string' ? entry.data.id : '';
+    const row = dbId ? byId.get(dbId) : undefined;
     if (!row) return entry;
-    let revision: Record<string, unknown> | null = null;
-    if (typeof row.revision_data === 'string' && row.revision_data.length > 0) {
-      try {
-        const parsed = JSON.parse(row.revision_data) as unknown;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          revision = parsed as Record<string, unknown>;
-        }
-      } catch {
-        revision = null;
-      }
-    }
-    return overlayHomepageDraftRevision(entry, revision, row.revision_created_at);
+    const mapped = mapHomepageDraftRow(row);
+    return {
+      ...mapped,
+      data: { ...mapped.data, id: dbId },
+    };
   });
 }

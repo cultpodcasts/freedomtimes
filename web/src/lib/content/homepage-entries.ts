@@ -37,10 +37,11 @@ import {
   HOMEPAGE_DRAFT_CACHE_CONTROL,
   loadHomepageEntriesCore,
 } from './homepage-entries-core';
-import { mapHomepageRow, type HomepageEntry } from './homepage-entries-map';
+import { type HomepageEntry } from './homepage-entries-map';
 import {
   overlayHomepageDraftCollectionEntries,
   queryHomepageDraftRows,
+  queryHomepagePublishedRows,
   type HomepageSqlExecutor,
 } from './homepage-entries-sql';
 
@@ -112,24 +113,12 @@ async function loadHomepageDraftCollection(limit: number): Promise<HomepageEntry
 export async function loadHomepageEntries(limit = HOMEPAGE_POST_LIMIT): Promise<HomepageEntry[]> {
   return loadHomepageEntriesCore(limit, {
     getContext: () => getRequestContext(),
-    loadPublishedLight: async (n) => {
-      const db = await getDb();
-      const cols = sql.join(
-        ['id', 'slug', 'status', 'title', 'excerpt', 'subjects', 'featured_image', 'created_at', 'updated_at', 'published_at'].map(
-          (c) => sql.ref(c),
-        ),
-      );
-      const result = await sql<Record<string, unknown>>`
-        SELECT ${cols} FROM ${sql.ref('ec_posts')}
-        WHERE deleted_at IS NULL AND status = ${'published'}
-        ORDER BY ${sql.ref('published_at')} DESC, ${sql.ref('updated_at')} DESC, ${sql.ref('id')} DESC
-        LIMIT ${n}
-      `.execute(db);
-      return result.rows.map(mapHomepageRow);
-    },
+    loadPublishedLight: async (n) => queryHomepagePublishedRows(await homepageSql(), n),
     loadDraftsLight: async (n) => queryHomepageDraftRows(await homepageSql(), n),
     loadPublishedCollection: loadHomepagePublishedViaCollection,
-    loadDraftCollection: loadHomepageDraftCollection,
+    // Fetch the homepage cap so a recently revised older draft is not dropped
+    // by the collection's updated_at order before revision timestamps apply.
+    loadDraftCollection: () => loadHomepageDraftCollection(HOMEPAGE_POST_LIMIT),
     overlayDraftCollection: async (entries) => overlayHomepageDraftCollectionEntries(await homepageSql(), entries),
     assertReady: (options) => assertContentStoreReady(options),
     rethrowLookupFailure: (error) => rethrowLookupFailure(error, assertContentStoreReady),

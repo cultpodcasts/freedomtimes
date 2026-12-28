@@ -148,17 +148,16 @@ export function overlayHomepageDraftRevision(
   revisionCreatedAt: unknown,
 ): HomepageEntry {
   const data = { ...entry.data };
-  let slug = entry.slug;
+  // Keep the stored ec_posts.slug for card links. EmDash 1.8 copies a staged
+  // `_slug` onto the row only at publish; Edit-mode getEmDashEntry resolves
+  // `c.slug` or `c.id`, not the staged slug.
+  const slug = typeof data.slug === 'string' && data.slug.length > 0 ? data.slug : entry.slug;
   if (revision) {
     for (const field of HOMEPAGE_REVISION_FIELDS) {
       if (field in revision) data[field] = parseHomepageJsonField(revision[field]);
     }
-    const staged = revision._slug;
-    if (typeof staged === 'string' && staged.length > 0) {
-      slug = staged;
-      data.slug = staged;
-    }
   }
+  data.slug = slug;
   const effective = laterHomepageTimestamp(data.updatedAt ?? data.updated_at, revisionCreatedAt);
   if (effective) data.updatedAt = effective;
   const status = typeof data.status === 'string' ? data.status : entry.status;
@@ -181,10 +180,6 @@ export function mapHomepageDraftRow(row: Record<string, unknown>): HomepageEntry
       revision[field] = row[valueKey];
       hasRevisionField = true; // pragma: allowlist secret
     }
-  }
-  if (row.revision_slug_type != null) {
-    revision._slug = row.revision_slug;
-    hasRevisionField = true; // pragma: allowlist secret
   }
   if (!hasRevisionField && row.revision_created_at == null) return entry;
   return overlayHomepageDraftRevision(entry, hasRevisionField ? revision : null, row.revision_created_at);
