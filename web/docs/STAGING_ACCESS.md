@@ -136,7 +136,7 @@ Alternatively, use the temporary smoke test above to mimic anonymous production 
 
 ## Editorial content (separate from reader bypass)
 
-Posts, pages, archives, and `/homepage` use `requireEditorialSession` on locked staging (`admin`, `editor`, or `staging-reader`). On public production they are readable without login. That gating is per-page, not via `PUBLIC_READER_PATHS`.
+Posts, pages, and `/homepage` use `requireEditorialSession` on locked staging (`admin`, `editor`, or `staging-reader`). On public production they are readable without login. That gating is per-page, not via `PUBLIC_READER_PATHS`.
 
 ### Staging-only Auth0 role: `staging-reader`
 
@@ -145,7 +145,7 @@ Created by staging Terraform (`infra/terraform/modules/auth0_app` `auth0_role.st
 | Can | Cannot |
 |-----|--------|
 | Sign in on locked staging | Sign in on production (`/?denied=1`) |
-| Read newsroom, posts, pages, archives | `/admin/*` and `/api/admin/*` |
+| Read newsroom, posts, pages | `/admin/*` and `/api/admin/*` |
 | Use locked staging copies of `PUBLIC_READER_PATHS` after login | EmDash CMS (`/_emdash/admin` while the site session is `staging-reader` only) |
 
 Assign the role in Auth0 after the staging apply outputs `auth0_staging_reader_role_id`.

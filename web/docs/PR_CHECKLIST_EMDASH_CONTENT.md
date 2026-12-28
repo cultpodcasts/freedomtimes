@@ -114,7 +114,6 @@ Remove-Item Env:EMDASH_STAGING_PAT -ErrorAction SilentlyContinue
 - [ ] **`/posts/<slug>`** for the canary slug: headings, paragraphs, **source links** if markdown legacy.
 - [ ] **Translate folds**: follow **`web/docs/EDITORIAL_ENGLISH_GLOSSES.md` § PT pattern: French `blockquote` + English translation expander (canonical)** — block order, closing `</details>` block, then confirm summary + body render on staging.
 - [ ] **Self-hosted video**: if the post has `_type: "embed"` + `provider: "video"`, the **published** page (not only the editor) has `<video>` — **`web/docs/SELF_HOSTED_VIDEO_EMBEDS.md`**.
-- [ ] **`/archives/...`** if the PR touched archives or shared content code.
 
 ---
 

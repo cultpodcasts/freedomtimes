@@ -36,7 +36,7 @@ Role detection checks `${AUTH0_ROLES_CLAIM_NAMESPACE}/roles` when configured, or
 |------|----------------------------------------|----------------|
 | `admin` | EmDash CMS, newsroom, all Freedom Times `/admin/*` tools | Same |
 | `editor` | EmDash CMS, newsroom (no Freedom Times `/admin` hub) | Same |
-| `staging-reader` | **Denied** at `/auth/callback` (`/?denied=1`) | Newsroom, posts, pages, archives, and production-public reader routes that still require a session. **Not** `/admin/*`, **not** `/signed-in`, **not** `/_emdash/admin` |
+| `staging-reader` | **Denied** at `/auth/callback` (`/?denied=1`) | Newsroom, posts, pages, and production-public reader routes that still require a session. **Not** `/admin/*`, **not** `/signed-in`, **not** `/_emdash/admin` |
 
 The Auth0 `staging-reader` role is created by **staging Terraform** (`create_staging_reader_role`). It has no API scopes. Assign the role to users in the Auth0 tenant, then they sign in on staging only.
 
