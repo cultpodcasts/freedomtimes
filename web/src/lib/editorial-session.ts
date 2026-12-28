@@ -171,13 +171,6 @@ export async function authorizeEditorialApiRequest(params: {
 	});
 }
 
-type ReaderPageAccessHandler = () => Response | Promise<Response>;
-
-type ReaderPageAccessHandlers = {
-	noSession?: ReaderPageAccessHandler;
-	denied?: ReaderPageAccessHandler;
-};
-
 /**
  * Gate reader-facing pages listed in `PUBLIC_READER_PATHS`.
  * Production: anonymous access allowed. Locked staging: requires content-page session
@@ -185,7 +178,6 @@ type ReaderPageAccessHandlers = {
  */
 export async function requireReaderPageSession(
 	context: EditorialSessionContext & { pathname: string },
-	handlers?: ReaderPageAccessHandlers,
 ): Promise<EditorialSession | null | Response> {
 	if (isPublicReaderPath(context.pathname)) {
 		return null;
@@ -197,15 +189,10 @@ export async function requireReaderPageSession(
 	const hasSessionToken = Boolean(context.cookies.get(SESSION_COOKIE)?.value);
 	const hasRefreshToken = Boolean(context.cookies.get(REFRESH_TOKEN_COOKIE)?.value);
 	if (!hasSessionToken && !hasRefreshToken) {
-		return (await handlers?.noSession?.()) ?? context.redirect(loginWallRedirect(context));
+		return context.redirect(loginWallRedirect(context));
 	}
 
-	const session = await requireEditorialSession(context);
-	if (session instanceof Response) {
-		return (await handlers?.denied?.()) ?? session;
-	}
-
-	return session;
+	return requireEditorialSession(context);
 }
 
 /**
