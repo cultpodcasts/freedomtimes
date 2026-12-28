@@ -3,12 +3,18 @@
  * memory): publish and schedule are refused for an oversize share image (#258).
  */
 import assert from 'node:assert/strict';
+import { register } from 'node:module';
 import { after, before, describe, it } from 'node:test';
-import { SchemaRegistry } from 'emdash';
-import { createDialect } from 'emdash/db/sqlite';
-import { EmDashRuntime, waitForDeferredTasks } from 'emdash/internal/plugin-test-runtime';
+import type { EmDashRuntime } from 'emdash/internal/plugin-test-runtime';
 
-import { createSocialImageGate, type SocialImageBucket } from '../src/plugins/social-image-gate-policy.ts';
+import type { SocialImageBucket } from '../src/plugins/social-image-gate-policy.ts';
+
+// EmDash imports modules that only its Vite build provides, so stub them before loading it.
+register(new URL('./lib/emdash-virtual-stub-loader.mjs', import.meta.url));
+const { SchemaRegistry } = await import('emdash');
+const { createDialect } = await import('emdash/db/sqlite');
+const { EmDashRuntime: Runtime, waitForDeferredTasks } = await import('emdash/internal/plugin-test-runtime');
+const { createSocialImageGate } = await import('../src/plugins/social-image-gate-policy.ts');
 
 const file = (key: string) => `/_emdash/api/media/file/${key}`;
 const SIZES: Record<string, number> = { 'ok.png': 300_000, 'big.png': 1_940_057 };
@@ -21,7 +27,7 @@ describe('ft-social-image-gate in EmDash', () => {
 
 	before(async () => {
 		const database = { entrypoint: 'emdash/db/sqlite', config: { url: ':memory:' }, type: 'sqlite' as const };
-		runtime = await EmDashRuntime.create({
+		runtime = await Runtime.create({
 			config: { database },
 			plugins: [createSocialImageGate(() => bucket)],
 			createDialect,
