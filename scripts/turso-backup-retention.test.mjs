@@ -641,6 +641,26 @@ test("run --ci-staging-only refuses when the staging target is missing", async (
 	assert.deepEqual(t3.deletes().sort(), old.slice(10, 12).sort());
 });
 
+test("run --ci-staging-only deletes nothing when a set TURSO_*_URL matches no database", async () => {
+	const old = Array.from({ length: 13 }, (_, i) => `staging-rollback-${realStamp(20 + i)}`);
+	const host = `${old[12]}-${ORG}.aws-eu-west-1.turso.io`;
+	for (const url of [`libsql://${host}:443`, `libsql://${host}/v2`, "libsql://elsewhere.example.test", "libsql://"]) {
+		const t = stubTurso(["freedomtimes-emdash-staging", ...old]);
+		const lines = [];
+		const env = { ...CI_ENV, TURSO_STAGING_EMDASH_DB_URL: url };
+		const code = await run(["--ci-staging-only", "--delete", ...emptyDirs], { env, fetch: t.fetch, out: () => {}, err: (l) => lines.push(l) });
+		assert.equal(code, 2, url);
+		assert.deepEqual(t.deletes(), [], url);
+		const why = lines.filter((l) => l.startsWith("Refusing")).join("\n");
+		assert.match(why, /TURSO_STAGING_EMDASH_DB_URL is set but matches no database/);
+		assert.doesNotMatch(why, /turso\.io|example\.test|staging-rollback-\d/);
+	}
+	// An unset secret arrives as an empty string and does not block.
+	const t = stubTurso(["freedomtimes-emdash-staging", ...old]);
+	assert.equal(await run(["--ci-staging-only", "--delete", ...emptyDirs], { env: { ...CI_ENV, TURSO_STAGING_EMDASH_DB_URL: "" }, fetch: t.fetch, ...quiet }), 0);
+	assert.equal(t.deletes().length, 3);
+});
+
 test("run --ci-staging-only rejects loose or production rule options", async () => {
 	const t = stubTurso(["freedomtimes-emdash-staging"]);
 	for (const extra of [["--prod-keep-days", "30"], ["--max-age-days", "30"], ["--staging-keep-newest", "5"], ["--staging-keep-days", "1"]]) {

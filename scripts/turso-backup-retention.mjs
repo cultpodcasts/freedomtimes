@@ -68,7 +68,8 @@
  * named or unstamped DBs), keeps the newest 10 whatever their age, deletes only branches older than
  * 7 days, skips the MSI export (staging copies are disposable; the repo is public, so CI never
  * writes a .db). One run deletes at most --max-delete (default 20) branches, oldest first; the rest
- * wait for later runs. A failed delete does not stop the others, and the run then exits 3.
+ * wait for later runs. A failed delete does not stop the others, and the run then exits 3. It deletes
+ * nothing while a set TURSO_*_URL matches no database (that database could not be protected).
  *
  * --check-limit: counts the organisation's databases and exits 4 at or above --limit-threshold
  * (default 95; the starter plan allows 100) with the operator command to free space. Used before
@@ -443,11 +444,12 @@ export function deleteRefusals({
 	unmatchedProtect = [],
 	ciStagingOnly = false,
 	maxDelete = DEFAULT_CI_MAX_DELETE,
+	unmatchedUrlKeys = [],
 }) {
 	const out = [];
 	const toDelete = plan.filter((e) => e.action === "delete");
 	if (ciStagingOnly) {
-		return ciStagingDeleteRefusals({ plan, maxDelete, unmatchedProtect, liveStaging });
+		return ciStagingDeleteRefusals({ plan, maxDelete, unmatchedProtect, unmatchedUrlKeys, liveStaging });
 	}
 	if (String(env.GITHUB_ACTIONS || "").toLowerCase() === "true") {
 		out.push("deletion is never run on GitHub Actions (report only in CI)");
@@ -479,8 +481,11 @@ export function isCiStagingCandidate(name) {
 }
 
 /** Checks --ci-staging-only --delete must pass (allowed on GitHub Actions). */
-export function ciStagingDeleteRefusals({ plan, maxDelete = DEFAULT_CI_MAX_DELETE, unmatchedProtect = [], liveStaging }) {
+export function ciStagingDeleteRefusals({ plan, maxDelete = DEFAULT_CI_MAX_DELETE, unmatchedProtect = [], unmatchedUrlKeys = [], liveStaging }) {
 	const out = [];
+	for (const key of unmatchedUrlKeys) {
+		out.push(`${key} is set but matches no database in the organisation (a port or path in the URL?); --ci-staging-only deletes nothing`);
+	}
 	if (!liveStaging?.identified) {
 		out.push(`the live staging target was not identified (${liveStaging?.note || "unknown"}); --ci-staging-only deletes nothing`);
 	}
@@ -892,6 +897,7 @@ async function main(argv, { env = process.env, loadEnvDev: loadDev = true } = {}
 	for (const n of databasesMatchingUrls(databases, urlKeys.map((k) => env[k]), org)) {
 		addProtect(protect, n, "named by a TURSO_*_URL in the environment");
 	}
+	const unmatchedUrlKeys = urlKeys.filter((k) => String(env[k] || "").trim() && !databasesMatchingUrls(databases, [env[k]], org).length);
 
 	const records = [
 		...readJsonFiles(opts.metadataDir),
@@ -961,6 +967,7 @@ async function main(argv, { env = process.env, loadEnvDev: loadDev = true } = {}
 		unmatchedProtect,
 		ciStagingOnly: opts.ciStagingOnly,
 		maxDelete: opts.maxDelete,
+		unmatchedUrlKeys,
 	});
 	if (refusals.length) {
 		for (const r of refusals) io.err(`Refusing to delete: ${r}`);
