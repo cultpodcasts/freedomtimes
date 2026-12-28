@@ -70,7 +70,8 @@ resource "aws_sesv2_email_identity" "test" {
   email_identity = sensitive(each.value)
 }
 
-# DNS records, all DNS-only. Easy DKIM always issues three tokens.
+# DNS records, all DNS-only, all at names under the domain: the staging site's own record at the domain
+# itself (Workers custom domain) is not managed or touched here. Easy DKIM always issues three tokens.
 resource "cloudflare_dns_record" "dkim" {
   count = 3
 

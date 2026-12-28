@@ -5,9 +5,9 @@ variable "aws_region" {
 }
 
 variable "domain" {
-  description = "Preview sending domain. Never the live domain, so testing cannot touch its reputation."
+  description = "The staging site's own name. Never the live domain, so testing cannot touch its reputation."
   type        = string
-  default     = "preview.freedomtimes.news"
+  default     = "staging.freedomtimes.news"
 
   validation {
     condition     = endswith(var.domain, ".freedomtimes.news")

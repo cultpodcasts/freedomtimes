@@ -4,11 +4,11 @@ Amazon SES for the newsletter on **staging only** ([#266](https://github.com/cul
 
 It creates:
 
-- the SES domain identity `preview.freedomtimes.news` with Easy DKIM and a custom MAIL FROM (`mail.preview.freedomtimes.news`)
-- the DNS records in Cloudflare, under `preview.` only: DKIM, MAIL FROM MX and SPF, and DMARC (`p=reject`)
+- the SES domain identity `staging.freedomtimes.news` with Easy DKIM and a custom MAIL FROM (`mail.staging.freedomtimes.news`)
+- the DNS records in Cloudflare, at names under `staging.` only (the site's own record is not touched): DKIM, MAIL FROM MX and SPF, and DMARC (`p=reject`)
 - a configuration set (TLS required, bounce and complaint suppression) and an SNS topic for bounces and complaints
 - an SES identity for each test recipient
-- an IAM user for the Worker, with a policy that only sends as `news@preview.freedomtimes.news`. **No access key**: you create that by hand, so it is never in Terraform state.
+- an IAM user for the Worker, with a policy that only sends as `news@staging.freedomtimes.news`. **No access key**: you create that by hand, so it is never in Terraform state.
 
 This repository is public. Keys and addresses go only in git-ignored files.
 
@@ -45,7 +45,7 @@ Then delete `tfplan`: it holds the Cloudflare token and the addresses in plain t
 Verification can take minutes to a few hours.
 
 ```powershell
-aws sesv2 get-email-identity --email-identity preview.freedomtimes.news --region eu-west-2 --profile freedomtimes
+aws sesv2 get-email-identity --email-identity staging.freedomtimes.news --region eu-west-2 --profile freedomtimes
 ```
 
 Expect `VerifiedForSendingStatus` true, `DkimAttributes.Status` `SUCCESS` and `MailFromAttributes.MailFromDomainStatus` `SUCCESS`.
@@ -55,7 +55,7 @@ Each test address gets a verification email from AWS: open its link. If you set 
 ## Connect staging
 
 1. In the AWS console, **IAM > Users > freedomtimes-staging-ses-newsletter > Security credentials > Create access key**.
-2. With the newsletter wiring ([PR 263](https://github.com/cultpodcasts/freedomtimes/pull/263)) deployed on staging, open <https://staging.freedomtimes.news/_emdash/admin/plugins-manager/emdash-newsletter/settings> and enter region `eu-west-2`, From address `news@preview.freedomtimes.news`, the access key id and the secret. Enter them nowhere else.
+2. With the newsletter wiring ([PR 263](https://github.com/cultpodcasts/freedomtimes/pull/263)) deployed on staging, open <https://staging.freedomtimes.news/_emdash/admin/plugins-manager/emdash-newsletter/settings> and enter region `eu-west-2`, From address `news@staging.freedomtimes.news`, the access key id and the secret. Enter them nowhere else.
 
 The SES account starts in the sandbox: it sends only to verified addresses, 200 a day. That is enough for the test. Production access is requested in the SES console, not with Terraform.
 
