@@ -24,8 +24,8 @@ see [§ Reddit](#reddit-link-only). The rest of this page is about Bluesky and X
 
 ## Who can use it
 
-- **Admins only.** The panel routes (`/_emdash/api/plugins/ft-social-share/editor/bluesky` and
-  `…/editor/x`, `…/editor/reddit`) are private and keep EmDash's default `plugins:manage` permission (Admin role). EmDash rejects
+- **Admins only.** The panel routes (`/_emdash/api/plugins/ft-social-share/editor/bluesky`,
+  `…/editor/x` and `…/editor/reddit`) are private and keep EmDash's default `plugins:manage` permission (Admin role). EmDash rejects
   them before the plugin runs:
   - 401 when there is no signed-in session;
   - 403 for Editor, Author, Contributor and Subscriber;
@@ -294,9 +294,8 @@ hand-set Worker secrets; sync again from `.env.dev` if a panel goes back to the 
 real account. It covers:
 
 - Reddit: the prefilled submit link, the title limit, published posts only and admin only;
-
 - the 401 and 403 rejections, and the editor-panel context check;
-- the static check that both routes stay private with the default Admin permission;
+- the static check that all three routes stay private with the default Admin permission;
 - that `astro.config.ts` grants exactly the plugin's hosts;
 - the scan of public files;
 - the mode (production, staging, local) from `SITE_ACCESS_MODE` and the host;

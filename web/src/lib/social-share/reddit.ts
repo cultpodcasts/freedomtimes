@@ -4,7 +4,7 @@
  * Reddit API, no key and no automatic posting, so nothing is sent or recorded
  * from here and the panel is the same on production, staging and local dev.
  */
-import { assertSharePanelAccess, type PanelResponse, type SharePanelRequest } from './panel';
+import { assertSharePanelAccess, type PanelResponse, ShareAccessError, type SharePanelRequest } from './panel';
 import { articleUrl, type SharePostSnapshot, truncateGraphemes } from './policy';
 
 export const REDDIT_SUBMIT_URL = 'https://www.reddit.com/submit';
@@ -35,13 +35,14 @@ export async function handleRedditPanel(
 ): Promise<PanelResponse> {
 	const { postId } = assertSharePanelAccess(req);
 	const post = await deps.getPost(postId);
-	if (!post || post.status !== 'published' || !post.slug) {
+	if (!post) throw new ShareAccessError(404, 'NOT_FOUND', 'Post not found.');
+	if (post.status !== 'published' || !post.slug) {
 		return { blocks: [{ type: 'context', text: 'Publish this post first. Only published posts can be shared to Reddit.' }] };
 	}
 	const draft = buildRedditDraft({ title: post.title, url: articleUrl(post.slug) });
 	return {
 		blocks: [
-			{ type: 'context', text: 'Opens Reddit with this title and link filled in. You choose the community and press Post.' },
+			{ type: 'context', text: 'Opens Reddit with this title and link filled in. You choose the community and press Post. The link always points at the live site (freedomtimes.news).' },
 			{ type: 'code', code: `${draft.title}\n\n${draft.url}` },
 			{
 				type: 'actions',

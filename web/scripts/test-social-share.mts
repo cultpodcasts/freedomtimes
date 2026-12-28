@@ -1,7 +1,7 @@
 /**
- * Admin-only "Post to Bluesky" (#21) and "Post to X" (#20) panels: clients,
- * panel states, double-post lock and admin-only placement. Every network call is mocked;
- * nothing here can reach a real account.
+ * Admin-only "Post to Bluesky" (#21), "Post to X" (#20) and "Post to Reddit" (#19)
+ * panels: clients, panel states, double-post lock and admin-only placement. Every
+ * network call is mocked; nothing here can reach a real account.
  */
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -1290,6 +1290,7 @@ describe('Post to Reddit panel (#19)', () => {
 
 	it('offers a prefilled submit link with the title and public article URL, and nothing to press here', async () => {
 		const res = await open({ ...POST, title: 'Cults & "control": what\u2019s new?' });
+		assert.match(String(res.blocks[0].text), /always points at the live site \(freedomtimes\.news\)/);
 		const link = findExternalLink(res.blocks);
 		assert.equal(link?.label, 'Open Reddit to post');
 		const url = new URL(String((link?.target as { url?: string }).url));
@@ -1308,8 +1309,12 @@ describe('Post to Reddit panel (#19)', () => {
 		assert.equal(url.searchParams.get('url'), articleUrl('cult-news-weekly'));
 	});
 
-	it('offers no link for a missing, unpublished or slugless post', async () => {
-		for (const post of [null, { ...POST, status: 'draft' }, { ...POST, slug: null }]) {
+	it('reports a post that cannot be read as not found (404)', async () => {
+		await assert.rejects(open(null), (e: unknown) => e instanceof ShareAccessError && e.status === 404);
+	});
+
+	it('offers no link for an unpublished or slugless post', async () => {
+		for (const post of [{ ...POST, status: 'draft' }, { ...POST, slug: null }]) {
 			const res = await open(post);
 			assert.equal(findExternalLink(res.blocks), undefined);
 			assert.match(String(res.blocks[0].text), /^Publish this post first/);
