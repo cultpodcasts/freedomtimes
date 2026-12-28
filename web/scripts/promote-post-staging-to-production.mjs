@@ -65,6 +65,7 @@ import {
 	storageKeyFromMediaPath,
 	weeklySlugCreateRefusal,
 } from "./lib/promote-content-helpers.mjs";
+import { checkSocialImages, emdashImageReader } from "./lib/social-image-size.mjs";
 import { buildSkipRecord, parseSkipBackupArg } from "./lib/backup-metadata-gate.mjs";
 import { weeklyEditionIdForPublicSlug } from "../../shared/weekly-slug.mjs";
 
@@ -447,6 +448,9 @@ async function main() {
 			? structuredClone(stagingDoc.seo)
 			: defaultSeoPayload();
 
+	// #258: both share images under 1,000,000 bytes, checked on the staging files before any upload or write.
+	await checkSocialImages({ data: payloadData, seo: payloadSeo }, emdashImageReader(stagingUrl, stagingToken));
+
 	const mediaCache = new Map();
 
 	// 1b) Preflight (read-only MCP) BEFORE any media upload or write: does production have the square-card field?
@@ -574,6 +578,9 @@ async function main() {
 		);
 	} else {
 		// EmDash requires _rev from a fresh content_get; no publishedAt so first publish stamps now.
+		// #258: and again on what production would now publish (it may keep images staging does not have).
+		const { item: pending } = await emdashMcpContentGet(prodUrl, prodToken, { collection, id: slug });
+		await checkSocialImages(pending, emdashImageReader(prodUrl, prodToken));
 		const revPub = await prodContentRev(prodUrl, prodToken, collection, slug);
 		await emdashMcpToolsCall(prodUrl, prodToken, "content_publish", { collection, id: slug, _rev: revPub });
 	}

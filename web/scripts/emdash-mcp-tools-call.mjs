@@ -21,6 +21,7 @@ import {
 	resolveBaseUrl,
 	resolveEmDashBearer,
 } from './lib/emdash-mcp-auth.mjs';
+import { checkPublishSocialImages } from './lib/publish-social-image-gate.mjs';
 
 function parseArgs(argv) {
 	let url = resolveBaseUrl(argv);
@@ -62,6 +63,7 @@ async function main() {
 	if (process.env.EMDASH_MCP_AUTH_DEBUG === '1') {
 		console.error(`Using token from ${source} for ${url}`);
 	}
+	await checkPublishSocialImages(url, token, toolName, toolArgs);
 	const out = await emdashMcpToolsCall(url, token, toolName, toolArgs);
 	console.log(JSON.stringify(out, null, 2));
 }

@@ -27,6 +27,7 @@ import {
 	resolveEmDashBearer,
 	STAGING_DEFAULT,
 } from './lib/emdash-mcp-auth.mjs';
+import { checkSocialImages, emdashImageReader } from './lib/social-image-size.mjs';
 import {
 	applyTransforms,
 	listTransforms,
@@ -204,6 +205,9 @@ async function migrateOne(url, token, flags, transforms) {
 		console.log('Nothing to apply.');
 		return report;
 	}
+
+	// #258: --publish stops before writing if a share image is too big or unreadable.
+	if (flags.publish) await checkSocialImages(item, emdashImageReader(url, token));
 
 	console.log(`\ncontent_update ${collection}/${slug} …`);
 	await mcp(url, token, 'content_update', {
