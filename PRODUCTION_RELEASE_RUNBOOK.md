@@ -188,8 +188,10 @@ Required manual checks after the diff and before content promotion:
 
 ```powershell
 # Confirm collection metadata in both environments
-npx --prefix web emdash schema get archives -u $env:EMDASH_STAGING_URL -t $env:EMDASH_STAGING_TOKEN --json
-npx --prefix web emdash schema get archives -u $env:EMDASH_PRODUCTION_URL -t $env:EMDASH_PRODUCTION_TOKEN --json
+cd web
+node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_STAGING_URL schema_get_collection '{"slug":"posts"}'
+node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_PRODUCTION_URL schema_get_collection '{"slug":"posts"}'
+cd ..
 ```
 
 Then verify runtime visibility in production:
@@ -210,7 +212,7 @@ This includes content-integrity controls, not just content existence:
 2. Manual copy/paste or ad hoc shell transfer of JSON payloads is not an approved production method.
 3. Promoted text-bearing fields must be compared between staging and production before release sign-off.
 4. Mojibake signatures such as `ΓÇ`, `â€™`, `â€œ`, `â€`, or `╬ô├ç├û` are release blockers.
-5. If corruption is found in production while staging is clean, use `./scripts/repair-production-content-from-staging.ps1` with a rollback checkpoint rather than editing production content manually.
+5. If corruption is found in production while staging is clean, repair only the affected fields with MCP `content_update` (verified backup first, then `content_publish`). Do not use `scripts/repair-production-content-from-staging.ps1` on `posts` or `pages` ([#241](https://github.com/cultpodcasts/freedomtimes/issues/241)).
 
 Minimal single-item example:
 
@@ -227,28 +229,9 @@ npx --prefix web emdash content publish posts example-post -u $env:EMDASH_PRODUC
 npx --prefix web emdash content get posts example-post --published -u $env:EMDASH_PRODUCTION_URL -t $env:EMDASH_PRODUCTION_TOKEN --json
 ```
 
-### Archives Releases Require Media Asset Validation (R2)
+### Releases With Media Require Asset Validation (R2)
 
-If the release includes `archives` content, content promotion alone is not sufficient. You must validate associated media assets.
-
-Minimum checks:
-
-1. Confirm production Worker has a valid `MEDIA` R2 binding for EmDash runtime.
-2. Confirm each archive item's referenced media exists in production media storage.
-3. Re-upload missing media to production before publishing archive entries.
-
-Useful commands:
-
-```powershell
-# List production media records in EmDash
-npx --prefix web emdash media list -u $env:EMDASH_PRODUCTION_URL -t $env:EMDASH_PRODUCTION_TOKEN --json
-
-# Get a specific media record by id
-npx --prefix web emdash media get <media-id> -u $env:EMDASH_PRODUCTION_URL -t $env:EMDASH_PRODUCTION_TOKEN --json
-
-# Upload missing media file to production
-npx --prefix web emdash media upload .\path\to\asset.png --alt "Archive cover" -u $env:EMDASH_PRODUCTION_URL -t $env:EMDASH_PRODUCTION_TOKEN --json
-```
+If the release includes content that references media, content promotion alone is not sufficient. Run the media preflight in [CONTENT_PROMOTION_RUNBOOK.md §4](web/CONTENT_PROMOTION_RUNBOOK.md#4-mediar2-preflight) and confirm the production Worker has a valid `MEDIA` R2 binding.
 
 ## 5. Release Verification Checklist
 
@@ -257,7 +240,7 @@ npx --prefix web emdash media upload .\path\to\asset.png --alt "Archive cover" -
 3. Schema parity checks pass for touched collections.
 4. Promoted content is `--published` in production.
 5. Public routes render updated content without fallback/manual repair.
-6. For archives releases, linked media renders correctly and downloadable assets resolve from production.
+6. Linked media renders correctly and downloadable assets resolve from production.
 7. For promoted content, staging and production text-bearing fields match for the released items.
 8. No mojibake signatures appear in production content or rendered pages.
 
