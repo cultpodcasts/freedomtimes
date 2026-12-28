@@ -62,7 +62,8 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env, no
 		messageId,
 		receivedAt: now.toISOString(),
 		query,
-		raw: new TextDecoder().decode(raw),
+		// D1 rows stop at 2 MB; alerts are far smaller than this cut.
+		raw: new TextDecoder().decode(raw).slice(0, 600_000),
 		results,
 	});
 	log(stored ? 'stored' : 'duplicate', { results: results.length });
