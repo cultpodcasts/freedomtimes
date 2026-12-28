@@ -364,7 +364,8 @@ export function planRetention({ databases, rules, now, protect = new Map() }) {
 			environment: rule.environment,
 			createdUtc: created ? created.toISOString() : null,
 			createdSource,
-			ageDays: ageDays === null ? null : Math.round(ageDays * 10) / 10,
+			// Unrounded: the keep rules compare it. Rounded for display once they have run.
+			ageDays,
 			deleteProtection: db.delete_protection === true,
 			reasons: [...(protect.get(name) ?? [])],
 			action: "keep",
@@ -400,6 +401,7 @@ export function planRetention({ databases, rules, now, protect = new Map() }) {
 			}
 		});
 	}
+	for (const e of entries) if (e.ageDays !== null) e.ageDays = Math.round(e.ageDays * 10) / 10;
 	return entries.sort((a, b) => a.prefix.localeCompare(b.prefix) || (b.createdUtc ?? "").localeCompare(a.createdUtc ?? ""));
 }
 

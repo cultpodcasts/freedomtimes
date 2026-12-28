@@ -491,6 +491,19 @@ test("--ci-staging-only keeps the newest 10 whatever their age and deletes only 
 	assert.throws(() => ciStagingOnlyRules({ stagingKeepDays: 6 }));
 });
 
+test("age floors compare the unrounded age; only the reported age is rounded", () => {
+	const ci = ciStagingOnlyRules();
+	const newest = Array.from({ length: 10 }, (_, i) => db(`staging-rollback-${stamp(0.1 + i * 0.1)}`));
+	const under = `staging-rollback-${stamp(6.96)}`;
+	const over = `staging-rollback-${stamp(7.01)}`;
+	const plan = byName(planRetention({ databases: [...newest, db(under), db(over)], rules: ci, now: NOW }));
+	assert.equal(plan[under].action, "keep");
+	assert.match(plan[under].reasons.join(";"), /younger than 7d/);
+	assert.equal(plan[under].ageDays, 7);
+	assert.equal(plan[over].action, "delete");
+	assert.equal(plan[over].ageDays, 7);
+});
+
 test("--ci-staging-only does not purge a branch in the middle of later clean deploys", () => {
 	const ci = ciStagingOnlyRules();
 	const newest = Array.from({ length: 10 }, (_, i) => db(`staging-rollback-${stamp(0.2 + i * 0.2)}`));
