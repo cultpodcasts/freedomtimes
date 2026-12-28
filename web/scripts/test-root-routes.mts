@@ -16,6 +16,7 @@ import {
 	siteAccessFromMode,
 	type SiteAccess,
 } from '../src/lib/root-route.ts';
+import { loginWallPathForUrl } from '../src/lib/auth-return-to.ts';
 import { renderSecureAccessWallHtml } from '../src/lib/secure-access-wall.ts';
 
 const PRODUCTION_APEX = [...PRODUCTION_PUBLIC_HOSTNAMES].find((host) => !host.startsWith('www.'))!;
@@ -264,5 +265,28 @@ describe('hasRefreshableAuthCookies', () => {
 		assert.equal(hasRefreshableAuthCookies({ sessionCookie: 'x' }), true);
 		assert.equal(hasRefreshableAuthCookies({ refreshCookie: 'y' }), true);
 		assert.equal(hasRefreshableAuthCookies({ sessionCookie: '', refreshCookie: '' }), false);
+	});
+});
+
+describe('the wall remembers the page asked for', () => {
+	it('builds /?next= for a gated page, keeping its query', () => {
+		assert.equal(loginWallPathForUrl({ pathname: '/newsletter', search: '' }), '/?next=%2Fnewsletter');
+		assert.equal(
+			loginWallPathForUrl({ pathname: '/newsletter', search: '?token=abc' }),
+			'/?next=%2Fnewsletter%3Ftoken%3Dabc',
+		);
+	});
+
+	it('adds nothing for the pages sign-in lands on anyway, or an unsafe path', () => {
+		for (const pathname of ['/', '/homepage', '//evil.example', '/auth/logout']) {
+			assert.equal(loginWallPathForUrl({ pathname }), '/', pathname);
+		}
+	});
+
+	it('puts a safe next on the login button and drops an off-site one', () => {
+		assert.match(renderSecureAccessWallHtml(false, '/newsletter'), /href="\/auth\/login\?next=%2Fnewsletter"/);
+		for (const next of [null, 'https://evil.example/', '//evil.example', '"><script>']) {
+			assert.match(renderSecureAccessWallHtml(false, next), /href="\/auth\/login"/);
+		}
 	});
 });

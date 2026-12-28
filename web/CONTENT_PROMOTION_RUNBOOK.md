@@ -320,6 +320,34 @@ Posts can carry a companion square card in `data.seo_image_square` (see `docs/SO
 - **Safety net:** before any media upload or write, the promote script reads production `schema_get_collection` (read-only). If production lacks the field it drops `seo_image_square` from the payload and prints a `WARNING` (the wide `seo.image` still promotes); re-promote after the migration. If the schema cannot be read, promote stops before writing anything.
 - **Publish `_rev`:** `promote-post-staging-to-production.mjs` and `merge-staging-post-from-patch.mjs` pass the `_rev` from the preceding `content_update` (or a fresh `content_get`) to `content_publish`; EmDash rejects a publish without it. Logic and tests: `scripts/lib/promote-content-helpers.mjs`, `scripts/test-promote-content-helpers.mts`.
 
+### HARD RULE: social images under 1,000,000 bytes ([#258](https://github.com/cultpodcasts/freedomtimes/issues/258))
+
+Bluesky posts the link card with **no image** when it is 1 MB or more. Before anything is set or published, both share images must be under **1,000,000 bytes**:
+
+- **wide:** `seo.image`, or what `og:image` falls back to when it is empty (`social_image`, `featured_image`, `cover_image`);
+- **square:** `data.seo_image_square`, when the post has one.
+
+A value the site does not serve (a foreign URL, another path) is skipped and what it serves instead is checked. Logic: `src/lib/social-image-size.mjs`.
+
+**What stops an oversize or unreadable image:**
+
+- **The server** (`ft-social-image-gate` plugin): every publish and schedule, from the admin, REST, any MCP client or the scheduler, including `content_create` / `content_update` with `status: "published"`. A large `featured_image` counts when it is what `og:image` falls back to, so an old post with a large hero needs a card before it can be published again.
+- **Scripts:** `promote-post-staging-to-production.mjs` (before any upload, and again before `content_publish`), `merge-staging-post-from-patch.mjs`, `migrate-pt-content.mjs --publish`, `generate-social-images.ts` (upload, `--repair-seo-image-shape`, publish), and `emdash-mcp-tools-call.mjs` for publish, schedule and any create or update that publishes or sets a share image.
+
+**Not stopped by the server. Check by hand:**
+
+- **A save that changes only `seo` on an already published entry** (the admin SEO panel, or `content_update` with `seo`). It goes live at once, with no publish step.
+- Replacing the file behind an existing media item, and direct database writes.
+- Entries published before the plugin was deployed to that site.
+
+For these, and after any MCP `content_update` that sets `seo.image`, run (read-only):
+
+```powershell
+node web/scripts/check-social-images.mjs <site origin, e.g. https://staging.freedomtimes.news> posts <slug>
+```
+
+It must print `OK` for each image. Use the origin of the site you wrote to. Otherwise fix the image: make the card again with `generate-social-images.ts`. Check an image **before** setting it on a published entry: download it from `<site origin>/_emdash/api/media/file/<storageKey>` (`storageKey` is in `media_get`, or `meta.storageKey` on a media object) and confirm it is an image under 1,000,000 bytes.
+
 ### Featured media and bylines (posts)
 
 
@@ -428,7 +456,7 @@ After metadata is aligned, reload admin and re-test the collection route.
 3. Production item created/updated and published.
 4. Production `--published` read returns expected content.
 5. Public route renders expected page.
-6. Referenced media links and downloadable file URLs work.
+6. Referenced media links and downloadable file URLs work, and both social images are under 1,000,000 bytes ([HARD RULE](#hard-rule-social-images-under-1000000-bytes-258)).
 7. Staging-versus-production text-bearing fields were compared for the promoted items.
 8. No mojibake signatures appear in production content or on the rendered public route.
 9. **Request Google indexing** for the live public URL(s) (§7) — do not treat promote as complete until this is done (or explicitly deferred by the operator).

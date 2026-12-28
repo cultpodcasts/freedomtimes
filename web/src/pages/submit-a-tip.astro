@@ -35,16 +35,10 @@ const sessionContext = {
 	redirect: Astro.redirect,
 };
 
-const session = await requireReaderPageSession(
-	{
-		...sessionContext,
-		pathname: Astro.url.pathname,
-	},
-	{
-		noSession: () => Astro.rewrite('/'),
-		denied: () => Astro.rewrite('/?denied=1'),
-	},
-);
+const session = await requireReaderPageSession({
+  ...sessionContext,
+  pathname: Astro.url.pathname,
+});
 
 if (session instanceof Response) {
 	return session;

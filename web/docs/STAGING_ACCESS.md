@@ -25,7 +25,7 @@ On locked staging, every HTML page and API route requires an Auth0 session **exc
 - `/_emdash/*` — EmDash CMS, OAuth, MCP (own auth; bypassed in `middleware.ts`), except plugin routes and the content routes (below)
 - `/.well-known/*` — OAuth metadata aliases for MCP clients, plus public Digital Asset Links (`assetlinks.json`)
 - `/auth/*` — login wall must stay reachable
-- `/` — staging login wall (`secureAccessWallResponse`) for anonymous visitors; a live Auth0 session 302s to `/homepage`. `/homepage` without cookies 302s back to `/` (the wall is not compiled onto the newsroom page). See [EMDASH_MIDDLEWARE_AND_ROUTING.md](./EMDASH_MIDDLEWARE_AND_ROUTING.md).
+- `/` — staging login wall (`secureAccessWallResponse`) for anonymous visitors; a live Auth0 session 302s to `/homepage`. `/homepage` without cookies 302s back to `/` (the wall is not compiled onto the newsroom page). Any other gated page 302s to `/?next=<path>`, and the wall's button carries it through sign-in, so the visitor lands on the page they asked for. See [EMDASH_MIDDLEWARE_AND_ROUTING.md](./EMDASH_MIDDLEWARE_AND_ROUTING.md).
 
 ## EmDash API routes that return content
 
@@ -61,7 +61,7 @@ The staging deploy sets `FT_NEWSLETTER=on`, which registers the `emdash-newslett
 
 - Packages are `npm pack` tarballs in `web/vendor/` until the first release. **Replace them with the published packages before this is used in production.**
 - Email goes through Amazon SES. Its region and access keys, and the From address, are entered in the admin at `/_emdash/admin/plugins-manager/emdash-newsletter/settings`. Until they are, signup answers "unavailable" and the Worker log lists what is missing. SES sending has never been tried against AWS.
-- The confirmation link needs a session like the rest of `/newsletter`: open it in a browser that is already signed in, or the token is lost in the redirect to `/`.
+- The confirmation link needs a session like the rest of `/newsletter`. Opened signed out, it goes to the login wall as `/?next=…` with the token, and signing in returns to it.
 - `EMDASH_SITE_URL` (staging var) is the address used in emailed links.
 - Signup also needs the `EMDASH_ENCRYPTION_KEY` Worker secret (check `npx wrangler secret list --env staging` first, so an existing key is not replaced). Without it the site builds and runs, and only signup is refused.
 - The scheduled purge of unconfirmed signups does **not** run: the Worker has no `scheduled()` handler or Cron Trigger. The first signup of each hour purges one batch, so the 7-day limit is not guaranteed.

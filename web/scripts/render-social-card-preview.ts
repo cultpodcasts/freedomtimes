@@ -23,6 +23,7 @@ import path from 'node:path';
 import { SITE_DISPLAY_NAME } from '../src/lib/site-brand';
 import { OgCardLayoutError, cardLayoutModesHelp, computeSafeArea } from './lib/og-card.ts';
 import { cropWideCardCentreSquare, loadCardFonts, renderSocialCard, type RenderedCard } from './lib/og-card-render.ts';
+import { writeSocialCardPng } from './lib/social-card-png.ts';
 import { cardOptionsFromArgs, formatCardDate, normalizeCardText, readFlagValue, wantsHelp } from './lib/og-card-cli.ts';
 
 function summarise(label: string, rendered: RenderedCard, file: string) {
@@ -97,14 +98,14 @@ async function main() {
 	}
 	await fs.mkdir(outDir, { recursive: true });
 	const widePath = path.join(outDir, `${name}-social.png`);
-	await fs.writeFile(widePath, wide.png);
+	await writeSocialCardPng(wide.png, widePath);
 	const summary: Record<string, unknown> = {
 		mode: opts.mode,
 		wide: summarise('wide', wide, widePath),
 	};
 	if (square) {
 		const squarePath = path.join(outDir, `${name}-social-square.png`);
-		await fs.writeFile(squarePath, square.png);
+		await writeSocialCardPng(square.png, squarePath);
 		summary.square = summarise('square', square, squarePath);
 	} else {
 		summary.square = { skipped: true, reason: squareError }; // pragma: allowlist secret

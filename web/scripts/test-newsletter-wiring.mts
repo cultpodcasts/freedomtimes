@@ -5,6 +5,8 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { newsletterSignupFormResponse } from '../src/newsletter/signup-form.ts';
+import { requireReaderPageSession } from '../src/lib/editorial-session.ts';
+import { secureAccessWallResponse } from '../src/lib/secure-access-wall.ts';
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
@@ -31,6 +33,22 @@ describe('newsletter wiring', () => {
 		assert.ok(gate > 0);
 		assert.ok(gate < page.indexOf('return confirmationPage('));
 		assert.ok(gate < page.indexOf('return newsletterSignupFormResponse('));
+	});
+
+	it('keeps the confirmation token through the login wall', async () => {
+		const url = new URL('https://staging.freedomtimes.news/newsletter?token=abc123');
+		const response = await requireReaderPageSession({
+			cookies: { get: () => undefined, set: () => {}, delete: () => {} } as never,
+			url,
+			pathname: url.pathname,
+			request: new Request(url),
+			redirect: (location: string) => new Response(null, { status: 302, headers: { location } }),
+		});
+		assert.ok(response instanceof Response);
+		const wall = new URL(response.headers.get('location')!, url);
+		assert.equal(wall.searchParams.get('next'), '/newsletter?token=abc123');
+		const html = await secureAccessWallResponse(false, wall.searchParams.get('next')).text();
+		assert.ok(html.includes(`/auth/login?next=${encodeURIComponent('/newsletter?token=abc123')}`));
 	});
 
 	it('the form posts to the plugin with nothing ticked, and keeps the Origin header', async () => {

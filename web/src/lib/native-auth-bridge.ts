@@ -72,9 +72,14 @@ function rewriteNativeLoginLinks(): void {
   }
 }
 
-async function openLoginInSystemBrowser(): Promise<void> {
+async function openLoginInSystemBrowser(login: URL): Promise<void> {
+  // Keep the link's own query (`next=`), so sign-in returns to the page asked for.
+  const target = new URL(NATIVE_LOGIN_PATH, window.location.origin);
+  const next = login.searchParams.get('next');
+  if (next) target.searchParams.set('next', next);
+
   try {
-    const response = await fetch(NATIVE_LOGIN_PATH, {
+    const response = await fetch(target.pathname + target.search, {
       headers: { accept: 'application/json' },
       credentials: 'same-origin',
     });
@@ -87,7 +92,7 @@ async function openLoginInSystemBrowser(): Promise<void> {
     await Browser.open({ url });
   } catch {
     // Fallback: navigate the WebView directly (will work but may trigger device flow on some accounts)
-    window.location.assign(new URL(NATIVE_LOGIN_PATH, window.location.origin).toString());
+    window.location.assign(target.toString());
   }
 }
 function installNativeLoginInterceptor(): void {
@@ -119,7 +124,7 @@ function installNativeLoginInterceptor(): void {
     }
 
     event.preventDefault();
-    openLoginInSystemBrowser();
+    openLoginInSystemBrowser(parsedUrl);
   });
 }
 

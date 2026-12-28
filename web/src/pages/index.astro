@@ -26,7 +26,10 @@ if (rootAction.kind === 'redirect') {
 // this template (HomepageView CSS would win). Do not rewrite to `/login-wall`
 // to mix two documents — return the wall Response instead.
 if (rootAction.kind === 'login-wall') {
-	return secureAccessWallResponse(Astro.url.searchParams.get('denied') === '1');
+	return secureAccessWallResponse(
+		Astro.url.searchParams.get('denied') === '1',
+		Astro.url.searchParams.get('next'),
+	);
 }
 
 let isAdmin = false;

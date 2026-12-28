@@ -16,7 +16,9 @@ This document defines how Freedom Times generates social share images and favico
   - **Square:** `1200x1200` PNG, laid out for the square (not a crop of the wide card), stored as **`data.seo_image_square`**. Emitted as a second `og:image` (with `og:image:width` / `height` 1200) so Reddit and WhatsApp can pick it. If the field is missing, the head falls back to the wide card only.
   See [Wide and square cards](#wide-and-square-cards) and [Text layout](#text-layout).
 - **Homepage social image:** `1200x630` PNG (`web/public/social/homepage-og.png`).
-- **Hard size target:** each generated social image should be `<= 600KB`.
+- **Size:** the generator and the preview script write a card only when it is at most `600KB` (600 x 1024 bytes). A card that cannot get there is an error and no file is left.
+- **Hard limit:** `seo.image` and `seo_image_square` must be under **1,000,000 bytes** (Bluesky drops the card image otherwise). Publish scripts check this; see [CONTENT_PROMOTION_RUNBOOK.md](../CONTENT_PROMOTION_RUNBOOK.md#hard-rule-social-images-under-1000000-bytes-258).
+- **How cards are shrunk:** a render over the target is re-encoded as a **palette PNG** (256 colours, stepping down only as far as 48 if needed). No JPEG re-compression of the finished card. Do not shrink an official card any other way, and do not upload a raw render.
 
 ## Metadata tags used
 

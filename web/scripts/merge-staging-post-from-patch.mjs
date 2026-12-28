@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { emdashMcpContentGet, emdashMcpToolsCall } from "./emdash-mcp-client.mjs";
 import { resolvePublishRev } from "./lib/promote-content-helpers.mjs";
+import { checkSocialImages, emdashImageReader } from "../src/lib/social-image-size.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const webDir = join(__dirname, "..");
@@ -109,6 +110,9 @@ async function main() {
 		process.exit(1);
 	}
 
+	// #258: this script publishes, so stop before writing if a share image is too big or unreadable.
+	await checkSocialImages({ data: mergedData, seo: item.seo }, emdashImageReader(baseUrl, token));
+
 	const tmpDir = join(webDir, ".tmp");
 	if (!existsSync(tmpDir)) mkdirSync(tmpDir, { recursive: true });
 	const tmpFile = join(tmpDir, `merge-push-${collection}-${slug}-data.json`);
@@ -124,6 +128,10 @@ async function main() {
 	const publishRev = await resolvePublishRev(updated, () =>
 		emdashMcpContentGet(baseUrl, token, { collection, id: slug }),
 	);
+	const { item: pending } = await emdashMcpContentGet(baseUrl, token, { collection, id: slug });
+	await checkSocialImages(pending, emdashImageReader(baseUrl, token)).catch((e) => {
+		throw new Error(`${e.message}\n${collection}/${slug} was updated on staging but NOT published.`);
+	});
 	await emdashMcpToolsCall(baseUrl, token, "content_publish", {
 		collection,
 		id: slug,

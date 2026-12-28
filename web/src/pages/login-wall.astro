@@ -3,5 +3,8 @@ import { secureAccessWallResponse } from '../lib/secure-access-wall';
 
 // Fallback if something requests /login-wall directly. Locked `/` returns
 // the same Response from index.astro — do not rewrite here to mix documents.
-return secureAccessWallResponse(Astro.url.searchParams.get('denied') === '1');
+return secureAccessWallResponse(
+	Astro.url.searchParams.get('denied') === '1',
+	Astro.url.searchParams.get('next'),
+);
 ---
