@@ -1197,9 +1197,15 @@ Assert-True ($commonText -match 'Assert-TursoDatabaseHeadroom -RepoRoot \(Split-
 $wfText = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "../.github/workflows/deploy-worker.yml")
 $pruneIdx = $wfText.IndexOf("turso-backup-retention.mjs --ci-staging-only --delete")
 $stagingDeployIdx = $wfText.IndexOf("deploy-staging-local.ps1 -WorkerOnly -TursoBranchBackup")
-# The workflow step lands separately (needs a token with workflow scope); once present it must precede the staging backup.
-Assert-True ($pruneIdx -lt 0 -or $pruneIdx -lt $stagingDeployIdx) "deploy-worker.yml prunes staging-rollback branches (if wired) before the staging backup"
+Assert-True ($pruneIdx -gt 0 -and $pruneIdx -lt $stagingDeployIdx) "deploy-worker.yml prunes staging-rollback branches before the staging backup"
 Assert-True (([regex]::Matches($wfText, 'turso-backup-retention\.mjs[^\n]*--delete')).Count -eq ([regex]::Matches($wfText, 'turso-backup-retention\.mjs --ci-staging-only --delete')).Count) "deploy-worker.yml runs retention --delete only in --ci-staging-only mode"
+$pruneStep = [regex]::Match($wfText, '(?s)- name: Prune old staging-rollback branches.*?(?=\r?\n\s+- name:)').Value
+Assert-True ($pruneStep -match "(?m)^\s+if: github\.head_ref != 'fix/177-turso-staging-prune' && steps\.content_backend\.outputs\.skip_turso != 'true'\s*$") "prune step is skipped on its introducing PR and when Turso is bypassed"
+Assert-True ($pruneStep -match '(?m)^\s+continue-on-error: true\s*$') "prune step never fails the deploy"
+Assert-True ($pruneStep -match '(?m)^\s+timeout-minutes: 5\s*$') "prune step times out after 5 minutes"
+Assert-True ($pruneStep -match '(?m)^\s+TURSO_STAGING_EMDASH_DB_URL: \$\{\{ secrets\.TURSO_STAGING_EMDASH_DB_URL \}\}\s*$') "prune step protects the configured staging database by URL"
+Assert-True ($pruneStep -notmatch 'DEPLOY_PROVENANCE_TOKEN|PRODUCTION|secrets\.TURSO_TOKEN ') "prune step gets no production secret"
+Assert-True ($pruneStep -match '(?m)--ci-staging-only --delete --max-delete 20\s*$') "prune step deletes at most 20 per run"
 
 Write-Host "=== PR #198 content backend / Turso bypass ==="
 $savedBackend = $env:FT_CONTENT_BACKEND

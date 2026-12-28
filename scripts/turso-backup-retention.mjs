@@ -2,7 +2,8 @@
 /**
  * Turso CI backup branch retention (#143). Dry-run by default.
  *
- * Every deploy creates a Turso database branch that nothing deletes:
+ * Every deploy creates a Turso database branch (only old staging-rollback-* ones are ever deleted
+ * automatically, see --ci-staging-only below):
  *   staging-rollback-YYYYMMDD-HHMMSS    deploy-worker.yml staging job (every PR push); before
  *                                       31 Oct 2026 named staging-backup-YYYYMMDD-HHMMSS
  *   prod-rollback-YYYYMMDD-HHMMSS       deploy-worker.yml production job / backup-production-emdash.ps1;
@@ -10,14 +11,15 @@
  *                                       before that, legacy prod-rollback-* checkpoints)
  *   ci-staging-backup-YYYYMMDD-HHMMSS   legacy terraform-staging.yml mutate dispatch
  *   ci-rollback-YYYYMMDD-HHMMSS         legacy terraform-production.yml mutate dispatch
+ *   staging-prerollback-YYYYMMDD-HHMMSS operator checkpoints, counted with the staging backups
  * Old and new names of the same backup (prod-rollback-/prod-backup-, staging-rollback-/
  * staging-backup-) are counted together for the keep-newest rules and floors.
  * They count against the Turso plan's database/storage limits; at the limit the fail-closed
  * backup step (and so the deploy) fails. This script lists them with ages and says which ones
  * the policy would delete. It deletes nothing unless run with --delete --expect-count N.
  *
- * Only names that match one of the prefixes above **and** end in a YYYYMMDD-HHMMSS stamp are
- * candidates. Everything else is never touched: named DBs (freedomtimes-emdash-production,
+ * Only names that are one of the prefixes above followed by a YYYYMMDD-HHMMSS stamp, optionally then
+ * `-pre-<what>` (operator checkpoints; never in --ci-staging-only), are candidates. Everything else is never touched: named DBs (freedomtimes-emdash-production,
  * freedomtimes-emdash-staging), DR targets, prod-work-*, prod-recovery-*, prod-rollback-<not a
  * stamp>, anything unrecognised.
  *
@@ -65,7 +67,9 @@
  * ever considers staging-rollback-YYYYMMDD-HHMMSS branches (never prod-*, ci-*, staging-backup-*,
  * named or unstamped DBs), keeps the newest 10 whatever their age, deletes only branches older than
  * 7 days, skips the MSI export (staging copies are disposable; the repo is public, so CI never
- * writes a .db), and refuses to delete more than --max-delete (default 20) in one run.
+ * writes a .db). One run deletes at most --max-delete (default 20) branches, oldest first; the rest
+ * wait for later runs. A failed delete does not stop the others, and the run then exits 3. It deletes
+ * nothing while a set TURSO_*_URL matches no database (that database could not be protected).
  *
  * --check-limit: counts the organisation's databases and exits 4 at or above --limit-threshold
  * (default 95; the starter plan allows 100) with the operator command to free space. Used before
@@ -99,7 +103,7 @@ export const DEFAULT_MAX_AGE_DAYS = 30;
 
 /** Database-count guard (#limit): the Turso starter plan allows 100 databases. */
 export const DEFAULT_DATABASE_LIMIT_THRESHOLD = 95;
-/** --ci-staging-only: most branches one CI run may delete. */
+/** --ci-staging-only: most branches one CI run deletes (the oldest ones; the rest wait). */
 export const DEFAULT_CI_MAX_DELETE = 20;
 export const CI_STAGING_PREFIX = "staging-rollback-";
 /** --ci-staging-only floors. Newest 10 always stay. Jon, 1 Nov 2026 (PR #176):
@@ -127,7 +131,7 @@ export function ciStagingTarget({ databases, env = {}, provenanceMatches = [] })
 	return { identified: false, names, note: `staging DB ${configured} not found in the organisation` };
 }
 
-/** @typedef {{ prefix: string, family: string, environment: "staging" | "production", keepNewest: number, keepDays: number, maxAgeDays: number, floorNewest: number, legacyMinuteStamp?: boolean }} RetentionRule */
+/** @typedef {{ prefix: string, family: string, environment: "staging" | "production", keepNewest: number, keepDays: number, maxAgeDays: number, floorNewest: number, legacyMinuteStamp?: boolean, preSuffix?: boolean }} RetentionRule */
 
 /** @returns {RetentionRule[]} */
 export function defaultRules({
@@ -159,14 +163,16 @@ export function defaultRules({
 	// prod-backup-* / staging-backup-* (and legacy prod-rollback-* checkpoints) are the same backups.
 	const prodFamily = "prod-rollback-*/prod-backup-*";
 	const stagingFamily = "staging-rollback-*/staging-backup-*";
+	// preSuffix (#177): operator checkpoints named <prefix><stamp>-pre-<what> are the same backups.
 	return [
 		{ prefix: "staging-rollback-", family: stagingFamily, ...staging },
 		{ prefix: "staging-backup-", family: stagingFamily, ...staging },
+		{ prefix: "staging-prerollback-", family: stagingFamily, ...staging },
 		{ prefix: "ci-staging-backup-", family: "ci-staging-backup-*", ...staging },
 		{ prefix: "prod-rollback-", family: prodFamily, ...production, legacyMinuteStamp: true },
 		{ prefix: "prod-backup-", family: prodFamily, ...production },
 		{ prefix: "ci-rollback-", family: "ci-rollback-*", ...production },
-	];
+	].map((rule) => ({ ...rule, preSuffix: true }));
 }
 
 /**
@@ -196,7 +202,11 @@ const STAMP_RE = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/;
 /** Old-style prod-rollback-YYYYMMDD-HHMM (no seconds), only for rules with legacyMinuteStamp. */
 const LEGACY_MINUTE_STAMP_RE = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})$/;
 
-function stampMatch(rest, rule) {
+/** `-pre-<what>` after the stamp, only for rules with preSuffix (never --ci-staging-only). */
+const PRE_SUFFIX_RE = /-pre-[a-z0-9-]+$/;
+
+function stampMatch(value, rule) {
+	const rest = rule.preSuffix ? value.replace(PRE_SUFFIX_RE, "") : value;
 	const m = STAMP_RE.exec(rest);
 	if (m) return m.slice(1).map(Number);
 	if (rule.legacyMinuteStamp) {
@@ -208,7 +218,8 @@ function stampMatch(rest, rule) {
 
 /**
  * The rule a database name belongs to, or null. The rest of the name after the prefix must be
- * exactly a YYYYMMDD-HHMMSS stamp, so e.g. prod-backup-manual or prod-rollback-pre-x never match.
+ * a YYYYMMDD-HHMMSS stamp (operator mode also allows a `-pre-<what>` after it), so e.g.
+ * prod-backup-manual or prod-rollback-pre-x never match.
  * @param {string} name
  * @param {RetentionRule[]} rules
  */
@@ -354,7 +365,8 @@ export function planRetention({ databases, rules, now, protect = new Map() }) {
 			environment: rule.environment,
 			createdUtc: created ? created.toISOString() : null,
 			createdSource,
-			ageDays: ageDays === null ? null : Math.round(ageDays * 10) / 10,
+			// Unrounded: the keep rules compare it. Rounded for display once they have run.
+			ageDays,
 			deleteProtection: db.delete_protection === true,
 			reasons: [...(protect.get(name) ?? [])],
 			action: "keep",
@@ -390,6 +402,7 @@ export function planRetention({ databases, rules, now, protect = new Map() }) {
 			}
 		});
 	}
+	for (const e of entries) if (e.ageDays !== null) e.ageDays = Math.round(e.ageDays * 10) / 10;
 	return entries.sort((a, b) => a.prefix.localeCompare(b.prefix) || (b.createdUtc ?? "").localeCompare(a.createdUtc ?? ""));
 }
 
@@ -431,11 +444,12 @@ export function deleteRefusals({
 	unmatchedProtect = [],
 	ciStagingOnly = false,
 	maxDelete = DEFAULT_CI_MAX_DELETE,
+	unmatchedUrlKeys = [],
 }) {
 	const out = [];
 	const toDelete = plan.filter((e) => e.action === "delete");
 	if (ciStagingOnly) {
-		return ciStagingDeleteRefusals({ plan, maxDelete, unmatchedProtect, liveStaging });
+		return ciStagingDeleteRefusals({ plan, maxDelete, unmatchedProtect, unmatchedUrlKeys, liveStaging });
 	}
 	if (String(env.GITHUB_ACTIONS || "").toLowerCase() === "true") {
 		out.push("deletion is never run on GitHub Actions (report only in CI)");
@@ -467,8 +481,11 @@ export function isCiStagingCandidate(name) {
 }
 
 /** Checks --ci-staging-only --delete must pass (allowed on GitHub Actions). */
-export function ciStagingDeleteRefusals({ plan, maxDelete = DEFAULT_CI_MAX_DELETE, unmatchedProtect = [], liveStaging }) {
+export function ciStagingDeleteRefusals({ plan, maxDelete = DEFAULT_CI_MAX_DELETE, unmatchedProtect = [], unmatchedUrlKeys = [], liveStaging }) {
 	const out = [];
+	for (const key of unmatchedUrlKeys) {
+		out.push(`${key} is set but matches no database in the organisation (a port or path in the URL?); --ci-staging-only deletes nothing`);
+	}
 	if (!liveStaging?.identified) {
 		out.push(`the live staging target was not identified (${liveStaging?.note || "unknown"}); --ci-staging-only deletes nothing`);
 	}
@@ -480,13 +497,19 @@ export function ciStagingDeleteRefusals({ plan, maxDelete = DEFAULT_CI_MAX_DELET
 	}
 	if (!Number.isInteger(maxDelete) || maxDelete < 0) {
 		out.push("--max-delete needs a non-negative integer");
-	} else if (toDelete.length > maxDelete) {
-		out.push(`plan deletes ${toDelete.length} branches, above --max-delete ${maxDelete}; run the operator mode on the MSI`);
 	}
 	for (const name of unmatchedProtect) {
 		out.push(`--protect ${name} is not a database in the organisation (typo?)`);
 	}
 	return out;
+}
+
+/** --ci-staging-only: the branches one run deletes, oldest first, at most maxDelete. */
+export function ciStagingBatch(plan, maxDelete = DEFAULT_CI_MAX_DELETE) {
+	return plan
+		.filter((e) => e.action === "delete")
+		.sort((a, b) => a.createdUtc.localeCompare(b.createdUtc) || a.name.localeCompare(b.name))
+		.slice(0, maxDelete);
 }
 
 /**
@@ -590,14 +613,15 @@ Dry-run by default: lists CI backup branches with ages and what the policy would
                              provenance cannot be read (Auth0 lock). Production has no such switch.
   --ci-staging-only          Only staging-rollback-<stamp>: keep newest 10, delete only those older than
                              7 days, no local export. With --delete this is the one mode allowed on
-                             GitHub Actions; refused above --max-delete N (default ${DEFAULT_CI_MAX_DELETE}).
+                             GitHub Actions. One run deletes at most --max-delete N (default ${DEFAULT_CI_MAX_DELETE}),
+                             oldest first; a failed delete does not stop the others (exit 3).
   --check-limit              Count the organisation's databases; exit 4 at or above --limit-threshold N
                              (default ${DEFAULT_DATABASE_LIMIT_THRESHOLD}). Deletes nothing.`;
 
 /** Local .db path for a branch: .release/backups/emdash-<production|staging>-<stamp>.db */
 export function localBackupPath(entry, backupsDir) {
 	const stamp = entry.name.slice(entry.prefix.length);
-	if (!/^\d{8}-\d{4}(\d{2})?$/.test(stamp)) throw new Error(`unexpected backup branch name ${entry.name}`);
+	if (!/^\d{8}-\d{4}(\d{2})?(-pre-[a-z0-9-]+)?$/.test(stamp)) throw new Error(`unexpected backup branch name ${entry.name}`);
 	return path.join(backupsDir, `emdash-${entry.environment}-${stamp}.db`);
 }
 
@@ -873,6 +897,7 @@ async function main(argv, { env = process.env, loadEnvDev: loadDev = true } = {}
 	for (const n of databasesMatchingUrls(databases, urlKeys.map((k) => env[k]), org)) {
 		addProtect(protect, n, "named by a TURSO_*_URL in the environment");
 	}
+	const unmatchedUrlKeys = urlKeys.filter((k) => String(env[k] || "").trim() && !databasesMatchingUrls(databases, [env[k]], org).length);
 
 	const records = [
 		...readJsonFiles(opts.metadataDir),
@@ -942,6 +967,7 @@ async function main(argv, { env = process.env, loadEnvDev: loadDev = true } = {}
 		unmatchedProtect,
 		ciStagingOnly: opts.ciStagingOnly,
 		maxDelete: opts.maxDelete,
+		unmatchedUrlKeys,
 	});
 	if (refusals.length) {
 		for (const r of refusals) io.err(`Refusing to delete: ${r}`);
@@ -949,15 +975,22 @@ async function main(argv, { env = process.env, loadEnvDev: loadDev = true } = {}
 	}
 	if (opts.ciStagingOnly) {
 		// Staging copies are disposable and CI never writes a .db (public repo): no export.
-		let n = 0;
-		for (const e of toDelete) {
+		const batch = ciStagingBatch(plan, opts.maxDelete);
+		let deleted = 0;
+		let failed = 0;
+		for (const e of batch) {
 			if (!isCiStagingCandidate(e.name)) throw new Error(`refusing ${e.name}`);
-			await deleteDatabase(org, token, e.name);
-			n++;
-			io.err(`Deleted ${e.name} (${fmtAge(e.ageDays)}): ${e.reasons.join("; ")}`);
+			try {
+				await deleteDatabase(org, token, e.name);
+				deleted++;
+				io.err(`Deleted ${e.name} (${fmtAge(e.ageDays)}): ${e.reasons.join("; ")}`);
+			} catch (err) {
+				failed++;
+				io.err(`NOT deleted ${e.name} (${fmtAge(e.ageDays)}): ${err?.message || err}`);
+			}
 		}
-		io.err(`--ci-staging-only: deleted ${n} staging-rollback branch(es).`);
-		return 0;
+		io.err(`--ci-staging-only: deleted ${deleted} staging-rollback branch(es), ${failed} failed, ${toDelete.length - batch.length} left for later runs.`);
+		return failed ? 3 : 0;
 	}
 	if (opts.allowUnverifiedStaging && !liveStaging.identified && toDelete.some((e) => e.environment === "staging")) {
 		io.err("WARNING: deleting staging branches without the staging Worker's provenance (--allow-unverified-staging).");
