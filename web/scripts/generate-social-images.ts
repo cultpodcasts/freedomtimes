@@ -1,6 +1,5 @@
 import fs from 'fs/promises';
 import path from 'path';
-import sharp from 'sharp';
 
 import { SITE_DISPLAY_NAME } from '../src/lib/site-brand';
 import {
@@ -27,13 +26,13 @@ import {
 } from './lib/og-card-cli.ts';
 import { SEO_IMAGE_SQUARE_FIELD } from '../src/lib/seo/og-images';
 import { isUnknownFieldError } from './lib/unknown-field-error';
+import { writeSocialCardPng } from './lib/social-card-png.ts';
+import { assertSocialImageBytes, checkSocialImages, emdashImageReader } from '../src/lib/social-image-size.mjs';
 import {
 	readEmDashPublishedAt,
 	readEmDashUpdatedAt,
 	type EmDashTimestampSource,
 } from '../src/lib/content/emdashTimestamps';
-
-const MAX_SOCIAL_IMAGE_BYTES = 600 * 1024;
 
 function readString(value: unknown): string | null {
 	return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
@@ -67,6 +66,7 @@ function normalizeMediaFileUrl(value: unknown): string | null {
 async function uploadMedia(filePath: string, altText: string, apiUrl: string, token: string) {
 	const formData = new FormData();
 	const fileBuffer = await fs.readFile(filePath);
+	assertSocialImageBytes(fileBuffer.byteLength, `Upload ${path.basename(filePath)}`);
 	const blob = new Blob([fileBuffer], { type: 'image/png' });
 	formData.append('file', blob, path.basename(filePath));
 	formData.append('alt', altText);
@@ -85,45 +85,6 @@ async function uploadMedia(filePath: string, altText: string, apiUrl: string, to
 		throw new Error(`Failed to upload media: ${uploadRes.status} ${txt}`);
 	}
 	return await uploadRes.json();
-}
-
-async function optimizePngUnderLimit(
-	input: Buffer,
-	maxBytes = MAX_SOCIAL_IMAGE_BYTES,
-): Promise<Buffer> {
-	if (input.byteLength <= maxBytes) return input;
-
-	const attempts = [
-		{ quality: 92, colors: 256, dither: 1.0 },
-		{ quality: 88, colors: 192, dither: 0.95 },
-		{ quality: 82, colors: 128, dither: 0.9 },
-		{ quality: 76, colors: 96, dither: 0.85 },
-		{ quality: 70, colors: 64, dither: 0.8 },
-		{ quality: 62, colors: 48, dither: 0.75 },
-	] as const;
-
-	let best = input;
-	for (const attempt of attempts) {
-		const candidate = await sharp(input)
-			.png({
-				compressionLevel: 9,
-				palette: true,
-				quality: attempt.quality,
-				colors: attempt.colors,
-				dither: attempt.dither,
-				effort: 10,
-				progressive: false,
-			})
-			.toBuffer();
-		if (candidate.byteLength < best.byteLength) {
-			best = candidate;
-		}
-		if (candidate.byteLength <= maxBytes) {
-			return candidate;
-		}
-	}
-
-	return best;
 }
 
 type GenerateSlugOptions = {
@@ -411,6 +372,8 @@ async function maybePublishAfterContentPut(
 		draftRevisionId !== null && draftRevisionId !== undefined && String(draftRevisionId).length > 0;
 
 	if (statusAfter === 'published' && !options.noPublish && hasPendingDraft) {
+		// #258: outside the try below, so an oversize or unreadable share image stops the publish.
+		await checkSocialImages(afterPut.item as Record<string, any>, emdashImageReader(apiUrl, token));
 		try {
 			await emdashContentPublishRest(apiUrl, token, slug);
 			console.log('content_publish completed (draft → live)');
@@ -628,6 +591,16 @@ async function repairSeoImageShapeForSlug(
 		return 'failed';
 	}
 
+	try {
+		await checkSocialImages(
+			{ data: item.data as Record<string, any>, seo: { image: imageValue } },
+			emdashImageReader(apiUrl, token),
+		);
+	} catch (e) {
+		console.warn(`[repair] ${slug}: ${e instanceof Error ? e.message : e}`);
+		return 'failed';
+	}
+
 	const existingSeo =
 		seo && typeof seo === 'object' && seo !== null
 			? { ...(seo as Record<string, unknown>) }
@@ -644,7 +617,13 @@ async function repairSeoImageShapeForSlug(
 	console.log(
 		`[repair] ${slug}: updated seo.image → ${imageValue} (media ${readString(normalized.id as string)})`,
 	);
-	await maybePublishAfterContentPut(apiUrl, token, slug, options);
+	try {
+		await maybePublishAfterContentPut(apiUrl, token, slug, options);
+	} catch (e) {
+		// The share image check before publish: report this slug and let a --all batch go on.
+		console.warn(`[repair] ${slug}: updated but not published. ${e instanceof Error ? e.message : e}`);
+		return 'failed';
+	}
 	return 'updated';
 }
 
@@ -892,16 +871,8 @@ async function generateSocialImageForSlug(
 	logLayout('Square card', square);
 
 	async function writeOptimized(raw: Buffer, filename: string): Promise<string> {
-		const pngData = await optimizePngUnderLimit(raw);
 		const outPath = path.join(process.cwd(), '.release', filename);
-		await fs.mkdir(path.dirname(outPath), { recursive: true });
-		await fs.writeFile(outPath, pngData);
-		const pngBytes = pngData.byteLength;
-		if (pngBytes > MAX_SOCIAL_IMAGE_BYTES) {
-			throw new Error(
-				`Social image ${filename} is ${pngBytes} bytes after optimization; must be <= ${MAX_SOCIAL_IMAGE_BYTES}.`,
-			);
-		}
+		const pngBytes = await writeSocialCardPng(raw, outPath);
 		console.log(`Saved PNG to ${outPath} (${pngBytes} bytes)`);
 		return outPath;
 	}

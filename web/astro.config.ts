@@ -27,6 +27,10 @@ const pageCachePurgePluginPath = fileURLToPath(
 const socialSharePluginPath = fileURLToPath(
   new URL('./src/plugins/social-share.ts', import.meta.url),
 ).replace(/\\/g, '/');
+// Site-local native plugin: refuses to publish or schedule oversize share images (#258).
+const socialImageGatePluginPath = fileURLToPath(
+  new URL('./src/plugins/social-image-gate.ts', import.meta.url),
+).replace(/\\/g, '/');
 // Site-local native plugin: on production publish, post to X and Bluesky when secrets exist.
 const xAutoPostPluginPath = fileURLToPath(
   new URL('./src/plugins/x-auto-post.ts', import.meta.url),
@@ -228,6 +232,15 @@ export default defineConfig({
           options: {},
           capabilities: ['content:read', 'network:request'],
           allowedHosts: ['api.x.com', 'bsky.social'],
+        },
+        // Publish and schedule are refused while a share image is 1,000,000 bytes or more (#258).
+        {
+          id: 'ft-social-image-gate',
+          version: '1.0.0',
+          entrypoint: socialImageGatePluginPath,
+          format: 'native',
+          options: {},
+          capabilities: ['hooks.content-policy:register', 'media:read', 'media:bytes:read'],
         },
       ],
     }),
