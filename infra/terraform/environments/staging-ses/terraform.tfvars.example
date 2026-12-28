@@ -1,2 +1,6 @@
 # Copy to terraform.tfvars (git-ignored). This repo is public: no real addresses here.
 test_recipients = ["tester@example.com"]
+
+# Optional.
+# notification_email = "alerts@example.com"
+# dmarc_rua          = "dmarc@example.com"

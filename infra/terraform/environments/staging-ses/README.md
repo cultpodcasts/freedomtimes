@@ -1,84 +1,24 @@
 # Staging SES for the newsletter
 
-Amazon SES for the newsletter on **staging only** ([#266](https://github.com/cultpodcasts/freedomtimes/issues/266)). This directory is its own Terraform root with its own Terraform Cloud workspace, `freedomtimes-staging-ses`. No workflow plans or applies it, so routine deploys need no AWS credentials.
+Amazon SES for the newsletter on **staging only** ([#266](https://github.com/cultpodcasts/freedomtimes/issues/266)), in `eu-west-2`. This directory is its own Terraform root with its own Terraform Cloud workspace, `freedomtimes-staging-ses`. No workflow plans or applies it, so routine deploys need no AWS credentials.
 
-It creates an SES identity for `preview.freedomtimes.news` with its three DKIM records in Cloudflare, an identity for each test recipient, and an IAM user that may only send as `news@preview.freedomtimes.news`, with an access key.
+It creates:
 
-This repository is public. Keys and addresses go only in the two git-ignored files named below.
+- the SES domain identity `preview.freedomtimes.news` with Easy DKIM and a custom MAIL FROM (`mail.preview.freedomtimes.news`)
+- the DNS records in Cloudflare, under `preview.` only: DKIM, MAIL FROM MX and SPF, and DMARC (`p=reject`)
+- a configuration set (TLS required, bounce and complaint suppression) and an SNS topic for bounces and complaints
+- an SES identity for each test recipient
+- an IAM user for the Worker, with a policy that only sends as `news@preview.freedomtimes.news`. **No access key**: you create that by hand, so it is never in Terraform state.
 
-## 1. AWS account (once)
+This repository is public. Keys and addresses go only in git-ignored files.
 
-1. Sign up at <https://aws.amazon.com>: paid plan, Basic support.
-2. Turn on MFA for the root user. Create **no** access key for root.
+## Before you start
 
-## 2. IAM user for Terraform (once)
+1. Sign in to AWS: `aws login --profile freedomtimes` (lasts 12 hours).
+2. `.env.dev` in the root of your main checkout needs `TF_VAR_CLOUDFLARE_API_TOKEN` and `TF_VAR_CLOUDFLARE_ZONE_ID`. The token needs **Zone > DNS > Edit** on `freedomtimes.news`. For Terraform Cloud it uses `TF_TOKEN_APP_TERRAFORM_IO` from that file, or your `terraform login`.
+3. In this directory, copy `terraform.tfvars.example` to `terraform.tfvars` and list your test addresses.
 
-In the console: **IAM > Users > Create user**, name `freedomtimes-terraform-ses`, no console access. Give it this inline policy (**Add permissions > Create inline policy > JSON**):
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "SesIdentities",
-      "Effect": "Allow",
-      "Action": [
-        "ses:CreateEmailIdentity",
-        "ses:GetEmailIdentity",
-        "ses:DeleteEmailIdentity",
-        "ses:PutEmailIdentityDkimAttributes",
-        "ses:PutEmailIdentityDkimSigningAttributes",
-        "ses:ListTagsForResource",
-        "ses:TagResource",
-        "ses:UntagResource"
-      ],
-      "Resource": "arn:aws:ses:eu-west-1:*:identity/*"
-    },
-    {
-      "Sid": "NewsletterSenderUser",
-      "Effect": "Allow",
-      "Action": [
-        "iam:CreateUser",
-        "iam:GetUser",
-        "iam:UpdateUser",
-        "iam:DeleteUser",
-        "iam:TagUser",
-        "iam:UntagUser",
-        "iam:ListUserTags",
-        "iam:ListGroupsForUser",
-        "iam:PutUserPolicy",
-        "iam:GetUserPolicy",
-        "iam:DeleteUserPolicy",
-        "iam:ListUserPolicies",
-        "iam:CreateAccessKey",
-        "iam:ListAccessKeys",
-        "iam:UpdateAccessKey",
-        "iam:DeleteAccessKey"
-      ],
-      "Resource": "arn:aws:iam::*:user/freedomtimes/staging/*"
-    }
-  ]
-}
-```
-
-Then **Security credentials > Create access key** (use case: command line interface).
-
-This key is more powerful than it looks: whoever holds it can give the users under `freedomtimes/staging/` any permission. Keep it on your machine, and deactivate it when the test is over.
-
-## 3. Credentials
-
-Add the access key to `.env.dev` in the root of your main checkout:
-
-```ini
-NEWSLETTER_TF_AWS_ACCESS_KEY_ID=
-NEWSLETTER_TF_AWS_SECRET_ACCESS_KEY=
-```
-
-`run.ps1` also reads `TF_VAR_CLOUDFLARE_API_TOKEN` and `TF_VAR_CLOUDFLARE_ZONE_ID` from that file. The token needs **Zone > DNS > Edit** on `freedomtimes.news`; this has not been checked. For Terraform Cloud it uses `TF_TOKEN_APP_TERRAFORM_IO` from the file, or your `terraform login`.
-
-In this directory, copy `terraform.tfvars.example` to `terraform.tfvars` and list your test addresses.
-
-## 4. Apply
+## Apply
 
 From this directory:
 
@@ -92,38 +32,33 @@ From this directory:
 ./run.ps1 plan -out=tfplan
 ```
 
-On the first run expect only additions: 3 DNS records, 1 domain identity, 1 identity per recipient, the IAM user, its policy and its access key.
+The first plan has only additions.
 
 ```powershell
 ./run.ps1 apply tfplan
 ```
 
-## 5. After applying
+Then delete `tfplan`: it holds the Cloudflare token and the addresses in plain text. Plan and apply output can print recipient addresses as resource ids, so do not paste it anywhere public.
 
-1. Each test address gets a verification email from AWS: open its link.
-2. In the SES console (region Ireland, `eu-west-1`), wait for `preview.freedomtimes.news` to show **Verified**.
-3. Read the values:
+## Check
 
-```powershell
-./run.ps1 output -raw aws_region
-```
+Verification can take minutes to a few hours.
 
 ```powershell
-./run.ps1 output -raw from_address
+aws sesv2 get-email-identity --email-identity preview.freedomtimes.news --region eu-west-2 --profile freedomtimes
 ```
 
-```powershell
-./run.ps1 output -raw ses_access_key_id
-```
+Expect `VerifiedForSendingStatus` true, `DkimAttributes.Status` `SUCCESS` and `MailFromAttributes.MailFromDomainStatus` `SUCCESS`.
 
-```powershell
-./run.ps1 output -raw ses_secret_access_key
-```
+Each test address gets a verification email from AWS: open its link. If you set `notification_email`, confirm the SNS subscription email too.
 
-4. Enter them at <https://staging.freedomtimes.news/_emdash/admin/plugins-manager/emdash-newsletter/settings> and nowhere else.
+## Connect staging
 
-The SES account starts in the sandbox: it sends only to verified addresses, 200 a day. That is enough for the test.
+1. In the AWS console, **IAM > Users > freedomtimes-staging-ses-newsletter > Security credentials > Create access key**.
+2. With the newsletter wiring ([PR 263](https://github.com/cultpodcasts/freedomtimes/pull/263)) deployed on staging, open <https://staging.freedomtimes.news/_emdash/admin/plugins-manager/emdash-newsletter/settings> and enter region `eu-west-2`, From address `news@preview.freedomtimes.news`, the access key id and the secret. Enter them nowhere else.
+
+The SES account starts in the sandbox: it sends only to verified addresses, 200 a day. That is enough for the test. Production access is requested in the SES console, not with Terraform.
 
 ## Removing it
 
-`./run.ps1 destroy` removes everything this directory created.
+Delete the access key you created, then `./run.ps1 destroy`.
