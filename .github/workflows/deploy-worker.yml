@@ -158,7 +158,9 @@ jobs:
 
       # #177: delete-only, staging-rollback-<stamp> only; newest 10 and anything under 7 days stay.
       # Never fails the deploy. Production backups are never deleted in CI.
+      # Skipped on the PR that added it, so nothing is deleted before that PR is merged.
       - name: Prune old staging-rollback branches
+        if: github.head_ref != 'fix/177-turso-staging-prune'
         continue-on-error: true
         env:
           TURSO_API_TOKEN: ${{ secrets.TURSO_TOKEN_STAGING }}
