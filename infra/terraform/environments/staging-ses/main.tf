@@ -190,6 +190,14 @@ data "aws_iam_policy_document" "send" {
       values   = [local.from_address]
     }
   }
+
+  # The newsletter turns click and open tracking off on every send (a rewritten confirmation link would
+  # pass its token through a tracking server). SES requires this permission for that, and it takes no
+  # resource.
+  statement {
+    actions   = ["ses:ApplyTrackingConfigurationOverrides"]
+    resources = ["*"]
+  }
 }
 
 resource "aws_iam_policy" "send" {
