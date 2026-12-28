@@ -9,6 +9,7 @@
 # GITHUB_TOKEN), not "any source". When the published status is not success, the job
 # fails (`core.setFailed`) so the Actions check run is red to match the commit status.
 #
+# How to turn the gate green: .github/REVIEW_GATE.md.
 # Pass rule (see .github/scripts/review-gate.cjs). The verdict must be VISIBLE: a trusted
 # (OWNER/MEMBER/COLLABORATOR) PR issue comment or PR review whose body, as rendered, says
 #   Acceptable to merge on head <full 40-char head sha>
@@ -53,15 +54,15 @@
 # triggers: they run the workflow file from the PR's merge commit, which would let a PR
 # publish its own status. A review verdict or thread change is therefore picked up by the next
 # scheduled sweep (about 15 minutes, sometimes later) or by any PR comment, label or push.
-# GitHub blocks pull_request_target and schedule in public repositories unless an Actions
-# event policy allows them
+# GitHub blocks pull_request_target by default in public repositories unless an Actions
+# event policy allows it
 # (https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/).
 # This workflow must keep pull_request_target: it has to run this file from the
 # default branch (a pull_request trigger would run the PR's own copy with a write
 # token), and it needs statuses/write and pull-requests/write. It never checks out
 # or executes PR code. Do not switch the trigger. The repo owner creates the policy, for
-# this file only (.github/workflows/review-gate.yml), allowing pull_request_target,
-# issue_comment and schedule, as on RedditPodcastPoster and website. Agents must not change
+# this file only (.github/workflows/review-gate.yml), allowing pull_request_target and
+# also listing issue_comment and schedule, as on RedditPodcastPoster and website. Agents must not change
 # repo or org Actions settings.
 # Comment bodies are only parsed in JavaScript, never interpolated into a shell or an
 # expression. Only a review's CHANGES_REQUESTED state is read as such; an Approve counts
@@ -92,7 +93,6 @@ permissions:
   contents: read
   statuses: write
   pull-requests: write
-  issues: write
 
 # One evaluation per PR at a time; each run re-reads live PR state. GitHub replaces a
 # pending run with a newer one, so push (synchronize) runs get their own group and can't
