@@ -12,6 +12,8 @@ import {
   shouldDenyEmDashAdminForSiteSession,
   verifyIdToken,
 } from './lib/auth';
+import { authorizeReaderApiRequest } from './lib/editorial-session';
+import { refuseAnonymousPluginRequest } from './lib/plugin-route-guard';
 import { resolveLoginWallGet } from './lib/root-route';
 import {
   HOMEPAGE_ROOT_REDIRECT_LOCATION,
@@ -427,6 +429,15 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
       }
     }
   }
+
+  // Locked staging: plugin routes are never anonymous, even ones a plugin declares public (#256).
+  const pluginRefusal = await refuseAnonymousPluginRequest({
+    locked: isLockedSiteAccess(),
+    pathname: path,
+    hasEmDashUser: Boolean(context.locals.user),
+    authorizeSiteSession: () => authorizeReaderApiRequest(context),
+  });
+  if (pluginRefusal) return pluginRefusal;
 
   // Keep EmDash and MCP OAuth endpoints free of outer Auth0 gating.
   // EmDash handles its own auth and token validation for these routes.
