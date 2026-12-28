@@ -1,12 +1,13 @@
 /**
- * The only way a rendered social card becomes a file: palette PNG (no JPEG) under the size target.
- * Shared by `generate-social-images.ts` and `render-social-card-preview.ts` (#258).
+ * How a social card that can be uploaded becomes a file: palette PNG (no JPEG) under the size target.
+ * Shared by `generate-social-images.ts` and `render-social-card-preview.ts` (#258). Their
+ * `--preview-crop` PNG is a local look only and is written as rendered.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 
-import { assertSocialImageBytes } from './social-image-size.mjs';
+import { assertSocialImageBytes } from '../../src/lib/social-image-size.mjs';
 
 /** Generator target, well under the 1,000,000 byte gate. */
 export const SOCIAL_CARD_TARGET_BYTES = 600 * 1024;

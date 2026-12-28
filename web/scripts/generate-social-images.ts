@@ -27,7 +27,7 @@ import {
 import { SEO_IMAGE_SQUARE_FIELD } from '../src/lib/seo/og-images';
 import { isUnknownFieldError } from './lib/unknown-field-error';
 import { writeSocialCardPng } from './lib/social-card-png.ts';
-import { assertSocialImageBytes, checkSocialImages, emdashImageReader } from './lib/social-image-size.mjs';
+import { assertSocialImageBytes, checkSocialImages, emdashImageReader } from '../src/lib/social-image-size.mjs';
 import {
 	readEmDashPublishedAt,
 	readEmDashUpdatedAt,
@@ -617,7 +617,13 @@ async function repairSeoImageShapeForSlug(
 	console.log(
 		`[repair] ${slug}: updated seo.image → ${imageValue} (media ${readString(normalized.id as string)})`,
 	);
-	await maybePublishAfterContentPut(apiUrl, token, slug, options);
+	try {
+		await maybePublishAfterContentPut(apiUrl, token, slug, options);
+	} catch (e) {
+		// The share image check before publish: report this slug and let a --all batch go on.
+		console.warn(`[repair] ${slug}: updated but not published. ${e instanceof Error ? e.message : e}`);
+		return 'failed';
+	}
 	return 'updated';
 }
 

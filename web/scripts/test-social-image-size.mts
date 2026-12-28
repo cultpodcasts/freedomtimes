@@ -9,6 +9,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
+import { resolveSocialImageWith, readSquareSocialImageSrc } from '../src/lib/content/socialImage.ts';
 import { BLUESKY_CARD_IMAGE_MAX_BYTES } from '../src/lib/social-share/bluesky.ts';
 import { checkPublishSocialImages } from './lib/publish-social-image-gate.mjs';
 import { writeSocialCardPng } from './lib/social-card-png.ts';
@@ -18,7 +19,7 @@ import {
 	checkSocialImages,
 	emdashImageReader,
 	socialImageRefs,
-} from './lib/social-image-size.mjs';
+} from '../src/lib/social-image-size.mjs';
 
 const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
 const file = (key: string) => `/_emdash/api/media/file/${key}`;
@@ -41,22 +42,63 @@ describe('social image limit', () => {
 
 	it('checks the wide card, or what og:image falls back to, and the square card', () => {
 		assert.deepEqual(
-			socialImageRefs({ seo: { image: 'w' }, data: { featured_image: 'f', seo_image_square: 's' } }),
-			[{ label: 'seo.image', value: 'w' }, { label: 'data.seo_image_square', value: 's' }],
+			socialImageRefs({ seo: { image: file('w.png') }, data: { featured_image: file('f.png'), seo_image_square: file('s.png') } }),
+			[
+				{ label: 'seo.image', value: file('w.png') },
+				{ label: 'data.seo_image_square', value: file('s.png') },
+			],
 		);
-		assert.deepEqual(socialImageRefs({ seo: { image: null }, data: { featured_image: 'f' } }), [
-			{ label: 'data.featured_image', value: 'f' },
+		assert.deepEqual(socialImageRefs({ seo: { image: null }, data: { socialImage: file('c.png'), featured_image: file('f.png') } }), [
+			{ label: 'data.socialImage', value: file('c.png') },
 		]);
 		assert.deepEqual(socialImageRefs({ data: {} }), []);
 	});
 
+	it('picks the same files as the site does', async () => {
+		const id = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
+		const values = [
+			undefined,
+			'',
+			file('a.png'),
+			`https://staging.example${file('b.png')}?v=1`,
+			'https://cdn.example/c.png',
+			'/d.png',
+			'e.png',
+			id,
+			{ id },
+			{ id, meta: { storageKey: 'g.png' } },
+			{ src: file('h.png') },
+			{ src: 'https://cdn.example/i.png' },
+			{ alt: 'no file' },
+			JSON.stringify({ storageKey: 'j.png' }),
+		];
+		// The site's media lookup, as the gate's reader would resolve the same id.
+		const client = () => ({ execute: async () => ({ rows: [{ storage_key: 'byid.png' }] }) });
+		const resolved = (value: string | undefined) => (value === id ? file('byid.png') : (value ?? null));
+		for (const seoImage of values) {
+			for (const social of values) {
+				for (const hero of [undefined, file('hero.png'), '/ignored.png', { id }]) {
+					const data = { social_image: social, featured_image: hero, seo_image_square: social };
+					const seo = { image: seoImage };
+					const [wide, square] = ['wide', 'square'].map((kind) =>
+						socialImageRefs({ data, seo }).find((r) => (r.label === 'data.seo_image_square') === (kind === 'square'))?.value,
+					);
+					const label = JSON.stringify({ seoImage, social, hero });
+					assert.equal(resolved(wide), (await resolveSocialImageWith(client, data, seo)).src, label);
+					assert.equal(square ?? null, readSquareSocialImageSrc(data), label);
+				}
+			}
+		}
+	});
+
 	it('stops when either image is over the limit or cannot be read', async () => {
-		const post = { seo: { image: 'w' }, data: { seo_image_square: 's' } };
-		await assert.rejects(checkSocialImages(post, sizes({ w: 1_940_057, s: 1000 })), /seo\.image: 1940057 bytes/);
-		await assert.rejects(checkSocialImages(post, sizes({ w: 1000, s: 1_000_000 })), /seo_image_square: 1000000 bytes/);
-		await assert.rejects(checkSocialImages(post, sizes({ w: 1000 })), /seo_image_square: cannot be read/);
-		await assert.rejects(checkSocialImages(post, sizes({ s: 1000 })), /seo\.image: cannot be read/);
-		assert.equal((await checkSocialImages(post, sizes({ w: 1000, s: 999_999 }))).length, 2);
+		const [w, s] = [file('w.png'), file('s.png')];
+		const post = { seo: { image: w }, data: { seo_image_square: s } };
+		await assert.rejects(checkSocialImages(post, sizes({ [w]: 1_940_057, [s]: 1000 })), /seo\.image: 1940057 bytes/);
+		await assert.rejects(checkSocialImages(post, sizes({ [w]: 1000, [s]: 1_000_000 })), /seo_image_square: 1000000 bytes/);
+		await assert.rejects(checkSocialImages(post, sizes({ [w]: 1000 })), /seo_image_square: cannot be read/);
+		await assert.rejects(checkSocialImages(post, sizes({ [s]: 1000 })), /seo\.image: cannot be read/);
+		assert.equal((await checkSocialImages(post, sizes({ [w]: 1000, [s]: 999_999 }))).length, 2);
 	});
 });
 
@@ -69,26 +111,22 @@ describe('emdashImageReader', () => {
 			return Response.json({ data: { item: { storageKey: 'byid.png' } } });
 		}
 		if (url.endsWith('missing.png')) return new Response('no', { status: 404 });
-		return new Response(new Uint8Array(1234));
+		if (url.endsWith('wall.png')) return new Response('<html>sign in</html>', { headers: { 'content-type': 'text/html' } });
+		return new Response(new Uint8Array(1234), { headers: { 'content-type': 'image/png' } });
 	}) as unknown as typeof fetch;
 	const readBytes = emdashImageReader(base, 'token', fakeFetch);
 
-	it('downloads the file behind a path, media id, media object or JSON string and counts it', async () => {
-		for (const value of [
-			file('a.png'),
-			`${base}${file('a.png')}`,
-			'01ARZ3NDEKTSV4RRFFQ69G5FAV',
-			{ id: 'x', meta: { storageKey: 'a.png' } },
-			JSON.stringify({ storageKey: 'a.png' }),
-		]) {
-			assert.equal(await readBytes(value), 1234, JSON.stringify(value));
-		}
+	it('downloads a media-file path or media id from its own site and counts it', async () => {
+		assert.equal(await readBytes(file('a.png')), 1234);
+		assert.equal(await readBytes('01ARZ3NDEKTSV4RRFFQ69G5FAV'), 1234);
 		assert.ok(calls.includes(`${base}${file('byid.png')}`));
+		assert.ok(calls.every((url) => url.startsWith(base)));
 	});
 
-	it('fails on a missing file or an unrecognised value', async () => {
+	it('fails on a missing file, a 200 that is not an image, or an unrecognised value', async () => {
 		await assert.rejects(readBytes(file('missing.png')), /404/);
-		await assert.rejects(readBytes({}), /unrecognised/);
+		await assert.rejects(readBytes(file('wall.png')), /text\/html, not an image/);
+		await assert.rejects(readBytes('/some/path'), /unrecognised/);
 	});
 });
 
@@ -132,21 +170,52 @@ describe('generated card files', () => {
 	});
 });
 
-describe('publish paths are gated', () => {
-	const item = { seo: { image: 'w' }, data: {} };
-	const deps = (bytes: number) => ({ getContent: async () => ({ item }), readBytes: async () => bytes });
+describe('MCP helper', () => {
+	const big = file('big.png');
+	const ok = file('ok.png');
+	const readBytes = async (value: string) => (value === big ? 2_000_000 : 1000);
+	const run = (tool: string, args: Record<string, unknown>, item: unknown = { data: {}, seo: {} }) =>
+		checkPublishSocialImages('u', 't', tool, args, { getContent: async () => ({ item }), readBytes } as never);
 
-	it('the MCP helper stops content_publish and content_schedule, and leaves other tools alone', async () => {
-		for (const tool of ['content_publish', 'content_schedule']) {
-			await assert.rejects(checkPublishSocialImages('u', 't', tool, {}, deps(2_000_000) as never), /STOPPED/);
-			await checkPublishSocialImages('u', 't', tool, {}, deps(1000) as never);
+	it('stops every call that publishes or sets an oversize share image', async () => {
+		const stored = { data: {}, seo: { image: big } };
+		for (const [tool, args, item] of [
+			['content_publish', {}, stored],
+			['content_schedule', {}, stored],
+			['content_update', { status: 'published' }, stored],
+			['content_update', { seo: { image: big } }],
+			['content_update', { data: { seo_image_square: big } }],
+			['content_update', { status: 'published', data: { featured_image: big } }],
+			['content_create', { status: 'published', data: { featured_image: big } }],
+			['content_create', { seo: { image: big } }],
+		] as const) {
+			await assert.rejects(run(tool, args, item), /STOPPED/, `${tool} ${JSON.stringify(args)}`);
 		}
-		await checkPublishSocialImages('u', 't', 'content_update', {}, {
-			getContent: async () => assert.fail('not read'),
-		} as never);
+		await run('content_publish', {}, { data: {}, seo: { image: ok } });
+		await run('content_update', { seo: { image: ok } }, stored);
 	});
 
-	/** The check must come before the first write (or publish) in each script. */
+	it('leaves calls that neither publish nor set a share image alone', async () => {
+		const unread = { getContent: async () => assert.fail('not read') } as never;
+		await checkPublishSocialImages('u', 't', 'content_update', { data: { title: 'x' } }, unread);
+		await checkPublishSocialImages('u', 't', 'content_create', { data: { featured_image: big } }, unread);
+		await checkPublishSocialImages('u', 't', 'content_get', {}, unread);
+	});
+
+	it('reads the locale that is published', async () => {
+		let asked: unknown;
+		await checkPublishSocialImages('u', 't', 'content_publish', { collection: 'posts', id: 'a', locale: 'fr' }, {
+			getContent: async (_url: string, _token: string, query: unknown) => {
+				asked = query;
+				return { item: { data: {} } };
+			},
+			readBytes,
+		} as never);
+		assert.deepEqual(asked, { collection: 'posts', id: 'a', locale: 'fr' });
+	});
+});
+
+describe('publish scripts check before the first write', () => {
 	for (const [script, check, write] of [
 		['./promote-post-staging-to-production.mjs', 'await checkSocialImages({ data: payloadData', 'const mediaCache = new Map()'],
 		['./promote-post-staging-to-production.mjs', 'await checkSocialImages(pending', '"content_publish"'],
@@ -155,14 +224,14 @@ describe('publish paths are gated', () => {
 		['./migrate-pt-content.mjs', 'await checkSocialImages(item', "mcp(url, token, 'content_update'"],
 		['./emdash-mcp-tools-call.mjs', 'await checkPublishSocialImages(', 'await emdashMcpToolsCall('],
 		['./generate-social-images.ts', 'await checkSocialImages(afterPut.item', 'await emdashContentPublishRest('],
-		['./generate-social-images.ts', 'await checkSocialImages(\n', 'const seoPayload = { ...existingSeo, image: imageValue }'],
+		['./generate-social-images.ts', 'seo: { image: imageValue } },', 'const seoPayload = { ...existingSeo, image: imageValue }'],
 		['./generate-social-images.ts', 'assertSocialImageBytes(fileBuffer.byteLength', '/_emdash/api/media`'],
 	] as const) {
 		it(`${script} checks before ${write}`, () => {
 			const source = read(script).replace(/\r\n/g, '\n');
 			const at = source.indexOf(check);
 			assert.ok(at >= 0, `missing ${check}`);
-			assert.ok(at < source.lastIndexOf(write), `${check} must precede ${write}`);
+			assert.ok(at < source.indexOf(write), `${check} must precede the first ${write}`);
 		});
 	}
 });

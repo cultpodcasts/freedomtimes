@@ -65,7 +65,7 @@ import {
 	storageKeyFromMediaPath,
 	weeklySlugCreateRefusal,
 } from "./lib/promote-content-helpers.mjs";
-import { checkSocialImages, emdashImageReader } from "./lib/social-image-size.mjs";
+import { checkSocialImages, emdashImageReader } from "../src/lib/social-image-size.mjs";
 import { buildSkipRecord, parseSkipBackupArg } from "./lib/backup-metadata-gate.mjs";
 import { weeklyEditionIdForPublicSlug } from "../../shared/weekly-slug.mjs";
 
@@ -580,7 +580,9 @@ async function main() {
 		// EmDash requires _rev from a fresh content_get; no publishedAt so first publish stamps now.
 		// #258: and again on what production would now publish (it may keep images staging does not have).
 		const { item: pending } = await emdashMcpContentGet(prodUrl, prodToken, { collection, id: slug });
-		await checkSocialImages(pending, emdashImageReader(prodUrl, prodToken));
+		await checkSocialImages(pending, emdashImageReader(prodUrl, prodToken)).catch((e) => {
+			throw new Error(`${e.message}\n${collection}/${slug} was updated on production but NOT published.`);
+		});
 		const revPub = await prodContentRev(prodUrl, prodToken, collection, slug);
 		await emdashMcpToolsCall(prodUrl, prodToken, "content_publish", { collection, id: slug, _rev: revPub });
 	}

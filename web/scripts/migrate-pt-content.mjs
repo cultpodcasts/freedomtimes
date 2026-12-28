@@ -27,7 +27,7 @@ import {
 	resolveEmDashBearer,
 	STAGING_DEFAULT,
 } from './lib/emdash-mcp-auth.mjs';
-import { checkSocialImages, emdashImageReader } from './lib/social-image-size.mjs';
+import { checkSocialImages, emdashImageReader } from '../src/lib/social-image-size.mjs';
 import {
 	applyTransforms,
 	listTransforms,

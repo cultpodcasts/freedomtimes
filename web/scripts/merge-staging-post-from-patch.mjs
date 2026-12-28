@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { emdashMcpContentGet, emdashMcpToolsCall } from "./emdash-mcp-client.mjs";
 import { resolvePublishRev } from "./lib/promote-content-helpers.mjs";
-import { checkSocialImages, emdashImageReader } from "./lib/social-image-size.mjs";
+import { checkSocialImages, emdashImageReader } from "../src/lib/social-image-size.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const webDir = join(__dirname, "..");
@@ -129,7 +129,9 @@ async function main() {
 		emdashMcpContentGet(baseUrl, token, { collection, id: slug }),
 	);
 	const { item: pending } = await emdashMcpContentGet(baseUrl, token, { collection, id: slug });
-	await checkSocialImages(pending, emdashImageReader(baseUrl, token));
+	await checkSocialImages(pending, emdashImageReader(baseUrl, token)).catch((e) => {
+		throw new Error(`${e.message}\n${collection}/${slug} was updated on staging but NOT published.`);
+	});
 	await emdashMcpToolsCall(baseUrl, token, "content_publish", {
 		collection,
 		id: slug,

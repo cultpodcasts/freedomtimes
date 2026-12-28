@@ -327,18 +327,26 @@ Bluesky posts the link card with **no image** when it is 1 MB or more. Before an
 - **wide:** `seo.image`, or what `og:image` falls back to when it is empty (`social_image`, `featured_image`, `cover_image`);
 - **square:** `data.seo_image_square`, when the post has one.
 
-**Scripts stop** if either is over or cannot be read: `promote-post-staging-to-production.mjs` (before any upload, and again before `content_publish`), `merge-staging-post-from-patch.mjs`, `migrate-pt-content.mjs --publish`, `generate-social-images.ts` (upload, `--repair-seo-image-shape`, publish), and `emdash-mcp-tools-call.mjs` for `content_publish` / `content_schedule`. Logic: `scripts/lib/social-image-size.mjs`.
+A value the site does not serve (a foreign URL, another path) is skipped and what it serves instead is checked. Logic: `src/lib/social-image-size.mjs`.
 
-**Publishing through MCP (Cursor or any EmDash MCP client) or the EmDash admin is not gated by code. Check by hand first**, for every `content_update` that sets `seo.image` or `seo_image_square`, and before every `content_publish` / `content_schedule`:
+**What stops an oversize or unreadable image:**
 
-1. `content_get` the post and note `seo.image` and `data.seo_image_square` (if `seo.image` is empty, the fallback image above).
-2. For each one, download it and read the size and status:
+- **The server** (`ft-social-image-gate` plugin): every publish and schedule, from the admin, REST, any MCP client or the scheduler, including `content_create` / `content_update` with `status: "published"`. A large `featured_image` counts when it is what `og:image` falls back to, so an old post with a large hero needs a card before it can be published again.
+- **Scripts:** `promote-post-staging-to-production.mjs` (before any upload, and again before `content_publish`), `merge-staging-post-from-patch.mjs`, `migrate-pt-content.mjs --publish`, `generate-social-images.ts` (upload, `--repair-seo-image-shape`, publish), and `emdash-mcp-tools-call.mjs` for publish, schedule and any create or update that publishes or sets a share image.
+
+**Not stopped by the server. Check by hand:**
+
+- **A save that changes only `seo` on an already published entry** (the admin SEO panel, or `content_update` with `seo`). It goes live at once, with no publish step.
+- Replacing the file behind an existing media item, and direct database writes.
+- Entries published before the plugin was deployed to that site.
+
+For these, and after any MCP `content_update` that sets `seo.image`, run (read-only):
 
 ```powershell
-curl.exe -s -o NUL -w "%{http_code} %{size_download}`n" "https://freedomtimes.news/_emdash/api/media/file/<storageKey>"
+node web/scripts/check-social-images.mjs <site origin, e.g. https://staging.freedomtimes.news> posts <slug>
 ```
 
-3. Both must print `200` and a number below `1000000`. Otherwise **do not publish**: make the card again with `generate-social-images.ts`.
+It must print `OK` for each image. Use the origin of the site you wrote to. Otherwise fix the image: make the card again with `generate-social-images.ts`. Check an image **before** setting it on a published entry: download it from `<site origin>/_emdash/api/media/file/<storageKey>` (`storageKey` is in `media_get`, or `meta.storageKey` on a media object) and confirm it is an image under 1,000,000 bytes.
 
 ### Featured media and bylines (posts)
 
