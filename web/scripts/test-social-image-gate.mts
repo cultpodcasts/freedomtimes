@@ -11,7 +11,7 @@ import type { SocialImageBucket } from '../src/plugins/social-image-gate-policy.
 
 // EmDash imports modules that only its Vite build provides, so stub them before loading it.
 register(new URL('./lib/emdash-virtual-stub-loader.mjs', import.meta.url));
-const { SchemaRegistry } = await import('emdash');
+const { MediaRepository, SchemaRegistry } = await import('emdash');
 const { createDialect } = await import('emdash/db/sqlite');
 const { EmDashRuntime: Runtime, waitForDeferredTasks } = await import('emdash/internal/plugin-test-runtime');
 const { createSocialImageGate } = await import('../src/plugins/social-image-gate-policy.ts');
@@ -22,16 +22,25 @@ const bucket: SocialImageBucket = {
 	head: async (key) => (key in SIZES ? { size: SIZES[key]!, httpMetadata: { contentType: 'image/png' } } : null),
 };
 
+/** EmDash's media storage, read when an image is referenced by media id only. */
+const storage = {
+	download: async (key: string) => ({
+		body: new Blob([new Uint8Array(SIZES[key]!)]).stream(),
+		contentType: 'image/png',
+		size: SIZES[key]!,
+	}),
+};
+
 describe('ft-social-image-gate in EmDash', () => {
 	let runtime: EmDashRuntime;
 
 	before(async () => {
 		const database = { entrypoint: 'emdash/db/sqlite', config: { url: ':memory:' }, type: 'sqlite' as const };
 		runtime = await Runtime.create({
-			config: { database },
+			config: { database, storage: { entrypoint: 'test', config: {} } },
 			plugins: [createSocialImageGate(() => bucket)],
 			createDialect,
-			createStorage: null,
+			createStorage: () => storage as never,
 			sandboxEnabled: false,
 			sandboxedPluginEntries: [],
 			createSandboxRunner: null,
@@ -40,6 +49,7 @@ describe('ft-social-image-gate in EmDash', () => {
 		await registry.createCollection({ slug: 'posts', label: 'Posts', supports: ['drafts', 'revisions', 'seo'], hasSeo: true });
 		await registry.createField('posts', { slug: 'title', label: 'Title', type: 'string' });
 		await registry.createField('posts', { slug: 'seo_image_square', label: 'Square', type: 'string' });
+		await registry.createField('posts', { slug: 'social_image', label: 'Social', type: 'image' });
 	});
 
 	after(async () => {
@@ -79,6 +89,50 @@ describe('ft-social-image-gate in EmDash', () => {
 				assert.equal(result.success, false);
 				assert.match(result.success ? '' : result.error.message, reason);
 			}
+		});
+	}
+
+	/** A ready media item, referenced the ways the site accepts an id with no file path. */
+	async function mediaId(key: string) {
+		const item = await new MediaRepository(runtime.db).create({
+			filename: key,
+			mimeType: 'image/png',
+			size: SIZES[key]!,
+			storageKey: key,
+			status: 'ready',
+		});
+		return item.id;
+	}
+
+	const BY_ID = {
+		'a local media object': async (id: string) => create({ social_image: { provider: 'local', id } }),
+		'a bare id': async (id: string) => create({ social_image: id }),
+		'a bare id in the seo row': async (id: string) => {
+			const entry = await create({}, file('ok.png'));
+			await runtime.db.updateTable('_emdash_seo' as never).set({ seo_image: id } as never).where('content_id' as never, '=', entry as never).execute();
+			return entry;
+		},
+	};
+
+	async function create(data: Record<string, unknown>, seoImage?: string) {
+		const created = await runtime.handleContentCreate('posts', {
+			data: { title: 'T', ...data },
+			...(seoImage ? { seo: { image: seoImage } } : {}),
+		});
+		assert.ok(created.success, JSON.stringify(created));
+		return created.data.item.id;
+	}
+
+	for (const [shape, entryWith] of Object.entries(BY_ID)) {
+		it(`publishes a small image given as ${shape}`, async () => {
+			const published = await runtime.handleContentPublish('posts', await entryWith(await mediaId('ok.png')));
+			assert.ok(published.success, JSON.stringify(published));
+		});
+
+		it(`refuses an oversize image given as ${shape}`, async () => {
+			const published = await runtime.handleContentPublish('posts', await entryWith(await mediaId('big.png')));
+			assert.equal(published.success, false);
+			assert.match(published.success ? '' : published.error.message, /1940057 bytes/);
 		});
 	}
 

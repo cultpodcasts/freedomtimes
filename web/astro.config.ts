@@ -240,7 +240,7 @@ export default defineConfig({
           entrypoint: socialImageGatePluginPath,
           format: 'native',
           options: {},
-          capabilities: ['hooks.content-policy:register', 'media:read'],
+          capabilities: ['hooks.content-policy:register', 'media:read', 'media:bytes:read'],
         },
       ],
     }),

@@ -11,7 +11,7 @@ import { definePlugin, type PluginContext, type ResolvedPlugin } from 'emdash';
 import { MEDIA_FILE_PATH, checkSocialImages } from '../lib/social-image-size.mjs';
 
 export const SOCIAL_IMAGE_GATE_PLUGIN_ID = 'ft-social-image-gate';
-export const SOCIAL_IMAGE_GATE_CAPABILITIES = ['hooks.content-policy:register', 'media:read'] as const;
+export const SOCIAL_IMAGE_GATE_CAPABILITIES = ['hooks.content-policy:register', 'media:read', 'media:bytes:read'] as const;
 
 /** EmDash refuses a longer or multi-line cancel reason. */
 const MAX_REASON = 500;
@@ -23,12 +23,13 @@ export type SocialImageBucket = {
 
 function readBytes(bucket: SocialImageBucket, ctx: PluginContext) {
 	return async (value: string): Promise<number> => {
-		let path = value;
-		if (!path.startsWith(MEDIA_FILE_PATH)) {
-			path = (await ctx.media?.get(value))?.url ?? '';
-			if (!path.startsWith(MEDIA_FILE_PATH)) throw new Error(`media ${value} not found`);
+		// A bare media id: EmDash gives a plugin no storage key for it, so count the file's bytes.
+		if (!value.startsWith(MEDIA_FILE_PATH)) {
+			const media = await ctx.media!.readBytes!(value);
+			if (!media.mimeType.startsWith('image/')) throw new Error(`media ${value} is ${media.mimeType}, not an image`);
+			return media.size;
 		}
-		const key = decodeURIComponent(path.slice(MEDIA_FILE_PATH.length).split(/[?#]/)[0]);
+		const key = decodeURIComponent(value.slice(MEDIA_FILE_PATH.length).split(/[?#]/)[0]);
 		const object = await bucket.head(key);
 		if (!object) throw new Error(`no file ${key}`);
 		const type = object.httpMetadata?.contentType;
