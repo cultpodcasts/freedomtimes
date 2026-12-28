@@ -9,16 +9,14 @@ This runbook documents the repeatable process for getting verified staging conte
 - [Production backup verify (promote gate)](#production-backup-verify-promote-gate)
 - [Step 0 before content promote](#0-step-0-verified-production-backup-mandatory)
 - [HARD RULE — weekly promote: keep prior weeklies published](#hard-rule-14-sep-2026--weekly-promote-keep-prior-weeklies-published)
-- [Archive entry operations](#41-archive-entry-operations-add-take-down-remove-backfill) — add, take down, remove, backfill, missing PDF
-- [Archives metadata model](#411-archives-metadata-model-169) — checksum, file size, edition, source attribution, publish states
 - [Disaster recovery](#disaster-recovery) — **canonical:** sibling `freedomtimes-agents/docs/DISASTER_RECOVERY.md` (retarget Worker; do not overwrite named production)
 
 ## Scope
 
-- Promote entries (for example `posts`, `pages`, `archives`) from staging to production.
+- Promote entries (for example `posts`, `pages`) from staging to production.
 - Verify items are truly published (not draft-only).
 - Recover from admin "Collection not found" when schema/metadata drifted between environments (not legacy manifest cache — see §5).
-- For `archives`, validate associated media assets are present in production before go-live.
+- Validate that referenced media assets are present in production before go-live.
 - Prevent content corruption during promotion by using UTF-8-safe transfer and explicit staging-versus-production content checks.
 
 ## Staging Policy
@@ -237,8 +235,8 @@ cd web
 node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_STAGING_URL schema_list_collections '{}'
 node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_PRODUCTION_URL schema_list_collections '{}'
 
-node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_STAGING_URL schema_get_collection '{"slug":"archives"}'
-node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_PRODUCTION_URL schema_get_collection '{"slug":"archives"}'
+node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_STAGING_URL schema_get_collection '{"slug":"posts"}'
+node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_PRODUCTION_URL schema_get_collection '{"slug":"posts"}'
 ```
 
 Do not promote content until collection fields and collection metadata match.
@@ -310,7 +308,7 @@ node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_PRODUCTION_URL content_
 
 Notes:
 
-- `archives` usually include media references; ensure required files exist in production media storage.
+- Ensure any referenced media files exist in production media storage (§4).
 - For updates, MCP `content_update` requires `_rev` from `content_get` (or REST `GET /_emdash/api/content/...`); the scripted promoter handles this.
 - **In-place production edits:** when the operator asks to change / fix / update a live production post, after backup + `content_update` also run **`content_publish`** on the same slug (unless they say draft-only). `content_update` alone leaves an unpublished draft; warn that publish may notify subscribers, then still publish. See root **`AGENTS.md`** §5.
 
@@ -374,83 +372,36 @@ node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_STAGING_URL content_get
 node scripts/emdash-mcp-tools-call.mjs --url $env:EMDASH_PRODUCTION_URL content_get '{"collection":"posts","id":"example-post"}' | Out-File -Encoding utf8 ..\.tmp\integrity-production.json
 ```
 
-If production text is corrupted and staging is clean, use the guarded repair helper instead of manual edits:
+If production text is corrupted and staging is clean, repair only the affected fields with MCP `content_update`: take the [Step 0](#0-step-0-verified-production-backup-mandatory) backup first, then `content_publish`. Do **not** use `scripts/repair-production-content-from-staging.ps1` on `posts` or `pages`: it can damage the body and publish the damage ([#241](https://github.com/cultpodcasts/freedomtimes/issues/241)).
 
-```powershell
-.\scripts\repair-production-content-from-staging.ps1 -Collection archives -Ids 2024-07-14-freedom-times -FieldNames abstract -RollbackMetadataFile .\.release\rollback-branches\<timestamp>-<rollback-db>.json -AllowProduction
-```
+## 4. Media/R2 Preflight
 
-## 4. Archives Media/R2 Preflight (Required for Archives Releases)
-
-If promoting `archives`, run this preflight before final publish checks:
+If the promoted entries reference media, run this preflight before final publish checks (see also the [images HARD RULE](#hard-rule--never-break-production-images-21-september-2026)):
 
 ```powershell
 # Compare staging vs production media inventory (high-level)
 npx --prefix web emdash media list -u $env:EMDASH_STAGING_URL -t $env:EMDASH_STAGING_TOKEN --json
 npx --prefix web emdash media list -u $env:EMDASH_PRODUCTION_URL -t $env:EMDASH_PRODUCTION_TOKEN --json
 
-# Inspect specific media record referenced by archive content
+# Inspect a specific media record referenced by the content
 npx --prefix web emdash media get <media-id> -u $env:EMDASH_PRODUCTION_URL -t $env:EMDASH_PRODUCTION_TOKEN --json
 
 # Upload missing media into production
-npx --prefix web emdash media upload .\path\to\asset.png --alt "Archive asset" -u $env:EMDASH_PRODUCTION_URL -t $env:EMDASH_PRODUCTION_TOKEN --json
+npx --prefix web emdash media upload .\path\to\asset.png --alt "Describe the asset" -u $env:EMDASH_PRODUCTION_URL -t $env:EMDASH_PRODUCTION_TOKEN --json
 ```
+
+An upload gets a new production media id and `storageKey`, so then remap `featured_image`, inline images and `seo.image` to them, as the [images HARD RULE](#hard-rule--never-break-production-images-21-september-2026) requires.
 
 Operational rule:
 
-- Do not mark an archives release complete until all referenced media records resolve in production and the corresponding archive pages render with working image/file links.
-- Do not mark an archives release complete until rendered archive text also matches staging for the promoted fields and contains no mojibake.
-
-### 4.1 Archive entry operations (add, take down, remove, backfill)
-
-Every production write below follows [Step 0](#0-step-0-verified-production-backup-mandatory) (verified backup first) and the [images HARD RULE](#hard-rule--never-break-production-images-21-september-2026). Do the same on staging first.
-
-- **Add / backfill an issue:** upload the PDF (and any page images) to the target environment with `emdash media upload`, create the `archives` entry with `pdf_file` pointing at that environment's media (staging media IDs and R2 keys do not exist in production), then publish. Backfilling older PDFs is the same per issue. Run the §4 preflight before publishing, then open `/archives/<slug>` and check that **Open original PDF** downloads.
-- **Take down (reversible):** `npx --prefix web emdash content unpublish archives <id-or-slug> -u <url> -t <token>`. The page then returns **410 Gone** ("Archive issue withdrawn", noindex like a 404, `Cache-Control: no-store`) and drops out of `/archives` and the sitemap ([#151](https://github.com/cultpodcasts/freedomtimes/issues/151)). Republish with `emdash content publish`; the next request renders the issue again. A slug that never matched an entry, or an entry that was never published, stays a plain **404**.
-- **Remove:** `emdash content delete archives <id-or-slug>` moves the entry to trash (`emdash content restore` brings it back); while it is in trash the page returns **410 Gone**, as above. Once an entry is permanently purged from trash nothing is left to tell, so the page becomes a plain **404**. Delete the PDF with `emdash media delete <media-id>` only when no other entry uses it.
-- **Missing PDF:** if a published entry's PDF is gone from the `MEDIA` R2 bucket, `/archives/<slug>` still renders but shows "The original PDF for this issue is currently unavailable" instead of the link, and the Worker logs `ft.archives.pdf_missing` with the slug and storage key. A failed R2 lookup logs `ft.archives.pdf_check_failed` and keeps the link. To find them, search Workers Logs (observability is enabled in `wrangler.jsonc`) for those tags, or run `npx wrangler tail --env <env> --search ft.archives` from `web/` (read-only). To fix one, re-upload the file per §4 and, if the new upload has a different media ID, save the entry with the new `pdf_file`. The "unavailable" page is sent with `Cache-Control: no-store`, so it is never page-cached and the next request after the fix shows the link again. These logs are the whole signal: by decision (31 Oct 2026, [#151](https://github.com/cultpodcasts/freedomtimes/issues/151)) no alerting channel is wired to them, so check them after archive work or when a reader reports a missing PDF. A failed withdrawn-entry lookup logs `ft.archives.withdrawn_check_failed` and answers a plain 404.
-
-#### 4.1.1 Archives metadata model ([#169](https://github.com/cultpodcasts/freedomtimes/issues/169))
-
-This is the **single standards home** for archive field semantics (no separate archives standards doc). Gap coverage from [#34](https://github.com/cultpodcasts/freedomtimes/issues/34) / [#151](https://github.com/cultpodcasts/freedomtimes/issues/151) gap 3.
-
-**Do not** add EmDash entry columns that duplicate media library facts. File **size** and **checksum** live on the EmDash media row for `pdf_file` (`size`, `contentHash`, e.g. `sha1:…`). The archive page may show a humanized size next to **Open original PDF** when the availability check returns `available` with bytes from R2 `head` `size` (`checkArchivePdf` → `byteSize`); media-row `size` / `contentHash` remain operator-verification via MCP `media_get` / admin media detail (checksum already has no page label).
-
-| Concern | Where it lives | Required to publish? |
-| --- | --- | --- |
-| Title | `archives.title` | Yes (existing) |
-| Cover / page images / PDF | `cover_image`, `page_images`, `pdf_file` | Cover + PDF yes (existing) |
-| Issue date | `archives.date` | Yes (existing) |
-| Edition | `volume_number` + `regional_variant` + `date` (no separate `edition` field) | No — set when known; volume shown on the page when present |
-| File size | Media `size` for `pdf_file` (derived; never an entry column) | n/a |
-| Checksum | Media `contentHash` for `pdf_file` (derived; never an entry column) | n/a |
-| Source attribution | `archives.source_attribution` (optional string) | **No** — set when provenance is known; leave blank on legacy rows rather than guessing |
-| Abstract | `archives.abstract` | No |
-
-**Publish-state matrix** (EmDash entry lifecycle — no custom status field):
-
-| Entry state | Public `/archives/<slug>` | Index / sitemap |
-| --- | --- | --- |
-| Published | 200 (or 200 with missing-PDF notice) | Listed when published |
-| Draft / scheduled (never published) | **404** (do not reveal unreleased issues) | Not listed |
-| Was published, then unpublished or in trash | **410 Gone** (§4.1 take down / remove) | Not listed |
-| Permanently purged from trash / unknown slug | **404** | Not listed |
-
-**Add / backfill checklist** (extends the §4.1 add bullet):
-
-1. Upload the PDF (and page images) with `emdash media upload` on the **target** environment.
-2. Confirm media `size` and `contentHash` on the new media id (`media_get` / admin).
-3. Create or update the `archives` entry: `pdf_file`, `cover_image`, `page_images`, `date`, `volume_number`, `regional_variant` when applicable.
-4. Set `source_attribution` when the provenance is known (for example a third-party scan credit). Do **not** bulk-fill legacy rows with a guessed string.
-5. Publish; run the §4 archives media preflight; open `/archives/<slug>` and confirm **Open original PDF** (and size label when bytes are known).
-
-Schema: add `source_attribution` on staging first (`schema_create_field`), then production only after [Step 0](#0-step-0-verified-production-backup-mandatory) and an explicit operator go-ahead. Keep [`web/.emdash/seed.json`](.emdash/seed.json) in sync for new environments.
+- Do not mark a release complete until all referenced media records resolve in production and the corresponding public pages render with working image/file links.
+- Do not mark a release complete until rendered text also matches staging for the promoted fields and contains no mojibake.
 
 ## 5. Recover From "Collection not found" Admin Issues
 
 Symptom:
 
-- Admin route shows `Collection "archives" not found` (or similar).
+- Admin route shows `Collection "<slug>" not found` (or similar).
 - Row exists in `_emdash_collections`, but metadata differs from staging or the manifest API omits the collection.
 
 **EmDash 0.9+ (including `emdash@0.27.x`):** the admin manifest is built fresh from `_emdash_collections` on each admin request. There is **no** runtime `emdash:manifest_cache` options row to invalidate. Deleting a legacy `emdash:manifest_cache` row (if one survived an old upgrade) is harmless but usually unnecessary.
@@ -477,7 +428,7 @@ After metadata is aligned, reload admin and re-test the collection route.
 3. Production item created/updated and published.
 4. Production `--published` read returns expected content.
 5. Public route renders expected page.
-6. For archives, media links and downloadable file URLs work.
+6. Referenced media links and downloadable file URLs work.
 7. Staging-versus-production text-bearing fields were compared for the promoted items.
 8. No mojibake signatures appear in production content or on the rendered public route.
 9. **Request Google indexing** for the live public URL(s) (§7) — do not treat promote as complete until this is done (or explicitly deferred by the operator).
@@ -494,7 +445,6 @@ After a production promote (or an in-place production content change that is pub
 |------------|------------|
 | `posts` | `https://freedomtimes.news/posts/<slug>` |
 | `pages` | `https://freedomtimes.news/<slug>` (homepage: `https://freedomtimes.news/`) |
-| `archives` | `https://freedomtimes.news/archives/<slug>` |
 
 GSC property for this site is the **domain** property: `sc-domain:freedomtimes.news` (not a URL-prefix). Cursor MCP `gsc` must use `GSC_SITE_URL=sc-domain:freedomtimes.news`.
 
@@ -516,7 +466,7 @@ After the public route is verified live:
 3. Resubmit sitemaps so Google refreshes the index (domain property — use OAuth + Search Console API if MCP `list_sitemaps` / `submit_sitemap` rewrites to a missing URL-prefix):
    - `https://freedomtimes.news/sitemap.xml`
    - `https://freedomtimes.news/sitemap-posts.xml`
-   - `https://freedomtimes.news/sitemap-site-pages.xml` (homepage, about/contact/privacy, archives; also listed in `sitemap.xml`)
+   - `https://freedomtimes.news/sitemap-site-pages.xml` (homepage, about/contact/privacy/terms, editorial standards, author and subject pages; also listed in `sitemap.xml`)
 4. Re-run **`inspect_url`** later (hours–days) to confirm crawl/index progress. Do not expect instant “Submitted and indexed.”
 
 Example agent/operator asks after promote:

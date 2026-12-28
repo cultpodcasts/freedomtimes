@@ -27,7 +27,7 @@ We use a curated set of Google Fonts. Consistency in weight and spacing is criti
 ### Metadata & Navigation (Inter)
 - **Usage**: Dates, authors, navigation links, and "kickers" (section labels).
 - **Weight**: `600` (Semi-bold) or `700` (Bold).
-- **Casing**: Use **Natural Casing** (e.g., "Archives", not "ARCHIVES"). Avoid forced uppercase unless for small, tracked-out kickers.
+- **Casing**: Use **Natural Casing** (e.g., "Homepage", not "HOMEPAGE"). Avoid forced uppercase unless for small, tracked-out kickers.
 - **Letter Spacing**: `0.02em` for navigation, `0.05em` to `0.1em` for small kickers.
 
 ## 3. Layout & Spacing
@@ -37,7 +37,7 @@ We use a curated set of Google Fonts. Consistency in weight and spacing is criti
 - **Padding**:
   - Top of Page: `3rem` (standardized across all templates).
   - Side Padding: `1.5rem` (mobile safety).
-- **Grid Strategy**: Use CSS Grid for the homepage and archives. Maintain a clear "lead story" vs "rail" hierarchy.
+- **Grid Strategy**: Use CSS Grid for the homepage. Maintain a clear "lead story" vs "rail" hierarchy.
 
 ## 4. UI Components
 ### The Masthead (Header.astro)
