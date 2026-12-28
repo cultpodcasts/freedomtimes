@@ -1,6 +1,6 @@
 ---
 import HomepageView from '../components/HomepageView.astro';
-import { loadHomepageEntries } from '../lib/content/homepage-entries';
+import { applyHomepageDraftCacheHeaders, loadHomepageEntries } from '../lib/content/homepage-entries';
 import { isLockedSiteAccess, REFRESH_TOKEN_COOKIE, SESSION_COOKIE } from '../lib/auth';
 import {
   getOptionalEditorialSession,
@@ -54,6 +54,7 @@ if (homepageAction.kind === 'require-session') {
 
 // Before rendering starts, so a database failure is a 500 page, not a cut-off 200 (#123).
 const entries = await loadHomepageEntries();
+applyHomepageDraftCacheHeaders(Astro.response.headers);
 ---
 
 <HomepageView entries={entries} isAdmin={isAdmin} isSignedIn={isSignedIn} isEditor={isEditor} />

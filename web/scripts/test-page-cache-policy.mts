@@ -114,13 +114,16 @@ describe('page cache: request bypass rules', () => {
 	it('bypasses on ANY session/auth/unknown cookie; tolerates CF/GA cookies', () => {
 		assert.equal(hasOnlyNonSessionCookies(null), true);
 		assert.equal(hasOnlyNonSessionCookies('__cf_bm=x; _ga=1; _ga_ABC123=2; cf_clearance=y'), true);
-		for (const c of ['astro-session=abc', 'ft_session=x', 'appSession=x', 'auth0.is.authenticated=true', 'theme=dark', '__cf_bm=x; emdash_session=y']) {
+		for (const c of ['astro-session=abc', 'ft_session=x', 'appSession=x', 'auth0.is.authenticated=true', 'theme=dark', '__cf_bm=x; emdash_session=y', 'emdash-edit-mode=1']) { // pragma: allowlist secret
 			assert.equal(hasOnlyNonSessionCookies(c), false, c);
 		}
 		assert.deepEqual(decidePageCacheRequest(PROD, req({ cookie: 'astro-session=abc' })), {
 			cacheable: false,
 			reason: 'cookie',
 		});
+		const editModeDecision = decidePageCacheRequest(PROD, req({ cookie: 'emdash-edit-mode=1' }));
+		assert.ok(!editModeDecision.cacheable);
+		assert.equal('reason' in editModeDecision && editModeDecision.reason, 'cookie');
 	});
 
 	it('bypasses Authorization and non-GET/HEAD', () => {
@@ -185,6 +188,7 @@ describe('page cache: response storability', () => {
 		assert.equal(isStorableResponse(ok({ ...html, 'set-cookie': 'a=b' })), false);
 		assert.equal(isStorableResponse(ok({ ...html, 'cache-control': 'private' })), false);
 		assert.equal(isStorableResponse(ok({ ...html, 'cache-control': 'no-store' })), false);
+		assert.ok(!isStorableResponse(ok({ ...html, 'cache-control': 'private, no-store' })));
 		assert.equal(isStorableResponse(ok({ ...html, 'cache-control': 'no-cache' })), false);
 		assert.equal(isStorableResponse(ok({ ...html, vary: 'Cookie' })), false);
 		assert.equal(isStorableResponse(ok({ 'content-type': 'application/json' })), false);

@@ -331,6 +331,26 @@ describe('page cache handler: request bypass', () => {
 		assert.equal(h.renders(), 3, 'signed-in requests always render');
 	});
 
+	it('EmDash Edit mode cookie bypasses the homepage cache and a private, no-store draft homepage is never stored', async () => {
+		const h = harness();
+		await h.run('/');
+		assert.equal(h.cache.store.size, 1, 'anonymous public homepage is stored');
+		const edit = await h.run('/', {
+			headers: { cookie: 'emdash-edit-mode=1' },
+			response: () =>
+				new Response('<html><body>Draft weekly</body></html>', {
+					status: 200,
+					headers: { ...HTML, 'cache-control': 'private, no-store' },
+				}),
+		});
+		assert.equal(edit.headers.get('x-ft-cache'), 'BYPASS-cookie');
+		assert.match(await edit.text(), /Draft weekly/);
+		assert.equal(h.cache.store.size, 1, 'edit-mode draft homepage is not written into the public cache');
+		const anonymous = await h.run('/');
+		assert.equal(anonymous.headers.get('x-ft-cache'), 'HIT');
+		assert.doesNotMatch(await anonymous.text(), /Draft weekly/);
+	});
+
 	it('ensurePrivateCacheControl leaves no-store alone and does not set Vary (#187)', () => {
 		const noStore = ensurePrivateCacheControl(
 			new Response('x', { status: 200, headers: { 'cache-control': 'no-store' } }),

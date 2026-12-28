@@ -6,6 +6,8 @@
 export type HomepageEntry = {
   id: string;
   slug: string;
+  /** Present on `getEmDashCollection` entries; light-query rows put status on `data`. */
+  status?: string;
   data: Record<string, unknown>;
 };
 
@@ -79,5 +81,56 @@ export function mapHomepageRow(row: Record<string, unknown>): HomepageEntry {
   }
   const slug = typeof row.slug === 'string' ? row.slug : '';
   const id = slug || (typeof row.id === 'string' ? row.id : '');
-  return { id, slug, data };
+  const status = typeof data.status === 'string' ? data.status : undefined;
+  return status ? { id, slug, status, data } : { id, slug, data };
+}
+
+/** Live row status: light-query `data.status`, else the collection entry's top-level status. */
+export function homepageEntryStatus(entry: HomepageEntry): string {
+  if (typeof entry.data.status === 'string' && entry.data.status.length > 0) {
+    return entry.data.status;
+  }
+  return typeof entry.status === 'string' ? entry.status : '';
+}
+
+/** Unpublished `status = 'draft'` rows only. Published posts with a draft revision stay published. */
+export function isHomepageDraftEntry(entry: HomepageEntry): boolean {
+  return homepageEntryStatus(entry) === 'draft';
+}
+
+function homepageUpdatedAtMs(entry: HomepageEntry): number {
+  const value = entry.data.updatedAt ?? entry.data.updated_at;
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.getTime();
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  return 0;
+}
+
+function homepageEntryKey(entry: HomepageEntry): string {
+  return entry.slug || entry.id;
+}
+
+/**
+ * Edit-mode homepage order: unpublished drafts first (newest `updated_at`),
+ * then the published list in its existing order. Drafts win on slug collision.
+ * Trashed rows must already have been excluded by the loader (`deleted_at IS NULL`).
+ */
+export function mergeHomepageDraftsAhead(
+  drafts: HomepageEntry[],
+  published: HomepageEntry[],
+  limit: number,
+): HomepageEntry[] {
+  const draftOnly = drafts.filter(isHomepageDraftEntry);
+  draftOnly.sort((a, b) => {
+    const delta = homepageUpdatedAtMs(b) - homepageUpdatedAtMs(a);
+    if (delta !== 0) return delta;
+    return homepageEntryKey(b).localeCompare(homepageEntryKey(a));
+  });
+  const seen = new Set(draftOnly.map(homepageEntryKey));
+  const rest = published.filter((entry) => !seen.has(homepageEntryKey(entry)) && !isHomepageDraftEntry(entry));
+  const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : draftOnly.length + rest.length;
+  return [...draftOnly, ...rest].slice(0, cap);
 }

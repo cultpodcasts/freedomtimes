@@ -1,5 +1,6 @@
 ---
 import type { HomepageEntry } from '../lib/content/homepage-entries';
+import { isHomepageDraftEntry } from '../lib/content/homepage-entries-map';
 
 import Layout from '../layouts/Layout.astro';
 import Header from './Header.astro';
@@ -35,6 +36,7 @@ type Story = {
   imageSrc: string | null;
   publishDate: string | null;
   updatedAt: string | null;
+  isDraft: boolean;
 };
 
 function readImageSrc(value: unknown): string | null {
@@ -175,8 +177,13 @@ const stories: Story[] = postEntries.map((entry) => {
     imageSrc,
     publishDate,
     updatedAt,
+    isDraft: isHomepageDraftEntry(entry),
   };
 });
+
+function storyAriaLabel(story: Story): string {
+  return story.isDraft ? `Read draft: ${story.title}` : `Read: ${story.title}`;
+}
 
 const lead = stories[0] ?? null;
 const secondLead = stories[1] ?? null;
@@ -206,12 +213,13 @@ const homeCanonicalPath = getHomeCanonicalPath({
       {lead ? (
         <>
           <article class="lead story-card">
-            <a class="story-card-link" href={`/posts/${lead.slug}`} aria-label={`Read: ${lead.title}`}>
+            <a class="story-card-link" href={`/posts/${lead.slug}`} aria-label={storyAriaLabel(lead)}>
               {lead.imageSrc && (
                 <div class="story-image-wrap lead-ratio">
                   <img class="story-image" src={toCfImageUrl(lead.imageSrc, 1200, 675)} alt="" loading="lazy" decoding="async" />
                 </div>
               )}
+              {lead.isDraft && <p class="draft-flag">Draft</p>}
               {formatPublicationDate(lead.publishDate) && <p class="kicker">{formatPublicationDate(lead.publishDate)}</p>}
               <h2>{lead.title}</h2>
             </a>
@@ -223,12 +231,13 @@ const homeCanonicalPath = getHomeCanonicalPath({
           <article class="secondary story-card">
             {secondLead ? (
               <>
-              <a class="story-card-link" href={`/posts/${secondLead.slug}`} aria-label={`Read: ${secondLead.title}`}>
+              <a class="story-card-link" href={`/posts/${secondLead.slug}`} aria-label={storyAriaLabel(secondLead)}>
                 {secondLead.imageSrc && (
                   <div class="story-image-wrap secondary-ratio">
                     <img class="story-image" src={toCfImageUrl(secondLead.imageSrc, 960, 540)} alt="" loading="lazy" decoding="async" />
                   </div>
                 )}
+                {secondLead.isDraft && <p class="draft-flag">Draft</p>}
                 {formatPublicationDate(secondLead.publishDate) && <p class="kicker">{formatPublicationDate(secondLead.publishDate)}</p>}
                 <h3>{secondLead.title}</h3>
               </a>
@@ -249,12 +258,13 @@ const homeCanonicalPath = getHomeCanonicalPath({
             {rails.length > 0 ? (
               rails.map((story) => (
                 <article class="story-card">
-                  <a class="story-card-link" href={`/posts/${story.slug}`} aria-label={`Read: ${story.title}`}>
+                  <a class="story-card-link" href={`/posts/${story.slug}`} aria-label={storyAriaLabel(story)}>
                     {story.imageSrc && (
                       <div class="story-image-wrap rail-ratio">
                         <img class="story-image" src={toCfImageUrl(story.imageSrc, 720, 405)} alt="" loading="lazy" decoding="async" />
                       </div>
                     )}
+                    {story.isDraft && <p class="draft-flag">Draft</p>}
                     {formatPublicationDate(story.publishDate) && <p class="kicker">{formatPublicationDate(story.publishDate)}</p>}
                     <h4>{story.title}</h4>
                   </a>
@@ -368,6 +378,19 @@ const homeCanonicalPath = getHomeCanonicalPath({
     font-size: 0.75rem;
     letter-spacing: 0.1em;
     color: #0044bb;
+  }
+
+  .draft-flag {
+    margin: 0 0 0.45rem;
+    width: fit-content;
+    font-family: 'Inter', sans-serif;
+    font-weight: 700;
+    font-size: 0.7rem;
+    letter-spacing: 0.12em;
+    color: #111111;
+    border: 1px solid #111111;
+    padding: 0.12rem 0.4rem;
+    line-height: 1.2;
   }
 
   .lead h2 {
