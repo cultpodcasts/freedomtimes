@@ -1,3 +1,5 @@
+import { sanitizeReturnToPath } from './auth-return-to';
+
 /**
  * Locked staging's anonymous document. Always returned as a complete HTTP
  * Response — never composed in the same Astro template as HomepageView.
@@ -24,7 +26,10 @@
 export const SECURE_ACCESS_WALL_NATIVE_BRIDGE_SCRIPT =
 	'<script src="/native-shell-bridge.js" defer data-ft-native-shell-bridge="1"></script>';
 
-export function renderSecureAccessWallHtml(denied = false): string {
+export function renderSecureAccessWallHtml(denied = false, next?: string | null): string {
+	// Sanitized here so no caller can put an off-site or unencoded value in the link.
+	const returnTo = sanitizeReturnToPath(next);
+	const loginHref = returnTo ? `/auth/login?next=${encodeURIComponent(returnTo)}` : '/auth/login';
 	const warn = denied
 		? '<p class="warn">Access denied.</p>'
 		: '';
@@ -83,15 +88,15 @@ export function renderSecureAccessWallHtml(denied = false): string {
 		<div class="card">
 			<p class="lead">Secure Access</p>
 			${warn}
-			<a class="button" href="/auth/login">Log in with Google</a>
+			<a class="button" href="${loginHref}">Log in with Google</a>
 		</div>
 	</body>
 </html>
 `;
 }
 
-export function secureAccessWallResponse(denied = false): Response {
-	return new Response(renderSecureAccessWallHtml(denied), {
+export function secureAccessWallResponse(denied = false, next?: string | null): Response {
+	return new Response(renderSecureAccessWallHtml(denied, next), {
 		status: 200,
 		headers: {
 			'content-type': 'text/html; charset=utf-8',

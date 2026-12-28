@@ -96,6 +96,15 @@ export function loginNextPathFromUrl(
   );
 }
 
+/**
+ * Locked staging's wall, remembering the page asked for so sign-in can return to it.
+ * `/` and `/homepage` are where sign-in lands anyway, so they add nothing.
+ */
+export function loginWallPathForUrl(url: { pathname: string; search?: string }): string {
+  const next = loginNextPathFromUrl(url);
+  return next === '/' || next === '/homepage' ? '/' : `/?next=${encodeURIComponent(next)}`;
+}
+
 /** `/auth/login?next=` for a sanitized same-site path (query string included). */
 export function authLoginPathForNext(nextPath: string): string {
   const next = sanitizeReturnToPath(nextPath) ?? '/';
