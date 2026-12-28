@@ -22,12 +22,36 @@ Historical Worker names (`freedomtimes-holding-staging`, `freedomtimes-holding`)
 
 On locked staging, every HTML page and API route requires an Auth0 session **except**:
 
-- `/_emdash/*` — EmDash CMS, OAuth, MCP (own auth; bypassed in `middleware.ts`)
+- `/_emdash/*` — EmDash CMS, OAuth, MCP (own auth; bypassed in `middleware.ts`), except plugin routes (below)
 - `/.well-known/*` — OAuth metadata aliases for MCP clients, plus public Digital Asset Links (`assetlinks.json`)
 - `/auth/*` — login wall must stay reachable
 - `/` — staging login wall (`secureAccessWallResponse`) for anonymous visitors; a live Auth0 session 302s to `/homepage`. `/homepage` without cookies 302s back to `/` (the wall is not compiled onto the newsroom page). See [EMDASH_MIDDLEWARE_AND_ROUTING.md](./EMDASH_MIDDLEWARE_AND_ROUTING.md).
 
 **Never** add staging-only public exceptions. Do not add reader or editorial paths to `AUTH_BYPASS_RULES` in middleware.
+
+## Plugin routes are never anonymous on staging
+
+`/_emdash/*` bypasses the login wall, but EmDash serves any plugin route declared `public: true` (newsletter signup, unsubscribe, provider webhooks) to anyone. On locked staging the middleware refuses anonymous requests to `/_emdash/api/plugins/*` with **401** (`web/src/lib/plugin-route-guard.ts`). Production is unchanged.
+
+Allowed through:
+
+- an EmDash admin session, or an EmDash API / OAuth bearer token
+- a Freedom Times session (`admin`, `editor` or `staging-reader`)
+
+EmDash still applies each route's own permission and CSRF checks afterwards.
+
+So on staging, anything that cannot sign in is refused, including inbox-provider one-click unsubscribe and email-provider delivery, bounce and complaint webhooks. Test those flows from a signed-in browser, or with the temporary smoke test below.
+
+## Newsletter (staging builds only, in testing, #256)
+
+The staging deploy sets `FT_NEWSLETTER=on`, which registers the `emdash-newsletter` plugin and the `/newsletter` page. Production builds have neither. `/newsletter` needs a Freedom Times session.
+
+- Packages are `npm pack` tarballs in `web/vendor/` until the first release. **Replace them with the published packages before this is used in production.**
+- No email transport yet: signup answers "unavailable".
+- `EMDASH_SITE_URL` (staging var) is the address used in emailed links.
+- Signup also needs the `EMDASH_ENCRYPTION_KEY` Worker secret. Without it the site builds and runs, and only signup is refused.
+- The scheduled purge of unconfirmed signups does **not** run: the Worker has no `scheduled()` handler or Cron Trigger. The first signup of each hour purges one batch, so the 7-day limit is not guaranteed.
+- Staging is shared: another PR's staging deploy replaces this build. To put it back, re-run the staging job of this PR's **Deploy Worker** run.
 
 ## Temporary smoke test (staging → public)
 

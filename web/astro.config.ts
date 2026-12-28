@@ -1,3 +1,4 @@
+import { newsletter } from '@cultpodcasts/emdash-newsletter';
 import { defineConfig } from 'astro/config';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -16,6 +17,12 @@ import {
 } from './src/lib/oauth-well-known-paths';
 import { SITE_DISPLAY_NAME } from './src/lib/site-brand';
 import { magicLinkAndroidSchemePlugin } from './src/vite/magic-link-android-scheme-plugin';
+
+// Newsletter (#256, web/docs/STAGING_ACCESS.md): off unless the build sets FT_NEWSLETTER=on, which only
+// the staging deploy does. Production builds register no plugin and no /newsletter route.
+const newsletterEnabled = (process.env.FT_NEWSLETTER ?? '').trim().toLowerCase() === 'on';
+const newsletterPluginPath = fileURLToPath(new URL('./src/newsletter/plugin.ts', import.meta.url));
+const newsletterPagePath = fileURLToPath(new URL('./src/newsletter/page.ts', import.meta.url));
 
 const libsqlShimPath = fileURLToPath(new URL('./src/shims/kysely-libsql.ts', import.meta.url));
 // Site-local native plugin: purges the anonymous reader page cache on content changes.
@@ -140,6 +147,18 @@ export default defineConfig({
   },
   integrations: [
     react(),
+    ...(newsletterEnabled
+      ? [
+          {
+            name: 'freedomtimes-newsletter-page',
+            hooks: {
+              'astro:config:setup'({ injectRoute }: { injectRoute: (route: { pattern: string; entrypoint: string; prerender: boolean }) => void }) {
+                injectRoute({ pattern: '/newsletter', entrypoint: newsletterPagePath, prerender: false });
+              },
+            },
+          },
+        ]
+      : []),
     {
       name: 'freedomtimes-oauth-well-known-aliases',
       hooks: {
@@ -196,6 +215,9 @@ export default defineConfig({
         // Official embed blocks (youtube, vimeo, tweet, bluesky, mastodon, linkPreview, gist).
         // Reader: EmDash PortableText merges plugin components; FT keeps audio override only.
         embedsPlugin(),
+        ...(newsletterEnabled
+          ? [newsletter({ entrypoint: newsletterPluginPath, privacyUrl: '/privacy-policy' })]
+          : []),
         // Bumps the page-cache epoch (KV) on publish/unpublish/delete/restore and
         // on saves of published entries. No-op unless PAGE_CACHE=on (production).
         {

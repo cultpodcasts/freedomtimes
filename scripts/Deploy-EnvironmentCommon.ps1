@@ -2105,6 +2105,10 @@ function Invoke-DeployWorkerBuild {
     . "$script:DeployCommonScriptRoot/build-provenance-env.ps1"
     $null = Set-BuildProvenanceEnv -RepoRoot $script:DeployRepoRoot -Environment $script:DeployEnvironment
 
+    # #256: the newsletter plugin is built into staging only (web/docs/STAGING_ACCESS.md). Set both ways
+    # so a stray environment variable can never switch it on for production.
+    $env:FT_NEWSLETTER = if ($script:DeployEnvironment -eq "staging") { "on" } else { "off" }
+
     $script:DeployWebBuildStartedAt = Get-Date
 
     Push-Location (Join-Path $script:DeployRepoRoot "web")
