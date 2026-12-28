@@ -162,8 +162,8 @@ describe('middleware wiring (production only; staging unchanged)', () => {
 		assert.match(published, /c\.status = 'published'/);
 		assert.match(published, /c\.deleted_at IS NULL/);
 		assert.doesNotMatch(published, /seo_no_index/, 'the homepage lists noindex posts too');
-		const homepage = readFileSync(new URL('../src/lib/content/homepage-entries.ts', import.meta.url), 'utf8');
-		assert.match(homepage, /WHERE deleted_at IS NULL AND status = \$\{'published'\}/, 'homepage filter this mirrors');
+		const homepage = readFileSync(new URL('../src/lib/content/homepage-entries-sql.ts', import.meta.url), 'utf8');
+		assert.match(homepage, /WHERE deleted_at IS NULL AND status = 'published'/, 'homepage filter this mirrors');
 	});
 });
 

@@ -1,6 +1,6 @@
 ---
 import HomepageView from '../components/HomepageView.astro';
-import { loadHomepageEntries } from '../lib/content/homepage-entries';
+import { applyHomepageDraftCacheHeaders, loadHomepageEntries } from '../lib/content/homepage-entries';
 import { isLockedSiteAccess } from '../lib/auth';
 import { getOptionalEditorialSession } from '../lib/editorial-session';
 import { resolveRootGet } from '../lib/root-route';
@@ -42,5 +42,6 @@ if (session) {
 // frontmatter, so Astro renders src/pages/500.astro (500, no-store, noindex) instead of streaming
 // a 200 whose body is cut off when HomepageView's query fails mid-render.
 const entries = await loadHomepageEntries();
+applyHomepageDraftCacheHeaders(Astro.response.headers);
 ---
 <HomepageView entries={entries} isAdmin={isAdmin} isSignedIn={isSignedIn} isEditor={isEditor} />
