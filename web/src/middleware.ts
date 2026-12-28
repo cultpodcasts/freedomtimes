@@ -22,6 +22,8 @@ import { maybeInlinePdfMediaDisposition } from './lib/inline-pdf-media';
 import { recordPageView } from './lib/page-view-analytics';
 import { buildRobotsTxt } from './lib/robots-txt';
 import { resolveRemovedRouteResponse } from './lib/removed-routes';
+import { refuseAnonymousContentRead } from './lib/content-read-guard';
+import { authorizeReaderApiRequest } from './lib/editorial-session';
 import { resolveCanonicalRedirect } from './lib/seo/article-seo';
 import {
   defaultSitemapCache,
@@ -427,6 +429,16 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
       }
     }
   }
+
+  // Locked staging: EmDash's public API routes that return content need a sign-in (#264).
+  const contentReadRefusal = await refuseAnonymousContentRead({
+    locked: isLockedSiteAccess(),
+    pathname: path,
+    hasEmDashUser: Boolean((context.locals as { user?: unknown }).user),
+    authorizeSiteSession: () => authorizeReaderApiRequest(context),
+    hasEmDashSession: async () => Boolean(await context.session?.get('user')),
+  });
+  if (contentReadRefusal) return contentReadRefusal;
 
   // Keep EmDash and MCP OAuth endpoints free of outer Auth0 gating.
   // EmDash handles its own auth and token validation for these routes.
