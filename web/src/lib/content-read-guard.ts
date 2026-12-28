@@ -1,4 +1,4 @@
-import type { EditorialSession } from './editorial-session';
+import type { authorizeEditorialApiRequest } from './editorial-session';
 
 /**
  * Locked staging: no anonymous reads of content through EmDash's public API routes (#264). See
@@ -47,7 +47,7 @@ export async function refuseAnonymousContentRead(params: {
 	locked: boolean;
 	pathname: string;
 	hasEmDashUser: boolean;
-	authorizeSiteSession: () => Promise<EditorialSession | Response>;
+	authorizeSiteSession: () => ReturnType<typeof authorizeEditorialApiRequest>;
 	hasEmDashSession: () => Promise<boolean>;
 }): Promise<Response | null> {
 	if (!params.locked || !isEmDashContentRoutePath(params.pathname) || params.hasEmDashUser) {
