@@ -24,11 +24,17 @@ async function tokenMatches(given: string, expected: string): Promise<boolean> {
 	return difference === 0;
 }
 
+/** new Date() rolls 2026-02-30 into March; such a day must be refused, not moved. */
+function isCalendarDay(day: string): boolean {
+	const date = new Date(`${day}T00:00:00Z`);
+	return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(day);
+}
+
 function instant(value: string | null, fallback: string): string | null {
 	if (value === null) return fallback;
 	// '+' in a query string arrives as a space.
 	const text = value.replace(' ', '+');
-	if (!ISO_DATE.test(text)) return null;
+	if (!ISO_DATE.test(text) || !isCalendarDay(text.slice(0, 10))) return null;
 	const date = new Date(text);
 	return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }

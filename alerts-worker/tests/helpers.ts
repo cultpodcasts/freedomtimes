@@ -64,7 +64,9 @@ export type EmailSpec = {
 	subject?: string;
 	auth?: string | null;
 	extraHeaders?: string[];
-	messageId?: string;
+	/** null leaves the header out. */
+	messageId?: string | null;
+	to?: string;
 	html?: string;
 };
 
@@ -75,15 +77,16 @@ export function rawEmail(spec: EmailSpec = {}): string {
 		auth = PASS,
 		extraHeaders = [],
 		messageId = '<m1@google.com>',
+		to = 'alerts@freedomtimes.news',
 		html = alertHtml(article('https://www.example.fr/a?utm_source=x', 'Une <b>secte</b> au tribunal')),
 	} = spec;
 	return [
 		...(auth === null ? [] : [`Authentication-Results: ${auth}`]),
 		...extraHeaders,
 		`From: ${from}`,
-		'To: alerts@freedomtimes.news',
+		`To: ${to}`,
 		`Subject: ${subject}`,
-		`Message-ID: ${messageId}`,
+		...(messageId === null ? [] : [`Message-ID: ${messageId}`]),
 		'MIME-Version: 1.0',
 		'Content-Type: text/html; charset=UTF-8',
 		'Content-Transfer-Encoding: 8bit',

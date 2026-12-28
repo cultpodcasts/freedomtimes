@@ -69,6 +69,14 @@ test('only public http(s) targets behind a google.com/url wrapper are accepted',
 	assert.equal(unwrapGoogleLink('/url?url=https://example.org/'), null);
 });
 
+test('removing tracking parameters leaves the rest of the query byte for byte', () => {
+	const target = 'https://example.com/a?q=a%20b&flag&utm_source=x&path=%2Fc+d&fbclid=z';
+	const link = `https://www.google.com/url?url=${encodeURIComponent(target)}`;
+	assert.equal(unwrapGoogleLink(link)?.href, 'https://example.com/a?q=a%20b&flag&path=%2Fc+d');
+	const only = `https://www.google.com/url?url=${encodeURIComponent('https://example.com/a?utm_medium=x')}`;
+	assert.equal(unwrapGoogleLink(only)?.href, 'https://example.com/a');
+});
+
 test('key form ignores scheme, www, m, tracking, parameter order and trailing slash', () => {
 	const key = (s: string) => normaliseForKey(parsePublicUrl(s)!);
 	assert.equal(key('http://M.Example.com/a/?b=2&a=1&fbclid=z#f'), key('https://www.example.com/a?a=1&b=2'));

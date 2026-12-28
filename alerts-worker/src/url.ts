@@ -1,13 +1,16 @@
 /**
- * URL handling for links taken from email. Nothing here fetches anything. The stored URLs are
- * fetched later by discovery, so only ordinary public web addresses are let through.
+ * URL handling for links taken from email. Nothing here fetches anything.
+ *
+ * The checks read the URL text only: they refuse obvious non-public targets, but a public-looking
+ * name can still resolve to a private address. Whatever fetches these URLs later must check the
+ * resolved address, on the first request and on every redirect.
  */
 import { MAX_URL_LENGTH } from './limits.ts';
 
 const TRACKING_PARAMS = /^(utm_.*|fbclid|gclid|dclid|msclkid|igshid|mc_cid|mc_eid)$/i;
 const PRIVATE_SUFFIXES = /\.(local|localhost|internal|home|lan|arpa|test|invalid|onion)$/i;
 
-/** Returns a parsed public http(s) URL, or null. */
+/** Returns a parsed http(s) URL that does not name a non-public target, or null. */
 export function parsePublicUrl(raw: string): URL | null {
 	if (raw.length > MAX_URL_LENGTH) return null;
 	let url: URL;
@@ -52,9 +55,13 @@ export function unwrapGoogleLink(href: string): URL | null {
 
 function stripTracking(url: URL): void {
 	url.hash = '';
-	for (const name of [...url.searchParams.keys()]) {
-		if (TRACKING_PARAMS.test(name)) url.searchParams.delete(name);
-	}
+	// Segment by segment: editing url.searchParams would re-encode the parameters that are kept,
+	// and the publisher's server may not treat the result as the same page.
+	const kept = url.search
+		.slice(1)
+		.split('&')
+		.filter((segment) => !TRACKING_PARAMS.test(new URLSearchParams(segment).keys().next().value ?? ''));
+	url.search = kept.join('&');
 }
 
 /** Comparison form of a URL: ignores scheme, www./m., tracking parameters and trailing slash. */

@@ -8,14 +8,15 @@ No workflow deploys this Worker or applies its migration. Every step below is ru
 
 | Mail | Result |
 |------|--------|
-| Over 1 MiB, or not DMARC-authenticated Google mail | Rejected at SMTP time; nothing stored |
+| Over 1 MiB, not DMARC-authenticated Google mail, or `To` is not the address it was delivered to | Rejected at SMTP time; nothing stored |
 | `googlealerts-noreply@google.com`, subject `Google Alert - <query>` | Links parsed, de-duplicated and stored |
-| Any other authenticated `google.com` / `accounts.google.com` mail | Forwarded to `ALERTS_FORWARD_TO` (codes, confirmations, security notices) |
+| Any other authenticated `google.com` / `accounts.google.com` mail | Forwarded to `ALERTS_FORWARD_TO` (codes, confirmations, security notices). If that secret is missing, delivery fails temporarily and the sender retries |
 
 - Only the first `Authentication-Results` header is trusted, and only from `mx.cloudflare.net` ([Cloudflare's guidance](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/)).
-- Only public `http`/`https` links inside a `google.com/url` wrapper are kept. The Worker fetches nothing.
+- The `To` check stops a genuine Google email being re-sent here by someone else: exactly one `To`, equal to `alerts@`.
+- Only `http`/`https` links inside a `google.com/url` wrapper are kept, and obvious non-public targets are refused. The Worker fetches nothing. A public-looking name can still resolve to a private address, so whatever fetches these links must check the resolved address and every redirect.
 - Titles and snippets are text from outside. Whatever reads the API must treat them as data.
-- Raw mail is kept 7 days; links 120 days after they were last seen (daily cron).
+- Raw mail is cleared after 7 days and links 120 days after they were last seen. The cron runs daily, so raw mail lives up to about 8 days. [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) can still restore cleared or deleted rows for a further period (30 days on Workers Paid, 7 on Free).
 - **The parser has not seen a real alert email yet.** Step 7 checks it.
 
 ## Before you start
@@ -87,12 +88,16 @@ $token = Read-Host -MaskInput 'Read token'
 Invoke-RestMethod "<workers.dev URL>/v1/candidates" -Headers @{ Authorization = "Bearer $token" } | ConvertTo-Json -Depth 5
 ```
 
-- Nothing in `alert_messages` after an alert was sent: check the Worker's logs for a `rejected` or `forwarded` event.
-- `status` = `unparsed`, or missing titles, sources or snippets: the parser needs fixing against real HTML. Within 7 days, save one raw message **outside the repo** and hand it to the session fixing it:
+- Nothing in `alert_messages` after an alert was sent: check the Worker's logs for a `rejected`, `forwarded` or `deferred` event.
+- A `rejected` event with `not_authenticated_google` has a `failed` field naming the test: `from_count`, `from_domain`, `recipient` (`To` is not `alerts@`), `no_auth_results`, `authserv_id`, `dmarc` or `header_from`. The checks have not met real Cloudflare and Google headers, so a failure on every alert means the check is wrong. Rejected mail is not kept.
+- `deferred` with `no_forward_address`: set `ALERTS_FORWARD_TO` (step 4).
+- `status` = `unparsed`, or missing titles, sources or snippets: the parser needs fixing against real HTML. Within 7 days, save one raw message **outside the repo** and hand it to the session fixing it. This takes the newest unparsed one:
 
 ```powershell
-npx wrangler d1 execute freedomtimes-alerts-intake --remote --json --command "SELECT raw FROM alert_messages ORDER BY received_at DESC LIMIT 1" > $env:TEMP\alert-sample.json
+npx wrangler d1 execute freedomtimes-alerts-intake --remote --json --command "SELECT raw FROM alert_messages WHERE status = 'unparsed' ORDER BY received_at DESC LIMIT 1" > $env:TEMP\alert-sample.json
 ```
+
+For missing titles, sources or snippets the row is `parsed`: replace the `WHERE` clause with `WHERE received_at = '<value from the first query>'`.
 
 A raw alert contains the account address and unsubscribe links. Strip both before any of it becomes a test fixture.
 
@@ -121,4 +126,4 @@ npm run typecheck
 npm test
 ```
 
-To run it locally: `npx wrangler d1 migrations apply freedomtimes-alerts-intake --local`, `npx wrangler dev`, then POST a raw message to `/cdn-cgi/local/email?from=…&to=…`. Locally there is no Cloudflare in front, so the message must carry its own `Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=google.com` header.
+To run it locally: `npx wrangler d1 migrations apply freedomtimes-alerts-intake --local`, `npx wrangler dev`, then POST a raw message to `/cdn-cgi/local/email?from=…&to=…`. Locally there is no Cloudflare in front, so the message must carry its own `Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=google.com` header, and its `To` header must match the `to=` parameter.

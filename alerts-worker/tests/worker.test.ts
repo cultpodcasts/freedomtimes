@@ -76,6 +76,47 @@ test('spoofed, unauthenticated and oversized mail is rejected and stored nowhere
 	assert.equal(count('alert_messages'), 0);
 });
 
+test('a genuine Google email replayed to alerts@ is rejected, stored nowhere and not forwarded', async () => {
+	const { send, count } = setup();
+	const replays: EmailSpec[] = [
+		{ to: 'someone@example.org' },
+		{ to: 'someone@example.org', extraHeaders: ['To: alerts@freedomtimes.news'] },
+		{ to: 'alerts@freedomtimes.news, someone@example.org' },
+		{ to: 'someone@example.org', subject: 'Security notice' },
+	];
+	for (const spec of replays) {
+		assert.deepEqual(await send(spec), { rejected: ['Not accepted'], forwarded: [] }, JSON.stringify(spec));
+	}
+	assert.equal(count('alert_messages'), 0);
+	assert.deepEqual(await send({ to: 'Alerts <ALERTS@freedomtimes.news>' }), { rejected: [], forwarded: [] });
+	assert.equal(count('alert_messages'), 1);
+});
+
+test('a rejection logs which test failed', async (t) => {
+	const { send } = setup();
+	const lines = t.mock.method(console, 'log', () => {});
+	const cases: [EmailSpec, string][] = [
+		[{ extraHeaders: ['From: a@evil.example'] }, 'from_count'],
+		[{ from: 'a@evil.example' }, 'from_domain'],
+		[{ to: 'someone@example.org' }, 'recipient'],
+		[{ auth: null }, 'no_auth_results'],
+		[{ auth: 'mx.evil.example; dmarc=pass' }, 'authserv_id'],
+		[{ auth: 'mx.cloudflare.net; dmarc=fail' }, 'dmarc'],
+		[{ auth: 'mx.cloudflare.net; dmarc=pass header.from=evil.example' }, 'header_from'],
+	];
+	for (const [spec, failed] of cases) {
+		await send(spec);
+		assert.equal(JSON.parse(lines.mock.calls.at(-1)!.arguments[0]).failed, failed);
+	}
+});
+
+test('a retry without a Message-ID is stored once although its transit headers differ', async () => {
+	const { send, count } = setup();
+	await send({ messageId: null, extraHeaders: ['Received: from a.example; 10:00'] });
+	await send({ messageId: null, extraHeaders: ['Received: from b.example; 10:05'] });
+	assert.equal(count('alert_messages'), 1);
+});
+
 test('other Google mail is forwarded, not stored', async () => {
 	const { env, send, count } = setup();
 	for (const spec of [
@@ -84,8 +125,9 @@ test('other Google mail is forwarded, not stored', async () => {
 	]) {
 		assert.deepEqual(await send(spec), { rejected: [], forwarded: ['owner@example.com'] });
 	}
+	// With nowhere to send it, the handler must fail so that the mail is retried, not accepted.
 	delete env.ALERTS_FORWARD_TO;
-	assert.deepEqual(await send({ subject: 'Hello' }), { rejected: [], forwarded: [] });
+	await assert.rejects(send({ subject: 'Hello' }), /ALERTS_FORWARD_TO/);
 	assert.equal(count('alert_messages'), 0);
 });
 
@@ -108,6 +150,9 @@ test('the API needs the token and has one route', async () => {
 	assert.equal((await get('', { ...auth, method: 'POST' })).status, 405);
 	assert.equal((await handleRequest(new Request('https://intake.example/', auth), env)).status, 404);
 	assert.equal((await get('?since=yesterday')).status, 400);
+	assert.equal((await get('?since=2026-02-30')).status, 400);
+	assert.equal((await get('?until=2027-02-29T00:00:00Z')).status, 400);
+	assert.equal((await get('?since=2028-02-29')).status, 200);
 	assert.equal((await get('?limit=0')).status, 400);
 	assert.equal((await get('?cursor=nonsense')).status, 400);
 	env.ALERTS_READ_TOKEN = 'short';
