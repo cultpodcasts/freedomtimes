@@ -22,10 +22,23 @@ Historical Worker names (`freedomtimes-holding-staging`, `freedomtimes-holding`)
 
 On locked staging, every HTML page and API route requires an Auth0 session **except**:
 
-- `/_emdash/*` — EmDash CMS, OAuth, MCP (own auth; bypassed in `middleware.ts`), except plugin routes (below)
+- `/_emdash/*` — EmDash CMS, OAuth, MCP (own auth; bypassed in `middleware.ts`), except plugin routes and the content routes (below)
 - `/.well-known/*` — OAuth metadata aliases for MCP clients, plus public Digital Asset Links (`assetlinks.json`)
 - `/auth/*` — login wall must stay reachable
 - `/` — staging login wall (`secureAccessWallResponse`) for anonymous visitors; a live Auth0 session 302s to `/homepage`. `/homepage` without cookies 302s back to `/` (the wall is not compiled onto the newsroom page). See [EMDASH_MIDDLEWARE_AND_ROUTING.md](./EMDASH_MIDDLEWARE_AND_ROUTING.md).
+
+## EmDash API routes that return content
+
+EmDash serves some `/_emdash/api/*` routes to anyone. On locked staging the middleware refuses anonymous requests to these with **401** (`web/src/lib/content-read-guard.ts`); production is unchanged:
+
+- `/_emdash/api/search` and `/_emdash/api/search/suggest` (titles and snippets)
+- `/_emdash/api/comments/*`
+
+It also answers **404** to `/sitemap.xml` and every `/sitemap-*.xml` there: they list post URLs and media keys.
+
+A Freedom Times session (`admin`, `editor`, `staging-reader`) or an EmDash session for a user who still exists and is not disabled gets through. An API or OAuth **token** does not on these routes: EmDash does not read tokens on its public routes. Use the MCP `search` tool instead.
+
+Still anonymous on staging, on purpose: sign-in, OAuth and MCP discovery, setup status, `health`, `auth/mode`, toolbar labels, `site/domain-proof` (POST only; answers the token of a domain check in progress), `snapshot` (needs a signed preview header), and `media/file/<key>` (images the site, emails and social previews load; a file needs its exact storage key).
 
 **Never** add staging-only public exceptions. Do not add reader or editorial paths to `AUTH_BYPASS_RULES` in middleware.
 
