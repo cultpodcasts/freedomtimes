@@ -8,6 +8,8 @@ A network posts only when its production secrets are already on the Worker (the 
 
 Staging publishes never send. A republish of a post that already went out on a network does not send that network again. One network failing does not stop the other, and a failure does not fail the publish.
 
+Reddit is not part of the publish hook. The editor's **Post to Reddit** panel has an **Open Reddit to post** link that a person uses by hand ([SOCIAL_SHARING.md § Reddit](./SOCIAL_SHARING.md#reddit-link-only)).
+
 ## Modes
 
 `X_AUTO_POST_MODE` in `web/wrangler.jsonc`:

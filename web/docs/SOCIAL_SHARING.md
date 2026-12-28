@@ -8,21 +8,24 @@ shared separately. The text is the social title, then `#Cult` and a hashtag for 
 ([#178](https://github.com/cultpodcasts/freedomtimes/issues/178)): as a **dry run** that sends nothing, or against
 separate **test accounts** ([§ Testing on staging](#testing-on-staging)).
 
+Reddit ([#19](https://github.com/cultpodcasts/freedomtimes/issues/19)) is a link only:
+see [§ Reddit](#reddit-link-only). The rest of this page is about Bluesky and X unless it says otherwise.
+
 ## Where it is
 
 - **EmDash admin only.** Open a saved post in the EmDash admin (`/_emdash/admin`, Content → Posts → the post).
-  The editor sidebar shows a **Post to Bluesky** panel and a **Post to X** panel.
+  The editor sidebar shows **Post to Bluesky**, **Post to X** and **Post to Reddit** panels.
 - No public page, layout, component, script or static file renders the panels, the buttons or the route URLs.
   `scripts/test-social-share.mts` scans `src/` and `public/` to keep it that way.
 - Code: `src/plugins/social-share.ts` (site-local native EmDash plugin `ft-social-share`, registered in
   `astro.config.ts`) and `src/lib/social-share/` (the shared panel logic in `panel.ts`, the Bluesky client in
-  `bluesky.ts`, the X client in `x.ts`). `manifest.ts` lists the hosts the plugin may call (`bsky.social` and
+  `bluesky.ts`, the X client in `x.ts`, the Reddit link in `reddit.ts`). `manifest.ts` lists the hosts the plugin may call (`bsky.social` and
   `api.x.com`), and a test keeps `astro.config.ts` in step with it.
 
 ## Who can use it
 
 - **Admins only.** The panel routes (`/_emdash/api/plugins/ft-social-share/editor/bluesky` and
-  `…/editor/x`) are private and keep EmDash's default `plugins:manage` permission (Admin role). EmDash rejects
+  `…/editor/x`, `…/editor/reddit`) are private and keep EmDash's default `plugins:manage` permission (Admin role). EmDash rejects
   them before the plugin runs:
   - 401 when there is no signed-in session;
   - 403 for Editor, Author, Contributor and Subscriber;
@@ -30,7 +33,7 @@ separate **test accounts** ([§ Testing on staging](#testing-on-staging)).
 - The handler checks the Admin role again. It also requires the context EmDash attaches when the request
   comes from the post editor panel, so a direct call to a route is refused (403).
 - Responses are `Cache-Control: private, no-store`, and the reader page cache never stores `/_emdash/` paths.
-- Editors and Authors still see the two boxes in the post editor sidebar, because EmDash lists editor panels for
+- Editors and Authors still see the three boxes in the post editor sidebar, because EmDash lists editor panels for
   everyone who can edit the post. For them the boxes fail to load with EmDash's permission error (403). That is
   expected: only an Admin can load them or post.
 
@@ -109,6 +112,17 @@ shows the new preview.
   31 Oct 2026) lists **Post: Create (with URL) at $0.200 per request**, against $0.015 for a post without a
   link. Every share here contains the article link, so each successful share costs about **$0.20** in X
   credits. The Developer Console shows the current rates and can set a spending limit. Bluesky is free.
+
+## Reddit (link only)
+
+No Reddit API, no keys and no automatic posting. For a published post the **Post to Reddit** panel shows the
+title and article URL and an **Open Reddit to post** link, which opens `https://www.reddit.com/submit` in a new
+tab with `url` (`https://freedomtimes.news/posts/<slug>`) and `title` filled in. The title is the same one Bluesky
+and X use, without hashtags, cut to Reddit's 300 characters. You choose the community and press Post on Reddit.
+
+The panel is the same on production, staging and local dev. It sends and records nothing, so there is no dry run,
+double-post lock or secret, and it does not know whether the post was already submitted. On staging the link still
+points at production, so do not press Post for a staging-only post.
 
 ## No double posting
 
@@ -278,6 +292,8 @@ hand-set Worker secrets; sync again from `.env.dev` if a panel goes back to the 
 
 `npm run test` includes `scripts/test-social-share.mts`. Bluesky and X are always mocked; no test can reach a
 real account. It covers:
+
+- Reddit: the prefilled submit link, the title limit, published posts only and admin only;
 
 - the 401 and 403 rejections, and the editor-panel context check;
 - the static check that both routes stay private with the default Admin permission;

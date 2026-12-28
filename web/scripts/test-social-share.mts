@@ -70,6 +70,7 @@ import {
 	xTextWeight,
 	xWeightedLength,
 } from '../src/lib/social-share/x.ts';
+import { handleRedditPanel, REDDIT_TITLE_MAX } from '../src/lib/social-share/reddit.ts';
 
 const PROD_URL = 'https://freedomtimes.news/_emdash/api/content/posts/p1/extensions/panel/ft-social-share/bluesky';
 const STAGING_URL = 'https://staging.freedomtimes.news/_emdash/api/content/posts/p1/extensions/panel/ft-social-share/bluesky';
@@ -622,6 +623,7 @@ describe('admin-only access', () => {
 		const src = readFileSync(new URL('../src/plugins/social-share.ts', import.meta.url), 'utf8');
 		assert.match(src, /'editor\/bluesky': sharePanelRoute\(blueskyProvider\),/);
 		assert.match(src, /'editor\/x': sharePanelRoute\(xProvider\),/);
+		assert.match(src, /'editor\/reddit': redditPanelRoute\(\),/);
 		assert.doesNotMatch(src, /public\s*:\s*true/);
 		assert.doesNotMatch(src, /permission\s*:/, 'no permission override: EmDash defaults to plugins:manage (Admin)');
 		const panels = /editorPanels: \[([\s\S]*?)\],\s*\},/.exec(src)?.[1] ?? '';
@@ -630,6 +632,7 @@ describe('admin-only access', () => {
 			[
 				"{ id: 'bluesky', title: 'Post to Bluesky', route: 'editor/bluesky', collections: ['posts'] },",
 				"{ id: 'x', title: 'Post to X', route: 'editor/x', collections: ['posts'] },",
+				"{ id: 'reddit', title: 'Post to Reddit', route: 'editor/reddit', collections: ['posts'] },",
 			],
 		);
 		assert.doesNotMatch(src, /\b(pages|widgets|entry)\s*:/, 'no admin pages, widgets or React entry');
@@ -659,6 +662,8 @@ describe('admin-only access', () => {
 			'editor/x',
 			'Post to Bluesky',
 			'Post to X',
+			'editor/reddit',
+			'Post to Reddit',
 			'social-share',
 			'BLUESKY_APP_PASSWORD',
 			'X_CLIENT_SECRET',
@@ -692,6 +697,7 @@ describe('admin-only access', () => {
 	it('the plugin route is never stored in the anonymous page cache', () => {
 		assert.equal(isCacheablePath('/_emdash/api/plugins/ft-social-share/editor/bluesky'), false);
 		assert.equal(isCacheablePath('/_emdash/api/plugins/ft-social-share/editor/x'), false);
+		assert.equal(isCacheablePath('/_emdash/api/plugins/ft-social-share/editor/reddit'), false);
 	});
 });
 
@@ -1269,5 +1275,44 @@ describe('staging test accounts and dry run (#178)', () => {
 		const released = await act(deps, 'bluesky_release', undefined, STAGING_URL);
 		assert.equal(released.toast?.message, 'Lock released. Check the preview before posting again.');
 		assert.equal(kv.data.size, 0);
+	});
+});
+
+describe('Post to Reddit panel (#19)', () => {
+	const ui = { ...PANEL_UI, extensionId: 'reddit' };
+	const open = (post: SharePostSnapshot | null, user: unknown = ADMIN) =>
+		handleRedditPanel({ ui, user: user as never }, { getPost: async () => post });
+
+	it('is admin-only', async () => {
+		await assert.rejects(open(POST, null), (e: unknown) => e instanceof ShareAccessError && e.status === 401);
+		await assert.rejects(open(POST, { ...ADMIN, role: 40 }), (e: unknown) => e instanceof ShareAccessError && e.status === 403);
+	});
+
+	it('offers a prefilled submit link with the title and public article URL, and nothing to press here', async () => {
+		const res = await open({ ...POST, title: 'Cults & "control": what\u2019s new?' });
+		const link = findExternalLink(res.blocks);
+		assert.equal(link?.label, 'Open Reddit to post');
+		const url = new URL(String((link?.target as { url?: string }).url));
+		assert.equal(url.origin + url.pathname, 'https://www.reddit.com/submit');
+		assert.deepEqual([...url.searchParams], [
+			['url', 'https://freedomtimes.news/posts/cult-news-weekly'],
+			['title', 'Cults & "control": what\u2019s new?'],
+		]);
+		assert.ok(res.blocks.every((b) => ((b.elements as Array<{ type: string }> | undefined) ?? []).every((el) => el.type === 'link')));
+	});
+
+	it('cuts a long title to the Reddit limit and keeps the link whole', async () => {
+		const res = await open({ ...POST, title: 'word '.repeat(100) });
+		const url = new URL(String((findExternalLink(res.blocks)?.target as { url?: string }).url));
+		assert.ok(graphemeLength(url.searchParams.get('title') ?? '') <= REDDIT_TITLE_MAX);
+		assert.equal(url.searchParams.get('url'), articleUrl('cult-news-weekly'));
+	});
+
+	it('offers no link for a missing, unpublished or slugless post', async () => {
+		for (const post of [null, { ...POST, status: 'draft' }, { ...POST, slug: null }]) {
+			const res = await open(post);
+			assert.equal(findExternalLink(res.blocks), undefined);
+			assert.match(String(res.blocks[0].text), /^Publish this post first/);
+		}
 	});
 });

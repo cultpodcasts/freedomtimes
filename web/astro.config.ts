@@ -23,7 +23,7 @@ const libsqlShimPath = fileURLToPath(new URL('./src/shims/kysely-libsql.ts', imp
 const pageCachePurgePluginPath = fileURLToPath(
   new URL('./src/plugins/page-cache-purge.ts', import.meta.url),
 ).replace(/\\/g, '/');
-// Site-local native plugin: admin-only "Post to Bluesky" (#21) and "Post to X" (#20) panels in the post editor.
+// Site-local native plugin: admin-only "Post to Bluesky" (#21), "Post to X" (#20) and "Post to Reddit" (#19) panels in the post editor.
 const socialSharePluginPath = fileURLToPath(
   new URL('./src/plugins/social-share.ts', import.meta.url),
 ).replace(/\\/g, '/');
@@ -206,8 +206,8 @@ export default defineConfig({
           options: {},
           capabilities: ['content:read'],
         },
-        // Admin-only "Post to Bluesky" / "Post to X" editor panels (web/docs/SOCIAL_SHARING.md).
-        // Private route (Admin + CSRF header); production only; posts only on confirm.
+        // Admin-only "Post to Bluesky" / "Post to X" / "Post to Reddit" editor panels (web/docs/SOCIAL_SHARING.md).
+        // Private routes (Admin + CSRF header). Bluesky/X post only on confirm; Reddit is a prefilled link.
         {
           id: 'ft-social-share',
           version: '1.0.0',
