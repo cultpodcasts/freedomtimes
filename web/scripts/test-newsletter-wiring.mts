@@ -16,6 +16,10 @@ describe('newsletter wiring', () => {
 		assert.match(config, /\.\.\.\(newsletterEnabled\s+\? \[\s+\{\s+name: 'freedomtimes-newsletter-page'/);
 	});
 
+	it('sends through the Amazon SES transport', () => {
+		assert.match(read('../src/newsletter/plugin.ts'), /transports: \[sesTransport\(\)\]/);
+	});
+
 	it('only the staging deploy build switches it on', () => {
 		const deploy = read('../../scripts/Deploy-EnvironmentCommon.ps1');
 		assert.match(deploy, /\$env:FT_NEWSLETTER = if \(\$script:DeployEnvironment -eq "staging"\) \{ "on" \} else \{ "off" \}/);

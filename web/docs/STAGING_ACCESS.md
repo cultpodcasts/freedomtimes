@@ -47,9 +47,10 @@ So on staging, anything that cannot sign in is refused, including inbox-provider
 The staging deploy sets `FT_NEWSLETTER=on`, which registers the `emdash-newsletter` plugin and the `/newsletter` page. Production builds have neither. `/newsletter` needs a Freedom Times session.
 
 - Packages are `npm pack` tarballs in `web/vendor/` until the first release. **Replace them with the published packages before this is used in production.**
-- No email transport yet: signup answers "unavailable".
+- Email goes through Amazon SES. Its region and access keys, and the From address, are entered in the admin at `/_emdash/admin/plugins-manager/emdash-newsletter/settings`. Until they are, signup answers "unavailable" and the Worker log lists what is missing. SES sending has never been tried against AWS.
+- The confirmation link needs a session like the rest of `/newsletter`: open it in a browser that is already signed in, or the token is lost in the redirect to `/`.
 - `EMDASH_SITE_URL` (staging var) is the address used in emailed links.
-- Signup also needs the `EMDASH_ENCRYPTION_KEY` Worker secret. Without it the site builds and runs, and only signup is refused.
+- Signup also needs the `EMDASH_ENCRYPTION_KEY` Worker secret (check `npx wrangler secret list --env staging` first, so an existing key is not replaced). Without it the site builds and runs, and only signup is refused.
 - The scheduled purge of unconfirmed signups does **not** run: the Worker has no `scheduled()` handler or Cron Trigger. The first signup of each hour purges one batch, so the 7-day limit is not guaranteed.
 - Staging is shared: another PR's staging deploy replaces this build. To put it back, re-run the staging job of this PR's **Deploy Worker** run.
 

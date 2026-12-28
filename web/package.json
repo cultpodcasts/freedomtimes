@@ -93,6 +93,7 @@
     "@capacitor/push-notifications": "^8.1.3",
     "@cloudflare/kumo": "2.19.0",
     "@cultpodcasts/emdash-newsletter": "file:vendor/cultpodcasts-emdash-newsletter-0.0.1.tgz",
+    "@cultpodcasts/emdash-newsletter-ses": "file:vendor/cultpodcasts-emdash-newsletter-ses-0.0.1.tgz",
     "@emdash-cms/cloudflare": "1.8.0",
     "@emdash-cms/plugin-embeds": "0.1.63",
     "@libsql/client": "^0.18.0",
