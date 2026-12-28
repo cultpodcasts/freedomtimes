@@ -98,15 +98,96 @@ export function isHomepageDraftEntry(entry: HomepageEntry): boolean {
   return homepageEntryStatus(entry) === 'draft';
 }
 
-function homepageUpdatedAtMs(entry: HomepageEntry): number {
-  const value = entry.data.updatedAt ?? entry.data.updated_at;
+/**
+ * Parse EmDash / SQLite timestamps. ISO strings (`2026-12-28T11:58:34.832Z`) and
+ * SQLite's default (`2026-12-28 11:58:34`, treated as UTC) both compare correctly.
+ */
+export function parseHomepageTimestampMs(value: unknown): number {
   if (value instanceof Date && Number.isFinite(value.getTime())) return value.getTime();
-  if (typeof value === 'string' && value.trim().length > 0) {
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
   if (typeof value === 'number' && Number.isFinite(value)) return value;
-  return 0;
+  if (typeof value !== 'string') return 0;
+  const trimmed = value.trim();
+  if (!trimmed) return 0;
+  const sqlite = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(\.\d+)?$/.exec(trimmed);
+  const parsed = Date.parse(sqlite ? `${sqlite[1]}T${sqlite[2]}${sqlite[3] ?? ''}Z` : trimmed);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function homepageEffectiveUpdatedAtMs(entry: HomepageEntry): number {
+  return parseHomepageTimestampMs(entry.data.updatedAt ?? entry.data.updated_at);
+}
+
+function laterHomepageTimestamp(a: unknown, b: unknown): Date | null {
+  const aMs = parseHomepageTimestampMs(a);
+  const bMs = parseHomepageTimestampMs(b);
+  if (aMs <= 0 && bMs <= 0) return null;
+  return new Date(Math.max(aMs, bMs));
+}
+
+function parseHomepageJsonField(value: unknown): unknown {
+  if (typeof value === 'string' && (value.startsWith('{') || value.startsWith('['))) {
+    try {
+      return normalizeLocalMediaValue(JSON.parse(value));
+    } catch {
+      return value;
+    }
+  }
+  if (value && typeof value === 'object') return normalizeLocalMediaValue(value);
+  return value;
+}
+
+const HOMEPAGE_REVISION_FIELDS = ['title', 'excerpt', 'subjects', 'featured_image'] as const;
+
+/**
+ * Overlay a draft revision onto homepage card fields. Keeps the row `status`
+ * so the Draft badge stays on. Does not copy the article body.
+ */
+export function overlayHomepageDraftRevision(
+  entry: HomepageEntry,
+  revision: Record<string, unknown> | null,
+  revisionCreatedAt: unknown,
+): HomepageEntry {
+  const data = { ...entry.data };
+  let slug = entry.slug;
+  if (revision) {
+    for (const field of HOMEPAGE_REVISION_FIELDS) {
+      if (field in revision) data[field] = parseHomepageJsonField(revision[field]);
+    }
+    const staged = revision._slug;
+    if (typeof staged === 'string' && staged.length > 0) {
+      slug = staged;
+      data.slug = staged;
+    }
+  }
+  const effective = laterHomepageTimestamp(data.updatedAt ?? data.updated_at, revisionCreatedAt);
+  if (effective) data.updatedAt = effective;
+  const status = typeof data.status === 'string' ? data.status : entry.status;
+  return status ? { id: slug || entry.id, slug, status, data } : { id: slug || entry.id, slug, data };
+}
+
+/** Map a draft light-query row, overlaying extracted revision card fields when present. */
+export function mapHomepageDraftRow(row: Record<string, unknown>): HomepageEntry {
+  const baseRow: Record<string, unknown> = {};
+  for (const col of HOMEPAGE_POST_COLUMNS) {
+    if (col in row) baseRow[col] = row[col];
+  }
+  const entry = mapHomepageRow(baseRow);
+  const revision: Record<string, unknown> = {};
+  let hasRevisionField = false; // pragma: allowlist secret
+  for (const field of HOMEPAGE_REVISION_FIELDS) {
+    const typeKey = `revision_${field}_type`;
+    const valueKey = `revision_${field}`;
+    if (row[typeKey] != null) {
+      revision[field] = row[valueKey];
+      hasRevisionField = true; // pragma: allowlist secret
+    }
+  }
+  if (row.revision_slug_type != null) {
+    revision._slug = row.revision_slug;
+    hasRevisionField = true; // pragma: allowlist secret
+  }
+  if (!hasRevisionField && row.revision_created_at == null) return entry;
+  return overlayHomepageDraftRevision(entry, hasRevisionField ? revision : null, row.revision_created_at);
 }
 
 function homepageEntryKey(entry: HomepageEntry): string {
@@ -114,7 +195,8 @@ function homepageEntryKey(entry: HomepageEntry): string {
 }
 
 /**
- * Edit-mode homepage order: unpublished drafts first (newest `updated_at`),
+ * Edit-mode homepage order: unpublished drafts first (newest effective
+ * `updated_at`, including the current revision's `created_at`),
  * then the published list in its existing order. Drafts win on slug collision.
  * Trashed rows must already have been excluded by the loader (`deleted_at IS NULL`).
  */
@@ -125,7 +207,7 @@ export function mergeHomepageDraftsAhead(
 ): HomepageEntry[] {
   const draftOnly = drafts.filter(isHomepageDraftEntry);
   draftOnly.sort((a, b) => {
-    const delta = homepageUpdatedAtMs(b) - homepageUpdatedAtMs(a);
+    const delta = homepageEffectiveUpdatedAtMs(b) - homepageEffectiveUpdatedAtMs(a);
     if (delta !== 0) return delta;
     return homepageEntryKey(b).localeCompare(homepageEntryKey(a));
   });

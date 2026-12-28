@@ -17,9 +17,10 @@
  * Edit mode / preview requests (editors seeing draft revisions of published
  * posts) keep using `getEmDashCollection` with `status: 'published'`, which
  * overlays draft revisions. Brand-new `status = 'draft'` posts are excluded by
- * that filter, so Edit mode also loads unpublished drafts (light columns,
- * `deleted_at IS NULL`) and places them ahead of the published list.
- * Preview tokens stay item-scoped: they do not list other drafts.
+ * that filter, so Edit mode also loads unpublished drafts (light columns plus
+ * json_extract of the current draft revision, `deleted_at IS NULL`) and places
+ * them ahead of the published list. Preview tokens stay item-scoped: they do
+ * not list other drafts.
  *
  * Any failure of the light query (logged, never thrown) on a healthy content
  * store falls back to `getEmDashCollection`. An unmigrated, empty or
@@ -32,11 +33,18 @@ import { sql } from 'kysely';
 import { rethrowLookupFailure } from '../content-store-guard';
 import { assertContentStoreReady } from '../content-store-guard-db';
 import {
-  HOMEPAGE_POST_COLUMNS,
-  mapHomepageRow,
-  mergeHomepageDraftsAhead,
-  type HomepageEntry,
-} from './homepage-entries-map';
+  applyHomepageDraftCacheHeaders as applyHomepageDraftCacheHeadersForMode,
+  HOMEPAGE_DRAFT_CACHE_CONTROL,
+  loadHomepageEntriesCore,
+} from './homepage-entries-core';
+import { mapHomepageRow, type HomepageEntry } from './homepage-entries-map';
+import {
+  overlayHomepageDraftCollectionEntries,
+  queryHomepageDraftRows,
+  type HomepageSqlExecutor,
+} from './homepage-entries-sql';
+
+export { HOMEPAGE_DRAFT_CACHE_CONTROL };
 
 export type { HomepageEntry };
 
@@ -46,9 +54,6 @@ export type { HomepageEntry };
  */
 export const HOMEPAGE_POST_LIMIT = 100;
 
-/** Cache-Control for a homepage that listed unpublished drafts. Matches EmDash edit/preview. */
-export const HOMEPAGE_DRAFT_CACHE_CONTROL = 'private, no-store';
-
 /** Whether EmDash Edit mode is on for this request (cookie AND authenticated editor). */
 export function homepageEditModeShowsDrafts(): boolean {
   return Boolean(getRequestContext()?.editMode);
@@ -56,9 +61,25 @@ export function homepageEditModeShowsDrafts(): boolean {
 
 /** Defense in depth: draft-bearing homepage HTML must never be stored by a shared cache. */
 export function applyHomepageDraftCacheHeaders(headers: Headers): void {
-  if (homepageEditModeShowsDrafts()) {
-    headers.set('Cache-Control', HOMEPAGE_DRAFT_CACHE_CONTROL);
+  applyHomepageDraftCacheHeadersForMode(headers, homepageEditModeShowsDrafts());
+}
+
+async function executeBoundSql(query: string, args: unknown[]): Promise<Record<string, unknown>[]> {
+  const db = await getDb();
+  if (args.length === 0) {
+    const result = await sql<Record<string, unknown>>`${sql.raw(query)}`.execute(db);
+    return result.rows;
   }
+  if (args.length === 1 && typeof args[0] === 'number') {
+    const withoutLimit = query.replace(/\sLIMIT \?\s*$/i, '');
+    const result = await sql<Record<string, unknown>>`${sql.raw(withoutLimit)} LIMIT ${args[0]}`.execute(db);
+    return result.rows;
+  }
+  throw new Error('homepage SQL executor only binds a single LIMIT argument');
+}
+
+async function homepageSql(): Promise<HomepageSqlExecutor> {
+  return { execute: executeBoundSql };
 }
 
 async function loadHomepagePublishedViaCollection(limit: number): Promise<HomepageEntry[]> {
@@ -71,31 +92,14 @@ async function loadHomepagePublishedViaCollection(limit: number): Promise<Homepa
   return collection.entries as unknown as HomepageEntry[];
 }
 
-async function loadHomepageDraftEntries(limit: number): Promise<HomepageEntry[]> {
-  try {
-    const db = await getDb();
-    const cols = sql.join(HOMEPAGE_POST_COLUMNS.map((c) => sql.ref(c)));
-    const result = await sql<Record<string, unknown>>`
-      SELECT ${cols} FROM ${sql.ref('ec_posts')}
-      WHERE deleted_at IS NULL AND status = ${'draft'}
-      ORDER BY ${sql.ref('updated_at')} DESC, ${sql.ref('id')} DESC
-      LIMIT ${limit}
-    `.execute(db);
-    return result.rows.map(mapHomepageRow);
-  } catch (error) {
-    console.warn('[ft-homepage] light draft posts query failed; falling back to getEmDashCollection', error);
-    await assertContentStoreReady({ fresh: true }); // pragma: allowlist secret
-    const collection = await getEmDashCollection('posts', {
-      status: 'draft',
-      limit,
-      orderBy: { updated_at: 'desc' },
-    });
-    if (collection.error) {
-      console.warn('[ft-homepage] draft collection load failed; homepage stays published-only', collection.error);
-      return [];
-    }
-    return collection.entries as unknown as HomepageEntry[];
-  }
+async function loadHomepageDraftCollection(limit: number): Promise<HomepageEntry[]> {
+  const collection = await getEmDashCollection('posts', {
+    status: 'draft',
+    limit,
+    orderBy: { updated_at: 'desc' },
+  });
+  if (collection.error) await rethrowLookupFailure(collection.error, assertContentStoreReady);
+  return collection.entries as unknown as HomepageEntry[];
 }
 
 /**
@@ -103,41 +107,31 @@ async function loadHomepageDraftEntries(limit: number): Promise<HomepageEntry[]>
  * `getEmDashCollection('posts', { status: 'published', limit, orderBy: { published_at: 'desc', updated_at: 'desc' } })`.
  *
  * When EmDash Edit mode is on, unpublished drafts are prepended (newest
- * `updated_at` first) so an editor can preview a new weekly in the lead slot.
+ * effective updated time first) so an editor can preview a new weekly in the lead slot.
  */
 export async function loadHomepageEntries(limit = HOMEPAGE_POST_LIMIT): Promise<HomepageEntry[]> {
-  const ctx = getRequestContext();
-  const editMode = Boolean(ctx?.editMode);
-  const needsPublishedDraftOverlays = editMode || ctx?.preview?.collection === 'posts';
-  let entries: HomepageEntry[] | null = null;
-  if (!needsPublishedDraftOverlays) {
-    try {
+  return loadHomepageEntriesCore(limit, {
+    getContext: () => getRequestContext(),
+    loadPublishedLight: async (n) => {
       const db = await getDb();
-      const cols = sql.join(HOMEPAGE_POST_COLUMNS.map((c) => sql.ref(c)));
+      const cols = sql.join(
+        ['id', 'slug', 'status', 'title', 'excerpt', 'subjects', 'featured_image', 'created_at', 'updated_at', 'published_at'].map(
+          (c) => sql.ref(c),
+        ),
+      );
       const result = await sql<Record<string, unknown>>`
         SELECT ${cols} FROM ${sql.ref('ec_posts')}
         WHERE deleted_at IS NULL AND status = ${'published'}
         ORDER BY ${sql.ref('published_at')} DESC, ${sql.ref('updated_at')} DESC, ${sql.ref('id')} DESC
-        LIMIT ${limit}
+        LIMIT ${n}
       `.execute(db);
-      entries = result.rows.map(mapHomepageRow);
-    } catch (error) {
-      console.warn('[ft-homepage] light posts query failed; falling back to getEmDashCollection', error);
-      // A missing ec_posts or a dead database is a 503, not a fallback that EmDash would turn into
-      // an empty 200 homepage (#128). A healthy store keeps the fallback.
-      await assertContentStoreReady({ fresh: true }); // pragma: allowlist secret
-    }
-  }
-  if (entries === null) {
-    entries = await loadHomepagePublishedViaCollection(limit);
-  }
-  if (editMode) {
-    const drafts = await loadHomepageDraftEntries(limit);
-    entries = mergeHomepageDraftsAhead(drafts, entries, limit);
-  }
-  // A homepage with no posts means an empty or wrong database, never a real state of this site:
-  // 503 so Google retries, not a 200 that lists nothing (#128). Edit mode may legitimately
-  // list only drafts, which is not an empty store.
-  if (entries.length === 0) await assertContentStoreReady();
-  return entries;
+      return result.rows.map(mapHomepageRow);
+    },
+    loadDraftsLight: async (n) => queryHomepageDraftRows(await homepageSql(), n),
+    loadPublishedCollection: loadHomepagePublishedViaCollection,
+    loadDraftCollection: loadHomepageDraftCollection,
+    overlayDraftCollection: async (entries) => overlayHomepageDraftCollectionEntries(await homepageSql(), entries),
+    assertReady: (options) => assertContentStoreReady(options),
+    rethrowLookupFailure: (error) => rethrowLookupFailure(error, assertContentStoreReady),
+  });
 }

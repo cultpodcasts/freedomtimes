@@ -222,9 +222,10 @@ describe('routes consult the guard before a 404 or an empty answer', () => {
 	});
 	it('homepage loader: guard on a failed light query, a failed fallback and an empty list', () => {
 		const loader = read('src/lib/content/homepage-entries.ts');
-		assert.match(loader, /catch \(error\) \{[\s\S]*?await assertContentStoreReady\(\{ fresh: true \}\);/);
+		const core = read('src/lib/content/homepage-entries-core.ts');
+		assert.match(core, /catch \(error\) \{[\s\S]*?await deps\.assertReady\(\{ fresh: true \}\);/); // pragma: allowlist secret
 		assert.match(loader, /if \(collection\.error\) await rethrowLookupFailure\(collection\.error, assertContentStoreReady\);/);
-		assert.match(loader, /if \(entries\.length === 0\) await assertContentStoreReady\(\);/);
+		assert.match(core, /if \(entries\.length === 0\) await deps\.assertReady\(\);/);
 	});
 	it('sitemaps: the site sitemap and the public EmDash sitemaps check the store before generating', () => {
 		assert.match(read('src/lib/site-sitemap-db.ts'), /generateSiteSitemapXml[\s\S]*?\{\s*\/\/[^\n]*\n\s*await assertContentStoreReady\(\);/);

@@ -274,20 +274,23 @@ describe('homepage loader: public SQL stays published-only; drafts only in Edit 
 			homepageEntries,
 			/ORDER BY \$\{sql\.ref\('published_at'\)\} DESC, \$\{sql\.ref\('updated_at'\)\} DESC, \$\{sql\.ref\('id'\)\} DESC/,
 		);
-		assert.match(homepageEntries, /if \(!needsPublishedDraftOverlays\)/);
+		const core = readFileSync(fileURLToPath(new URL('../src/lib/content/homepage-entries-core.ts', import.meta.url)), 'utf8');
+		assert.match(core, /if \(!needsPublishedDraftOverlays\)/);
 	});
 
 	it('unpublished drafts load only when ctx.editMode is on, never for preview-only or public', () => {
-		assert.match(homepageEntries, /const editMode = Boolean\(ctx\?\.editMode\)/);
-		assert.match(homepageEntries, /if \(editMode\) \{\s*const drafts = await loadHomepageDraftEntries\(limit\);/s);
-		assert.match(homepageEntries, /WHERE deleted_at IS NULL AND status = \$\{'draft'\}/);
-		assert.match(homepageEntries, /ORDER BY \$\{sql\.ref\('updated_at'\)\} DESC, \$\{sql\.ref\('id'\)\} DESC/);
+		const core = readFileSync(fileURLToPath(new URL('../src/lib/content/homepage-entries-core.ts', import.meta.url)), 'utf8');
+		const draftSql = readFileSync(fileURLToPath(new URL('../src/lib/content/homepage-entries-sql.ts', import.meta.url)), 'utf8');
+		assert.match(core, /const editMode = Boolean\(ctx\?\.editMode\)/);
+		assert.match(core, /if \(editMode\) \{/);
+		assert.match(draftSql, /WHERE p\.deleted_at IS NULL AND p\.status = 'draft'/);
+		assert.match(draftSql, /json_extract\(r\.data, '\$\.title'\)/);
+		assert.doesNotMatch(draftSql, /json_extract\(r\.data, '\$\.content'\)/);
 		assert.match(
-			homepageEntries,
+			core,
 			/const needsPublishedDraftOverlays = editMode \|\| ctx\?\.preview\?\.collection === 'posts'/,
 		);
-		assert.match(homepageEntries, /if \(editMode\) \{\n    const drafts = await loadHomepageDraftEntries\(limit\);/);
-		assert.doesNotMatch(homepageEntries, /if \(needsPublishedDraftOverlays\) \{\n    const drafts/);
+		assert.doesNotMatch(core, /if \(needsPublishedDraftOverlays\) \{\n    let drafts/);
 	});
 
 	it('draft collection fallback still asks for status draft, not published', () => {
@@ -296,8 +299,9 @@ describe('homepage loader: public SQL stays published-only; drafts only in Edit 
 	});
 
 	it('homepage pages mark Edit-mode responses private, no-store', () => {
-		assert.match(homepageEntries, /HOMEPAGE_DRAFT_CACHE_CONTROL = 'private, no-store'/);
-		assert.match(homepageEntries, /headers\.set\('Cache-Control', HOMEPAGE_DRAFT_CACHE_CONTROL\)/);
+		const core = readFileSync(fileURLToPath(new URL('../src/lib/content/homepage-entries-core.ts', import.meta.url)), 'utf8');
+		assert.match(core, /HOMEPAGE_DRAFT_CACHE_CONTROL = 'private, no-store'/);
+		assert.match(core, /headers\.set\('Cache-Control', HOMEPAGE_DRAFT_CACHE_CONTROL\)/);
 		for (const page of ['index.astro', 'homepage.astro', '[slug].astro']) {
 			const src = readFileSync(fileURLToPath(new URL(`../src/pages/${page}`, import.meta.url)), 'utf8');
 			assert.match(src, /applyHomepageDraftCacheHeaders\(Astro\.response\.headers\)/);
