@@ -9,10 +9,11 @@
 //     Acceptable to merge on head <full 40-char head sha>
 // ON ITS OWN LINE (only a heading / list / emphasis prefix and a trailing full stop allowed, so
 // "NOT acceptable to merge on head <sha>" is no verdict), together with substantive review text
-// (at least MIN_REVIEW_CHARS characters and MIN_REVIEW_WORDS distinct words of other rendered
+// (at least MIN_REVIEW_CHARS letters and digits and MIN_REVIEW_WORDS distinct words of other rendered
 // text; entities decoded, URLs ignored). "Rendered" means HTML comments (an unclosed `<!--`
-// hides the rest), link-reference definitions, quoted (`>`) lines, fenced / indented code
-// blocks, inline code spans and image syntax are removed, and links reduced to their text.
+// hides the rest), link-reference and footnote definitions, quoted (`>`) lines and their lazy
+// continuations, fenced / indented code blocks, inline code spans and image syntax are removed,
+// and links reduced to their text. A verdict line is indented at most three spaces.
 // Fail closed: a body with raw HTML beyond a small allow-list (no attributes but href / open;
 // so no hidden, aria-hidden, style, <style>, <textarea>, <template>, unclosed tags) has no
 // verdict at all and the status says so.
@@ -26,6 +27,9 @@
 //   - a trusted CHANGES_REQUESTED review for the head SHA,
 //   - the marker `<!-- review-gate: changes-requested sha=<sha> -->` (hidden is fine here),
 //   - visible text "Changes requested on head <sha>".
+// Withdrawals and "Claude review started" are therefore read from a second, LENIENT rendering
+// (cultpodcasts/freedomtimes#251): emphasis, backticked words or SHAs, `[P1]:` prefixes, lazy
+// quote continuations and an unclosed `<!--` mid-paragraph do not hide them.
 //
 // Carry path (#1555): merge-from-base-only tip above an acceptable anchor + label. The anchor's
 // acceptable verdict must itself be a visible one (same rule as above).
@@ -82,71 +86,293 @@ const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const MARKER_RE = /<!--\s*review-gate:\s*(acceptable|changes-requested)\s+sha=([0-9a-fA-F]{40})\s*-->/gi;
 // The verdict must be its OWN line: only a markdown heading / list / emphasis prefix before it and
 // emphasis / a full stop after it. "This is NOT acceptable to merge on head <sha>" is not a verdict.
-const ACCEPT_RE = /^[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d{1,3}[.)][ \t]+)?[*_]{0,3}[ \t]*Acceptable to merge on head[ \t]+([0-9a-f]{40})[*_]{0,3}[ \t]*[.!]?[ \t]*$/gim;
+const LINE_PREFIX = '^ {0,3}(?:(?:#{1,6}[ \\t]+|[-*+][ \\t]{1,4}|\\d{1,3}[.)][ \\t]{1,4}))?(?:[*_]{1,3}[ \\t]*)?';
+const gateLine = (phrase) => new RegExp(`${LINE_PREFIX}${phrase}[ \\t]+([0-9a-f]{40})[*_]{0,3}[ \\t]*[.!]?[ \\t]*$`, 'gim');
+const ACCEPT_RE = gateLine('Acceptable to merge on head');
 // Loose form, used only to report / withdraw on a body that is not safely renderable.
 const LOOSE_ACCEPT_RE = /\bAcceptable to merge on head\s+([0-9a-f]{40})(?![0-9a-f])/gi;
-const CHANGES_RE = /\bChanges requested on head\s+([0-9a-f]{40})(?![0-9a-f])/gi;
+const CHANGES_RE = /\bChanges\s+requested\s+on\s+head\s+([0-9a-f]{40})(?![0-9a-f])/gi;
 // Same shape as ACCEPT_RE: its own line.
-const NO_FINDINGS_RE = /^[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d{1,3}[.)][ \t]+)?[*_]{0,3}[ \t]*No findings on head[ \t]+([0-9a-f]{40})[*_]{0,3}[ \t]*[.!]?[ \t]*$/gim;
+const NO_FINDINGS_RE = gateLine('No findings on head');
 // Claude taking part in a review (#2158). Own line, same prefix rules as NO_FINDINGS_RE.
-const claudeLine = (phase) => new RegExp('^[ \\t]*(?:#{1,6}[ \\t]+|[-*+][ \\t]+|\\d{1,3}[.)][ \\t]+)?[*_]{0,3}[ \\t]*Claude review '
-  + phase + ' on head[ \\t]+([0-9a-f]{40})[*_]{0,3}[ \\t]*[.!]?[ \\t]*$', 'gim');
-const CLAUDE_STARTED_RE = claudeLine('started');
-const CLAUDE_COMPLETE_RE = claudeLine('complete');
-// Used only on a body that is not safely renderable: a start still holds the PR (fails safe).
+const CLAUDE_STARTED_RE = gateLine('Claude review started on head');
+const CLAUDE_COMPLETE_RE = gateLine('Claude review complete on head');
+// Loose form of a start: it only ever holds the PR, so it fails safe.
 const LOOSE_CLAUDE_STARTED_RE = /\bClaude review started on head\s+[0-9a-f]{40}(?![0-9a-f])/i;
 const THREADS_PER_PAGE = 100;
 const MAX_THREAD_PAGES = 10;
-// Characters of rendered review text (verdict phrase, whitespace and markdown punctuation
-// excluded) a verdict body needs before it counts as a review rather than a stamp.
+// Letters and digits of rendered review text (verdict phrase excluded) a verdict body needs before it counts as a review rather than a stamp.
 const MIN_REVIEW_CHARS = 200;
 // ...and at least this many DISTINCT words of 3+ letters, so repeated filler does not count.
 const MIN_REVIEW_WORDS = 25;
 const MAX_DESCRIPTION = 140;
 
-// Drop quoted lines (`> ...`), fenced code blocks (``` or ~~~), 4-space/tab indented code
-// blocks (start of text or after a blank line), and inline code spans, so a reply that
-// quotes or shows an old marker does not count as a new verdict.
-function stripIndentedCodeBlocks(body) {
-  const kept = [];
-  let inBlock = false;
-  let prevBlank = true;
-  for (const line of body.split(/\r?\n/)) {
-    const isBlank = line.trim() === '';
-    const isIndented = /^(?: {4}|\t)/.test(line);
-    if (inBlock) {
-      if (isBlank || isIndented) continue;
-      inBlock = false;
-    } else if (!isBlank && isIndented && prevBlank) {
-      inBlock = true;
+// Block structure, roughly as GitHub (CommonMark + GFM) reads it. There is no Markdown library
+// here (the workflow runs these files with no install), so this covers the constructs that decide
+// whether a gate line is visible. Two readings share it: the STRICT one (verdicts that can turn
+// the gate green) drops whatever might be hidden; the LENIENT one (withdrawals, review starts)
+// keeps whatever might be visible.
+const LIST_ITEM_RE = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)/;
+const QUOTE_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*>/;
+// A backtick fence's info string cannot contain a backtick: ```x``` is inline code.
+const FENCE_OPEN_RE = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?=[^`]*$)|~{3,})/;
+// A closing fence has no info string: ```js does not close.
+const FENCE_CLOSE_RE = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/;
+const HEADING_RE = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const BREAK_RE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|=+[ \t]*)$/;
+// HTML blocks run to the next blank line; no Markdown block starts inside one.
+const HTML_BLOCK_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*<\/?(?:address|article|aside|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>]|$)/i;
+// ...as does any other complete tag alone on its line, unless it would interrupt a paragraph.
+const HTML_LONE_TAG_RE = /^ {0,3}<\/?[a-z][a-z0-9-]*(?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>[ \t]*$/i;
+const LINK_DEFINITION_RE = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/;
+const FOOTNOTE_DEFINITION_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[\^[^\]\n]+\]:/;
+// A definition that is not finished on its line: a title left open, or nothing after the colon.
+const OPEN_DEFINITION_RE = /^ {0,3}\[[^\]\n]+\]:(?:[ \t]*$|[ \t]*\S+[ \t]+["'(])/;
+
+const indentOf = (line) => line.match(/^[ \t]*/)[0].replace(/\t/g, '    ').length;
+
+// Splits a body into the chunks a code span or inline comment cannot cross, leaving out quoted
+// lines, code blocks and definitions. Each is { text, literal }; literal: raw HTML, where
+// backticks and backslashes mean nothing. keepComments: HTML comment blocks are kept verbatim.
+function blockChunks(body, { strict, keepComments = false }) {
+  const chunks = [];
+  let current = [];
+  let html = false;
+  const flush = () => {
+    if (current.length) chunks.push({ text: current.join('\n'), literal: html });
+    current = [];
+  };
+  let fence = null; // { marker, base }
+  let comment = false;
+  let listColumn = 0; // content column of the open list item, 0 outside a list
+  let paragraph = false; // the previous kept line can be continued by the next one
+  let codeBlock = false;
+  let quoteParagraph = false; // a quoted paragraph that an unmarked line would lazily continue
+  let definition = false;
+  let title = false; // strict: inside a definition's title, up to the next blank line
+  for (const line of String(body).split(/\r?\n/)) {
+    const blank = line.trim() === '';
+    const indent = indentOf(line);
+    if (comment) {
+      const end = line.indexOf('-->');
+      if (keepComments) current.push(line);
+      if (end === -1) continue;
+      comment = false;
+      flush();
+      if (!keepComments) chunks.push({ text: line.slice(end + 3), literal: true });
       continue;
     }
-    kept.push(line);
-    prevBlank = isBlank;
-  }
-  return kept.join('\n');
-}
-
-function stripInlineCodeSpans(body) {
-  // CommonMark-style: a run of backticks closed by a run of the same length (so
-  // `` `inner` `` is one span). Unclosed ticks are left alone.
-  return body.replace(/(`+)(?:(?!\1)[\s\S])*?\1/g, '');
-}
-
-function stripQuotedAndFenced(body) {
-  const kept = [];
-  let fence = null;
-  for (const line of body.split(/\r?\n/)) {
-    const f = line.match(/^\s{0,3}(`{3,}|~{3,})/);
     if (fence) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      // A fence inside a list item also ends with the item.
+      if (blank || indent >= fence.base) {
+        const close = line.match(FENCE_CLOSE_RE);
+        if (close && close[2][0] === fence.marker[0] && close[2].length >= fence.marker.length
+          && indent <= fence.base + 3) fence = null;
+        continue;
+      }
+      fence = null;
+    }
+    if (blank) {
+      flush();
+      html = false;
+      paragraph = false;
+      quoteParagraph = false;
+      definition = false;
+      title = false;
       continue;
     }
-    if (f) { fence = f[1]; continue; }
-    if (/^\s{0,3}>/.test(line)) continue;
-    kept.push(line);
+    if (title) continue;
+    if (codeBlock) {
+      if (indent >= listColumn + 4) continue;
+      codeBlock = false;
+    }
+    const item = line.match(LIST_ITEM_RE);
+    if (!item && !paragraph && indent < listColumn) listColumn = 0;
+    if (!html && !paragraph && !quoteParagraph && indent >= listColumn + 4) {
+      codeBlock = true;
+      flush();
+      continue;
+    }
+    // Inside an HTML block `>` is literal text; only the strict reading drops it there.
+    if (QUOTE_RE.test(line) && (strict || !html)) {
+      flush();
+      const content = line.replace(/^(?:[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*>)+[ \t]?/, '');
+      quoteParagraph = content.trim() !== '' && !HEADING_RE.test(content) && !FENCE_OPEN_RE.test(content);
+      paragraph = false;
+      html = false;
+      continue;
+    }
+    // Only a bullet or "1." interrupts a paragraph; any number continues an open list.
+    const startsItem = Boolean(item) && indent <= listColumn + 3
+      && (!paragraph || listColumn > 0 || !/\d/.test(item[2]) || /^1[.)]$/.test(item[2]));
+    const heading = HEADING_RE.test(line);
+    // A `===` line only underlines a heading: elsewhere, a lazy continuation included, it is text.
+    const rule = BREAK_RE.test(line) && (paragraph || !/^ {0,3}=/.test(line));
+    const opening = html ? null : line.match(FENCE_OPEN_RE);
+    const fenceOpens = Boolean(opening) && indentOf(opening[1]) <= listColumn + 3;
+    const htmlOpens = indent <= listColumn + 3
+      && (HTML_BLOCK_RE.test(line) || (!paragraph && HTML_LONE_TAG_RE.test(line)));
+    const interrupts = startsItem || heading || rule || fenceOpens || htmlOpens;
+    if (quoteParagraph) {
+      // A lazy continuation is part of the quote. The lenient reading keeps it.
+      if (strict && !interrupts) continue;
+      quoteParagraph = false;
+    }
+    if (startsItem) {
+      flush();
+      listColumn = item[0].replace(/\t/g, '    ').length;
+    } else if ((heading || rule || fenceOpens) && indent < listColumn) {
+      listColumn = 0;
+    }
+    if (fenceOpens) {
+      flush();
+      const column = opening[1].length;
+      const inList = /\S/.test(opening[1]) || (listColumn > 0 && column >= listColumn);
+      fence = { marker: opening[2], base: inList ? (/\S/.test(opening[1]) ? column : listColumn) : 0 };
+      paragraph = false;
+      continue;
+    }
+    if (htmlOpens && !html) {
+      flush();
+      html = true;
+    }
+    if (/^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*<!--/.test(line)) {
+      // A comment at the start of a line is an HTML block too.
+      flush();
+      paragraph = false;
+      if (line.indexOf('-->', line.indexOf('<!--') + 2) === -1) {
+        if (keepComments) current.push(line);
+        comment = true;
+      } else {
+        chunks.push({ text: line, literal: true });
+      }
+      continue;
+    }
+    if (FOOTNOTE_DEFINITION_RE.test(line) && strict) {
+      // An unreferenced footnote is not rendered at all, and where it ends is hard to tell
+      // (lazy lines, indented paragraphs), so nothing from here on counts.
+      break;
+    }
+    if (!paragraph && LINK_DEFINITION_RE.test(line)) {
+      definition = true;
+      continue;
+    }
+    if (strict && !paragraph && OPEN_DEFINITION_RE.test(line)) {
+      title = true;
+      continue;
+    }
+    if (definition) {
+      // A title, or footnote text, can carry on over the following lines.
+      if (strict && /^[ \t]*["'(]/.test(line)) {
+        title = true;
+        continue;
+      }
+      if (strict && indent >= 4) continue;
+      definition = false;
+    }
+    if (heading || rule) {
+      flush();
+      current.push(line);
+      flush();
+      paragraph = false;
+      continue;
+    }
+    current.push(line);
+    paragraph = true;
   }
-  return stripInlineCodeSpans(stripIndentedCodeBlocks(kept.join('\n')));
+  flush();
+  return chunks;
+}
+
+const COMMENT_RE = /<!--(?:>|->|[\s\S]*?-->)/y;
+
+// Inline code spans and HTML comments, left to right: whichever starts first wins, as on GitHub.
+// code(content) returns what to keep of a code span. unclosedHides: an unclosed `<!--` hides the
+// rest of the body (else it is literal text).
+function scanInline(chunks, { code, keepComments = false, unclosedHides = false }) {
+  const out = [];
+  for (const { text: chunk, literal } of chunks) {
+    let text = '';
+    let i = 0;
+    while (i < chunk.length) {
+      const ch = chunk[i];
+      if (!literal && ch === '\\' && /[!-\/:-@[-`{-~]/.test(chunk[i + 1] || '')) {
+        text += chunk.slice(i, i + 2);
+        i += 2;
+      } else if (!literal && ch === '`') {
+        let n = 1;
+        while (chunk[i + n] === '`') n++;
+        // Closed only by a run of exactly the same length, within the same chunk.
+        const runs = /`+/g;
+        runs.lastIndex = i + n;
+        let close = runs.exec(chunk);
+        while (close && close[0].length !== n) close = runs.exec(chunk);
+        if (close) {
+          text += code(chunk.slice(i + n, close.index));
+          i = close.index + n;
+        } else {
+          text += chunk.slice(i, i + n);
+          i += n;
+        }
+      } else if (ch === '<') {
+        COMMENT_RE.lastIndex = i;
+        const comment = COMMENT_RE.exec(chunk);
+        if (comment) {
+          if (keepComments) text += comment[0];
+          i = COMMENT_RE.lastIndex;
+        } else if (chunk.startsWith('<!--', i) && unclosedHides) {
+          out.push(text);
+          return out.join('\n\n');
+        } else {
+          AUTOLINK_RE.lastIndex = i;
+          TAG_RE.lastIndex = i;
+          const tag = AUTOLINK_RE.exec(chunk) || TAG_RE.exec(chunk);
+          text += tag ? tag[0] : ch;
+          i += tag ? tag[0].length : 1;
+        }
+      } else {
+        text += ch;
+        i++;
+      }
+    }
+    out.push(text);
+  }
+  return out.join('\n\n');
+}
+
+// Stands for removed code or an image, so that what is left of its line is not a gate line alone.
+const PLACEHOLDER = '\uFFFC';
+const dropCode = () => PLACEHOLDER;
+
+// Drop quoted lines, code blocks and inline code spans (keeping HTML comments, for the markers),
+// so a reply that quotes or shows an old marker does not count as a new verdict.
+function stripQuotedAndFenced(body) {
+  return scanInline(blockChunks(body, { strict: false, keepComments: true }), { code: dropCode, keepComments: true });
+}
+
+const reduceLinks = (text) => text
+  .replace(/!\[[^\]]*\]\([^)]*\)/g, PLACEHOLDER)
+  .replace(/!\[[^\]]*\]\[[^\]]*\]/g, PLACEHOLDER)
+  .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1');
+
+// Emphasis, strike-through and backslashes do not change what a reader reads.
+const plain = (text) => decodeEntities(text).replace(/[*_~\\]/g, '');
+
+// The lenient reading, for lines that can only turn the gate red. A code span is unwrapped
+// (a backticked SHA or word is still read), unless it quotes a whole gate phrase on one line;
+// one with a line break or `|` in it may be two table cells, so it is unwrapped too.
+function withdrawalText(body) {
+  if (typeof body !== 'string' || body.length === 0) return '';
+  const code = (content) => {
+    const inner = plain(content);
+    const quotes = !/[\n|]/.test(content) && (inner.match(CHANGES_RE) || LOOSE_CLAUDE_STARTED_RE.test(inner));
+    return quotes ? PLACEHOLDER : content;
+  };
+  const text = scanInline(blockChunks(body, { strict: false }), { code });
+  // Read both as written and with tags and links reduced, so that a reduction which takes too
+  // much cannot lose a line.
+  return `${plain(text)}\n\n${plain(reduceLinks(text.replace(/<\/?[a-z][^<>]*>/gi, '')))}`;
 }
 
 // Raw HTML that renders no hidden text: no attributes (except href on <a>, open on <details>).
@@ -186,23 +412,21 @@ function stripSafeHtml(text) {
   return out;
 }
 
-// What a reader of the PR page actually sees (approximately): no HTML comments (an unclosed
+// A link or image simple enough for reduceLinks: no nested brackets, a destination without
+// spaces (one level of parentheses) and a title on one line without quotes or parentheses.
+const SIMPLE_LINK_RE = /\[[^[\]]*\]\((?:[^()\s"'<>]|\([^()\s]*\))*(?:[ \t]+(?:"[^"()\n]*"|'[^'()\n]*'))?[ \t]*\)/g;
+
+// The strict reading: what a reader of the PR page certainly sees. No HTML comments (an unclosed
 // `<!--` hides the rest of the body), no raw HTML beyond SAFE_TAGS (else unsafe: no text at
 // all), no link reference definitions, image syntax removed and links reduced to their text,
-// and none of the quoted / code forms above. Returns { text, unsafe }.
+// and none of the quoted / code forms above. Any other `](` may hide text in a title, so such a
+// body has no verdict either. Returns { text, unsafe, html } (html: unsafe because of raw HTML).
 function renderParts(body) {
   if (typeof body !== 'string' || body.length === 0) return { text: '', unsafe: false };
-  const base = stripQuotedAndFenced(body
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-    .replace(/^\s{0,3}\[[^\]\n]+\]:.*$/gm, ''));
-  const safe = stripSafeHtml(base);
-  if (safe === null) return { text: '', unsafe: true };
-  const text = safe
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/!\[[^\]]*\]\[[^\]]*\]/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1');
-  return { text, unsafe: false };
+  const safe = stripSafeHtml(scanInline(blockChunks(body, { strict: true }), { code: dropCode, unclosedHides: true }));
+  if (safe === null) return { text: '', unsafe: true, html: true };
+  if (safe.replace(SIMPLE_LINK_RE, '').includes('](')) return { text: '', unsafe: true, html: false };
+  return { text: reduceLinks(safe), unsafe: false };
 }
 
 const renderedText = (body) => renderParts(body).text;
@@ -267,18 +491,22 @@ function analyze(entries) {
       if (m.verdict === 'changes-requested') note(m.sha, 'changes-requested');
       else hiddenOnly.add(m.sha);
     }
-    const { text: rendered, unsafe: unrenderable } = renderParts(body);
+    const { text: rendered, unsafe: unrenderable, html } = renderParts(body);
+    // Withdrawals and review starts are read leniently (fail safe).
+    const lenient = withdrawalText(body);
+    for (const m of lenient.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
+    if (lenient.match(CLAUDE_STARTED_RE)) claude.startedAt = order;
     if (unrenderable) {
-      // Hidden or unsupported HTML: never a verdict; a withdrawal is honoured (fails safe).
-      const loose = body.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+      // Never a verdict. With raw HTML the structure is unknown: a withdrawal counts even quoted.
+      const loose = plain(body.replace(/<!--(?:>|->|[\s\S]*?(?:-->|$))/g, ''));
       for (const m of loose.matchAll(LOOSE_ACCEPT_RE)) unsafe.add(m[1].toLowerCase());
-      for (const m of loose.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
-      if (LOOSE_CLAUDE_STARTED_RE.test(loose)) claude.startedAt = order;
+      if (html) {
+        for (const m of loose.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
+        if (LOOSE_CLAUDE_STARTED_RE.test(loose)) claude.startedAt = order;
+      }
     }
     // A body with both lines is a finished round: the completion is read at the same position.
-    if (rendered.match(CLAUDE_STARTED_RE)) claude.startedAt = order;
     if (rendered.match(CLAUDE_COMPLETE_RE)) claude.completedAt = order;
-    for (const m of rendered.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
     const substantive = substantiveLength(rendered) >= MIN_REVIEW_CHARS;
     for (const m of rendered.matchAll(ACCEPT_RE)) {
       if (substantive) note(m[1].toLowerCase(), 'acceptable');
@@ -448,13 +676,13 @@ function evaluateVerdict({ labels, headSha, entries, pushed, carry }) {
   if (v.unsafe) {
     return {
       state: 'failure',
-      description: truncate(`Review for ${short} uses hidden or unsupported HTML; post plain markdown with the verdict on its own line`),
+      description: truncate(`Review for ${short} uses hidden or unsupported HTML or links; post plain markdown with the verdict on its own line`),
     };
   }
   if (v.thin) {
     return {
       state: 'failure',
-      description: truncate(`Acceptable comment for ${short} has no review text (need ${MIN_REVIEW_CHARS}+ chars): say what was reviewed`),
+      description: truncate(`Acceptable comment for ${short} has no review text (need ${MIN_REVIEW_CHARS}+ letters/digits): say what was reviewed`),
     };
   }
   if (v.hiddenOnly) {
@@ -557,7 +785,7 @@ async function run({ github, context, core, walk, pullNumber, pushed: pushedOver
     return null;
   }
   const headSha = pr.head.sha;
-  const pushed = typeof pushedOverride === 'boolean'
+  const newPush = typeof pushedOverride === 'boolean'
     ? pushedOverride
     : (context.eventName === 'pull_request_target' && context.payload.action === 'synchronize');
   let labels = (pr.labels || []).map((l) => l.name);
@@ -603,8 +831,11 @@ async function run({ github, context, core, walk, pullNumber, pushed: pushedOver
   }
   const entries = [...commentEntries(comments), ...reviewEntries(reviews)];
 
+  // A verdict names one SHA, so a head that has its own is not unreviewed: a re-run or late run of
+  // a synchronize event must not discard it.
   // Review path: a visible acceptable verdict posted as a PR review auto-adds the label.
   const head = headVerdict({ entries, headSha });
+  const pushed = newPush && head.verdict === null;
   if (!pushed && head.verdict === 'acceptable' && head.fromReview && !labels.includes(LABEL)) {
     try {
       await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: [LABEL] });
@@ -683,11 +914,12 @@ async function sweep({ github, context, core, walk }) {
     } catch (err) {
       broken.push(`#${number}: ${err.message || err}`);
       // Do not leave an earlier green status standing for a PR whose state is unknown.
+      // Posted once: GitHub allows 1000 statuses per commit and context.
+      const result = { state: 'failure', description: 'Scheduled re-check could not evaluate this PR; see the Review gate runs' };
       try {
-        await github.rest.repos.createCommitStatus({
-          owner, repo, sha: head.sha, state: 'failure', context: STATUS_CONTEXT,
-          description: 'Scheduled re-check could not evaluate this PR; see the Review gate runs',
-        });
+        if (!(await statusIs({ github, owner, repo, sha: head.sha, result }))) {
+          await github.rest.repos.createCommitStatus({ owner, repo, sha: head.sha, context: STATUS_CONTEXT, ...result });
+        }
       } catch (statusError) {
         core.info(`#${number}: could not publish a failure status: ${statusError.message || statusError}`);
       }
