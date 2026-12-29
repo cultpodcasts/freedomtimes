@@ -1,0 +1,24 @@
+{
+  "name": "alerts-worker",
+  "private": true,
+  "type": "module",
+  "version": "0.0.1",
+  "engines": {
+    "node": ">=22.23.5"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"tests/*.test.ts\""
+  },
+  "dependencies": {
+    "domhandler": "^5.0.3",
+    "htmlparser2": "^10.0.0",
+    "postal-mime": "^2.4.3"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "@types/node": "^22.0.0",
+    "typescript": "^6.0.3",
+    "wrangler": "^4.173.1"
+  }
+}
