@@ -177,9 +177,9 @@ resource "aws_sns_topic_subscription" "site" {
   endpoint_auto_confirms          = true
   confirmation_timeout_in_minutes = 5
 
-  # The default is 3 retries 20 seconds apart, after which the report is discarded. These 8 spread over
-  # most of an hour, the most SNS allows, to ride out a deploy or an outage. SNS does not retry a 4xx
-  # answer other than 429.
+  # The default is 3 retries 20 seconds apart, after which the report is discarded. These 8 take about
+  # 40 minutes (SNS allows up to an hour), to ride out a deploy or a short outage. SNS does not retry a
+  # 4xx answer other than 429.
   delivery_policy = jsonencode({
     healthyRetryPolicy = {
       numRetries         = 8
@@ -194,7 +194,8 @@ resource "aws_sns_topic_subscription" "site" {
 }
 
 # SES's own suppression list, so an address stays protected if a report is lost. This is a setting of
-# the whole AWS account in this region, not of the staging identity alone.
+# the whole AWS account in this region, not of the staging identity alone: production would share it if
+# it used the same account and region. Destroy leaves it on. See README.md.
 resource "aws_sesv2_account_suppression_attributes" "main" {
   suppressed_reasons = ["BOUNCE", "COMPLAINT"]
 }

@@ -7,7 +7,7 @@ It creates:
 - the SES domain identity `staging.freedomtimes.news` with Easy DKIM and a custom MAIL FROM (`mail.staging.freedomtimes.news`)
 - the DNS records in Cloudflare, at names under `staging.` only (the site's own record is not touched): DKIM, MAIL FROM MX and SPF, and DMARC (`p=reject`)
 - a configuration set (TLS required, bounce and complaint suppression) and an SNS topic for bounces and complaints, signed with SHA-256
-- SES's account-level suppression list for bounces and complaints. This one applies to the whole AWS account in the region
+- SES's account-level suppression list for bounces and complaints. This one applies to the whole AWS account in the region. If production's SES uses the same account and `eu-west-2`, it shares the list, so an address that bounces or complains in a staging test is not sent to by production either. This directory owns the setting: a production root should not also declare `aws_sesv2_account_suppression_attributes`, or the last apply wins
 - once `subscribe_site` is on, an HTTPS subscription that sends those reports to the staging site
 - an SES identity for each test recipient
 - an IAM user for the Worker, with a policy that only sends as `news@staging.freedomtimes.news`. **No access key**: you create that by hand, so it is never in Terraform state.
@@ -73,4 +73,4 @@ Then set `subscribe_site = true` in `terraform.tfvars`, plan and apply. Apply fa
 
 ## Removing it
 
-Delete the access key you created, then `./run.ps1 destroy`.
+Delete the access key you created, then `./run.ps1 destroy`. Destroy leaves the account-level suppression list on, with its addresses: the AWS provider does nothing when that resource is deleted.
