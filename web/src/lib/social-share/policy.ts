@@ -236,4 +236,6 @@ export interface SharedPost {
 	id: string;
 	/** Public web URL of the new post. */
 	url: string;
+	/** The post went out, but not as previewed (e.g. without its card image). Shown to the admin. */
+	warning?: string;
 }

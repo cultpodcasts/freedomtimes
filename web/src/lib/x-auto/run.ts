@@ -169,6 +169,7 @@ async function postNetwork<TConfig, TDraft extends ShareDraftBase>(
 			postedAt: deps.now().toISOString(),
 			remoteId: shared.id,
 			remoteUrl: shared.url,
+			...(shared.warning ? { warning: shared.warning } : {}),
 		};
 		const saved = await deps.kv.compareAndSet(key, claim.revision, posted);
 		if (!saved.applied) await deps.kv.set(key, posted);
