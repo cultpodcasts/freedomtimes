@@ -9,6 +9,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 
+import { hashtagFromName } from '../src/lib/social-share/hashtags.ts';
 import { resolveSocialImageSrcWith } from '../src/lib/content/socialImage.ts';
 import { isCacheablePath } from '../src/lib/page-cache-policy.ts';
 import { SOCIAL_SHARE_ALLOWED_HOSTS, SOCIAL_SHARE_CAPABILITIES } from '../src/lib/social-share/manifest.ts';
@@ -1269,5 +1270,13 @@ describe('staging test accounts and dry run (#178)', () => {
 		const released = await act(deps, 'bluesky_release', undefined, STAGING_URL);
 		assert.equal(released.toast?.message, 'Lock released. Check the preview before posting again.');
 		assert.equal(kv.data.size, 0);
+	});
+});
+
+describe('hashtag letters that do not decompose', () => {
+	it('transliterates them instead of splitting the name', () => {
+		assert.equal(hashtagFromName('Alliance des Cœurs Unis'), '#AllianceDesCoeursUnis');
+		assert.equal(hashtagFromName('Süleymancılar'), '#Suleymancilar');
+		assert.equal(hashtagFromName('Łaska Ærø Straße Đorđe'), '#LaskaAeroStrasseDorde');
 	});
 });
