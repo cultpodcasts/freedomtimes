@@ -1316,3 +1316,49 @@ test('PR281: a code span in a table or HTML block does not hide a withdrawal', (
     'html block': `<div>\n\`${WITHDRAW}\`\n</div>`,
   });
 });
+
+// ---- Leftovers from PR 281 (#282) ----
+test('#282: an escaped quote or parenthesis cannot put the verdict in a tooltip', () => {
+  neverAccepts({
+    'escaped double quote': `${REVIEW_TEXT}\n\n[ok](u "\\")\n${PHRASE}\n")`,
+    'escaped single quote': `${REVIEW_TEXT}\n\n[ok](u '\\')\n${PHRASE}\n')`,
+    'escaped paren in destination': `${REVIEW_TEXT}\n\n[ok](u\\) "\n${PHRASE}\n")`,
+  });
+});
+
+test('#282: a definition in a list item or with a two-line label hides its title', () => {
+  neverAccepts({
+    'in a list item': `${REVIEW_TEXT}\n\n- [x]: https://x.test "\n${PHRASE}\n"`,
+    'item after a paragraph': `${REVIEW_TEXT}\n- [x]: https://x.test "\n${PHRASE}\n"`,
+    'title on the next line': `${REVIEW_TEXT}\n\n1. [x]: https://x.test\n"\n${PHRASE}\n"`,
+    'deeper in a list': `${REVIEW_TEXT}\n\n- item\n\n    [x]: https://x.test "\n${PHRASE}\n"`,
+    'two-line label': `${REVIEW_TEXT}\n\n[a\nb]: https://x.test "\n${PHRASE}\n"`,
+    'two-line label in a list item': `${REVIEW_TEXT}\n\n- [a\n  b]: https://x.test "\n${PHRASE}\n"`,
+    'escaped bracket in label': `${REVIEW_TEXT}\n\n[a\\]]: https://x.test "\n${PHRASE}\n"`,
+  });
+  accepts({
+    'finding label in a list item': `- [P1]: the walk stops early\n\n${visible()}`,
+    'wrapped link': `[the\nrun](https://x.test/1) passed.\n\n${visible()}`,
+  });
+});
+
+test('#282: a list marker that starts no item does not end a code span', () => {
+  const inCode = (marker) => `${REVIEW_TEXT}\n\nshown: \`\n${marker}\n${PHRASE}\n\``;
+  neverAccepts({
+    'html block tag': inCode('2. <p>'),
+    'quote': inCode('2. >'),
+    'fence': inCode('2. ~~~\n~~~'),
+    'comment': inCode('2. <!-- a'),
+    'inside a list item': `${REVIEW_TEXT}\n\n- shown: \`\n  2. <p>\n  ${PHRASE}\n  \``,
+  });
+  neverAccepts({ 'a quote after a table': `${REVIEW_TEXT}\n\n| a |\n|---|\n| b |\n2. > quoted:\n${PHRASE}` });
+  accepts({ 'numbered list items': `1. one\n2. <p>two</p>\n\n${visible()}` });
+  withdraws({ 'visible after a text marker fence': `see\n2. ~~~\n${WITHDRAW}` });
+});
+
+test('#282: a linked sha between code spans holding angle brackets still withdraws', () => {
+  withdraws({
+    'linked sha': `\`a<b\` Changes requested on head [${SHA}](https://x.test/c) \`c>d\``,
+    'across lines': `\`Map<string\`\nChanges requested on head [${SHA}](u)\n\`>\``,
+  });
+});

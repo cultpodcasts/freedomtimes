@@ -124,10 +124,23 @@ const BREAK_RE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|=+[
 const HTML_BLOCK_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*<\/?(?:address|article|aside|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>]|$)/i;
 // ...as does any other complete tag alone on its line, unless it would interrupt a paragraph.
 const HTML_LONE_TAG_RE = /^ {0,3}<\/?[a-z][a-z0-9-]*(?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>[ \t]*$/i;
-const LINK_DEFINITION_RE = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/;
+const LINK_DEFINITION_RE = /^ {0,3}\[(?!\^)(?:[^\]\\\n]|\\.)+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/;
 const FOOTNOTE_DEFINITION_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[\^[^\]\n]+\]:/;
 // A definition that is not finished on its line: a title left open, or nothing after the colon.
-const OPEN_DEFINITION_RE = /^ {0,3}\[[^\]\n]+\]:(?:[ \t]*$|[ \t]*\S+[ \t]+["'(])/;
+const OPEN_DEFINITION_RE = /^ {0,3}\[(?:[^\]\\\n]|\\.)+\]:(?:[ \t]*$|[ \t]*\S+[ \t]+["'(])/;
+
+// A GFM table's delimiter row. A table is not a paragraph: any list marker ends it.
+const TABLE_DELIMITER_RE = /^[ \t]*(?=.*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+// A definition label may run over several lines; matched against the rest of the paragraph.
+const MULTILINE_LABEL_RE = /^\[(?!\^)(?:[^[\]\\]|\\[\s\S])+\]:/;
+const LIST_MARKERS_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*/;
+
+// The rest of the paragraph from line i (up to a blank line; a label is at most 999 characters).
+function paragraphFrom(lines, i, first) {
+  let text = first;
+  for (let j = i + 1; j < lines.length && lines[j].trim() !== '' && text.length <= 1000; j++) text += `\n${lines[j]}`;
+  return text;
+}
 
 const indentOf = (line) => line.match(/^[ \t]*/)[0].replace(/\t/g, '    ').length;
 
@@ -150,7 +163,8 @@ function blockChunks(body, { strict, keepComments = false }) {
   let quoteParagraph = false; // a quoted paragraph that an unmarked line would lazily continue
   let definition = false;
   let title = false; // strict: inside a definition's title, up to the next blank line
-  for (const line of String(body).split(/\r?\n/)) {
+  const lines = String(body).split(/\r?\n/);
+  for (const [index, line] of lines.entries()) {
     const blank = line.trim() === '';
     const indent = indentOf(line);
     if (comment) {
@@ -193,8 +207,15 @@ function blockChunks(body, { strict, keepComments = false }) {
       flush();
       continue;
     }
+    // Only a bullet or "1." interrupts a paragraph; any number starts a sibling of an open item.
+    const table = paragraph && current.some((l) => TABLE_DELIMITER_RE.test(l));
+    const startsItem = Boolean(item) && indent <= listColumn + 3
+      && (!paragraph || table || indent < listColumn || !/\d/.test(item[2]) || /^1[.)]$/.test(item[2]));
+    // A marker that starts no item is paragraph text, and so is what follows it on the line: it
+    // opens no quote, fence or HTML block, and a code span runs on across it.
+    const markerIsText = Boolean(item) && paragraph && !startsItem;
     // Inside an HTML block `>` is literal text; only the strict reading drops it there.
-    if (QUOTE_RE.test(line) && (strict || !html)) {
+    if (!markerIsText && QUOTE_RE.test(line) && (strict || !html)) {
       flush();
       const content = line.replace(/^(?:[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*>)+[ \t]?/, '');
       quoteParagraph = content.trim() !== '' && !HEADING_RE.test(content) && !FENCE_OPEN_RE.test(content);
@@ -202,16 +223,13 @@ function blockChunks(body, { strict, keepComments = false }) {
       html = false;
       continue;
     }
-    // Only a bullet or "1." interrupts a paragraph; any number continues an open list.
-    const startsItem = Boolean(item) && indent <= listColumn + 3
-      && (!paragraph || listColumn > 0 || !/\d/.test(item[2]) || /^1[.)]$/.test(item[2]));
     const heading = HEADING_RE.test(line);
     // A `===` line only underlines a heading: elsewhere, a lazy continuation included, it is text.
     const rule = BREAK_RE.test(line) && (paragraph || !/^ {0,3}=/.test(line));
-    const opening = html ? null : line.match(FENCE_OPEN_RE);
+    const opening = html || markerIsText ? null : line.match(FENCE_OPEN_RE);
     const fenceOpens = Boolean(opening) && indentOf(opening[1]) <= listColumn + 3;
     const htmlOpens = indent <= listColumn + 3
-      && (HTML_BLOCK_RE.test(line) || (!paragraph && HTML_LONE_TAG_RE.test(line)));
+      && !markerIsText && (HTML_BLOCK_RE.test(line) || (!paragraph && HTML_LONE_TAG_RE.test(line)));
     const interrupts = startsItem || heading || rule || fenceOpens || htmlOpens;
     if (quoteParagraph) {
       // A lazy continuation is part of the quote. The lenient reading keeps it.
@@ -236,7 +254,7 @@ function blockChunks(body, { strict, keepComments = false }) {
       flush();
       html = true;
     }
-    if (/^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*<!--/.test(line)) {
+    if (!markerIsText && /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*<!--/.test(line)) {
       // A comment at the start of a line is an HTML block too.
       flush();
       paragraph = false;
@@ -253,11 +271,21 @@ function blockChunks(body, { strict, keepComments = false }) {
       // (lazy lines, indented paragraphs), so nothing from here on counts.
       break;
     }
-    if (!paragraph && LINK_DEFINITION_RE.test(line)) {
+    // Strictly, a definition also counts inside a list item (its title would hide what follows).
+    const atStart = !paragraph || (strict && startsItem);
+    const bare = strict ? line.replace(LIST_MARKERS_RE, '') : line;
+    if (strict && atStart && bare.startsWith('[')) {
+      const label = paragraphFrom(lines, index, bare).match(MULTILINE_LABEL_RE);
+      if (label && label[0].includes('\n')) {
+        title = true;
+        continue;
+      }
+    }
+    if (atStart && LINK_DEFINITION_RE.test(bare)) {
       definition = true;
       continue;
     }
-    if (strict && !paragraph && OPEN_DEFINITION_RE.test(line)) {
+    if (strict && atStart && OPEN_DEFINITION_RE.test(bare)) {
       title = true;
       continue;
     }
@@ -370,9 +398,10 @@ function withdrawalText(body) {
     return quotes ? PLACEHOLDER : content;
   };
   const text = scanInline(blockChunks(body, { strict: false }), { code });
-  // Read both as written and with tags and links reduced, so that a reduction which takes too
-  // much cannot lose a line.
-  return `${plain(text)}\n\n${plain(reduceLinks(text.replace(/<\/?[a-z][^<>]*>/gi, '')))}`;
+  // Read as written, with links reduced, and with tags removed too, so that a reduction which
+  // takes too much cannot lose a line.
+  const readings = [text, reduceLinks(text), reduceLinks(text.replace(/<\/?[a-z][^<>]*>/gi, ''))];
+  return readings.map(plain).join('\n\n');
 }
 
 // Raw HTML that renders no hidden text: no attributes (except href on <a>, open on <details>).
@@ -414,7 +443,8 @@ function stripSafeHtml(text) {
 
 // A link or image simple enough for reduceLinks: no nested brackets, a destination without
 // spaces (one level of parentheses) and a title on one line without quotes or parentheses.
-const SIMPLE_LINK_RE = /\[[^[\]]*\]\((?:[^()\s"'<>]|\([^()\s]*\))*(?:[ \t]+(?:"[^"()\n]*"|'[^'()\n]*'))?[ \t]*\)/g;
+// No backslash in either: an escaped quote or `)` does not end them, so the match would stop early.
+const SIMPLE_LINK_RE = /\[[^[\]]*\]\((?:[^()\s"'<>\\]|\([^()\s\\]*\))*(?:[ \t]+(?:"[^"()\n\\]*"|'[^'()\n\\]*'))?[ \t]*\)/g;
 
 // The strict reading: what a reader of the PR page certainly sees. No HTML comments (an unclosed
 // `<!--` hides the rest of the body), no raw HTML beyond SAFE_TAGS (else unsafe: no text at
