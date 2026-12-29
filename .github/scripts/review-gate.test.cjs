@@ -1264,3 +1264,55 @@ test('#251 B7: a sweep does not repost an unchanged failure status', async () =>
   assert.equal(fake.calls.statuses.length, 0);
   assert.equal(failures.length, 1);
 });
+
+// ---- Review of PR 281 ----
+test('PR281: tag and link reductions never swallow a withdrawal', () => {
+  const around = (a, b) => `${a}\n${WITHDRAW}\n${b}`;
+  withdraws({
+    'angle brackets in two spans': around('`i<n`', '`=>`'),
+    'across blank lines': around('`a<b`\n', '\n`x -> y`'),
+    'generic': around('`Map<string`', '`>`'),
+    'image opener and closer in spans': around('`![`', '`](u)`'),
+    'unclosed link in prose': around('[x](\n', '\n)'),
+  });
+});
+
+test('PR281: backticks do not pair inside an HTML block', () => {
+  neverAccepts({
+    'comment opener': `${REVIEW_TEXT}\n\n<div>\n\`<!--\`\n</div>\n\n${PHRASE}`,
+    'in a list item': `${REVIEW_TEXT}\n\n- <div>\n  \`<!--\`\n\n${PHRASE}`,
+    'after a closed comment': `${REVIEW_TEXT}\n\n<!-- a --> \`<!--\`\n\n${PHRASE}`,
+  });
+});
+
+test('PR281: a link or image title cannot carry the verdict', () => {
+  neverAccepts({
+    'paren in title': `${REVIEW_TEXT}\n\n[ok](u ")\n${PHRASE}\n")`,
+    'nested brackets': `${REVIEW_TEXT}\n\n[a [b] c](u "\n${PHRASE}\n")`,
+    'image': `${REVIEW_TEXT}\n\n![ok](u ")\n${PHRASE}\n")`,
+  });
+  accepts({ 'ordinary links': `See [the run](https://x.test/a_(b) "Run") and [#1](https://x.test/1).\n\n${visible()}` });
+  // a complex link alone does not turn a quoted withdrawal into a real one
+  assert.equal(afterAccept(`[a [b]](u)\n\n${quote(WITHDRAW)}`), 'acceptable');
+});
+
+test('PR281: a === line does not end a lazy quote continuation', () => {
+  neverAccepts({ setext: `${REVIEW_TEXT}\n\n> quoted\n===\n${PHRASE}` });
+  withdraws({ 'lone === starts a paragraph': `===\n    ${WITHDRAW}` });
+});
+
+test('PR281: code or an image on the verdict line stops it being a verdict', () => {
+  neverAccepts({
+    'negation in code': `${REVIEW_TEXT}\n\n\`NOT\` ${PHRASE}`,
+    'condition in code': `${REVIEW_TEXT}\n\n${PHRASE} \`once CI is green\``,
+    'negation as image': `${REVIEW_TEXT}\n\n![NOT](x.png) ${PHRASE}`,
+  });
+});
+
+test('PR281: a code span in a table or HTML block does not hide a withdrawal', () => {
+  withdraws({
+    'table rows': `| a |\n|---|\n| \` |\n| ${WITHDRAW} |\n| \` |`,
+    'table cells': `| a | b | c |\n|---|---|---|\n| \` | ${WITHDRAW} | \` |`,
+    'html block': `<div>\n\`${WITHDRAW}\`\n</div>`,
+  });
+});

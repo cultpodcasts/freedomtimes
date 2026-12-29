@@ -30,6 +30,8 @@ Write the gate lines as plain Markdown. A heading, list marker or emphasis befor
 
 For a line that can turn the gate green, the script ignores HTML comments (an unclosed one hides the rest of the body), quoted lines and any line that continues a quote without a blank line between, code blocks and inline code, link-reference definitions, images and link destinations, and everything from a footnote definition onwards. So do not put a gate line in backticks or a quote, and leave a blank line after a quote.
 
+A line with inline code or an image on it is not a gate line. A body with a link more complex than `[text](url "title")` (nested brackets, or a title with parentheses or a line break) has no verdict.
+
 A body with raw HTML beyond a small allow-list has no verdict at all. Put any other angle-bracket text, such as generics or placeholders, in backticks.
 
 A hidden `<!-- review-gate: acceptable sha=... -->` marker never passes the gate, and neither does an Approve review without the visible line.

@@ -121,7 +121,7 @@ const FENCE_CLOSE_RE = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/;
 const HEADING_RE = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const BREAK_RE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|=+[ \t]*)$/;
 // HTML blocks run to the next blank line; no Markdown block starts inside one.
-const HTML_BLOCK_RE = /^ {0,3}<\/?(?:address|article|aside|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>]|$)/i;
+const HTML_BLOCK_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*<\/?(?:address|article|aside|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>]|$)/i;
 // ...as does any other complete tag alone on its line, unless it would interrupt a paragraph.
 const HTML_LONE_TAG_RE = /^ {0,3}<\/?[a-z][a-z0-9-]*(?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>[ \t]*$/i;
 const LINK_DEFINITION_RE = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/;
@@ -132,17 +132,18 @@ const OPEN_DEFINITION_RE = /^ {0,3}\[[^\]\n]+\]:(?:[ \t]*$|[ \t]*\S+[ \t]+["'(])
 const indentOf = (line) => line.match(/^[ \t]*/)[0].replace(/\t/g, '    ').length;
 
 // Splits a body into the chunks a code span or inline comment cannot cross, leaving out quoted
-// lines, code blocks and definitions. keepComments: HTML comment blocks are kept verbatim.
+// lines, code blocks and definitions. Each is { text, literal }; literal: raw HTML, where
+// backticks and backslashes mean nothing. keepComments: HTML comment blocks are kept verbatim.
 function blockChunks(body, { strict, keepComments = false }) {
   const chunks = [];
   let current = [];
+  let html = false;
   const flush = () => {
-    if (current.length) chunks.push(current.join('\n'));
+    if (current.length) chunks.push({ text: current.join('\n'), literal: html });
     current = [];
   };
   let fence = null; // { marker, base }
   let comment = false;
-  let html = false;
   let listColumn = 0; // content column of the open list item, 0 outside a list
   let paragraph = false; // the previous kept line can be continued by the next one
   let codeBlock = false;
@@ -157,7 +158,8 @@ function blockChunks(body, { strict, keepComments = false }) {
       if (keepComments) current.push(line);
       if (end === -1) continue;
       comment = false;
-      if (!keepComments) current.push(line.slice(end + 3));
+      flush();
+      if (!keepComments) chunks.push({ text: line.slice(end + 3), literal: true });
       continue;
     }
     if (fence) {
@@ -204,10 +206,12 @@ function blockChunks(body, { strict, keepComments = false }) {
     const startsItem = Boolean(item) && indent <= listColumn + 3
       && (!paragraph || listColumn > 0 || !/\d/.test(item[2]) || /^1[.)]$/.test(item[2]));
     const heading = HEADING_RE.test(line);
-    const rule = BREAK_RE.test(line);
+    // A `===` line only underlines a heading: elsewhere, a lazy continuation included, it is text.
+    const rule = BREAK_RE.test(line) && (paragraph || !/^ {0,3}=/.test(line));
     const opening = html ? null : line.match(FENCE_OPEN_RE);
     const fenceOpens = Boolean(opening) && indentOf(opening[1]) <= listColumn + 3;
-    const htmlOpens = HTML_BLOCK_RE.test(line) || (!paragraph && HTML_LONE_TAG_RE.test(line));
+    const htmlOpens = indent <= listColumn + 3
+      && (HTML_BLOCK_RE.test(line) || (!paragraph && HTML_LONE_TAG_RE.test(line)));
     const interrupts = startsItem || heading || rule || fenceOpens || htmlOpens;
     if (quoteParagraph) {
       // A lazy continuation is part of the quote. The lenient reading keeps it.
@@ -228,12 +232,20 @@ function blockChunks(body, { strict, keepComments = false }) {
       paragraph = false;
       continue;
     }
-    if (htmlOpens) html = true;
-    if (/^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*<!--/.test(line) && line.indexOf('-->', line.indexOf('<!--') + 2) === -1) {
+    if (htmlOpens && !html) {
       flush();
-      if (keepComments) current.push(line);
-      comment = true;
+      html = true;
+    }
+    if (/^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*<!--/.test(line)) {
+      // A comment at the start of a line is an HTML block too.
+      flush();
       paragraph = false;
+      if (line.indexOf('-->', line.indexOf('<!--') + 2) === -1) {
+        if (keepComments) current.push(line);
+        comment = true;
+      } else {
+        chunks.push({ text: line, literal: true });
+      }
       continue;
     }
     if (FOOTNOTE_DEFINITION_RE.test(line) && strict) {
@@ -279,15 +291,15 @@ const COMMENT_RE = /<!--(?:>|->|[\s\S]*?-->)/y;
 // rest of the body (else it is literal text).
 function scanInline(chunks, { code, keepComments = false, unclosedHides = false }) {
   const out = [];
-  for (const chunk of chunks) {
+  for (const { text: chunk, literal } of chunks) {
     let text = '';
     let i = 0;
     while (i < chunk.length) {
       const ch = chunk[i];
-      if (ch === '\\' && /[!-\/:-@[-`{-~]/.test(chunk[i + 1] || '')) {
+      if (!literal && ch === '\\' && /[!-\/:-@[-`{-~]/.test(chunk[i + 1] || '')) {
         text += chunk.slice(i, i + 2);
         i += 2;
-      } else if (ch === '`') {
+      } else if (!literal && ch === '`') {
         let n = 1;
         while (chunk[i + n] === '`') n++;
         // Closed only by a run of exactly the same length, within the same chunk.
@@ -328,7 +340,9 @@ function scanInline(chunks, { code, keepComments = false, unclosedHides = false 
   return out.join('\n\n');
 }
 
-const dropCode = () => '';
+// Stands for removed code or an image, so that what is left of its line is not a gate line alone.
+const PLACEHOLDER = '\uFFFC';
+const dropCode = () => PLACEHOLDER;
 
 // Drop quoted lines, code blocks and inline code spans (keeping HTML comments, for the markers),
 // so a reply that quotes or shows an old marker does not count as a new verdict.
@@ -337,8 +351,8 @@ function stripQuotedAndFenced(body) {
 }
 
 const reduceLinks = (text) => text
-  .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-  .replace(/!\[[^\]]*\]\[[^\]]*\]/g, '')
+  .replace(/!\[[^\]]*\]\([^)]*\)/g, PLACEHOLDER)
+  .replace(/!\[[^\]]*\]\[[^\]]*\]/g, PLACEHOLDER)
   .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
   .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1');
 
@@ -346,15 +360,19 @@ const reduceLinks = (text) => text
 const plain = (text) => decodeEntities(text).replace(/[*_~\\]/g, '');
 
 // The lenient reading, for lines that can only turn the gate red. A code span is unwrapped
-// (a backticked SHA or word is still read), unless the span quotes a whole gate phrase.
+// (a backticked SHA or word is still read), unless it quotes a whole gate phrase on one line;
+// one with a line break or `|` in it may be two table cells, so it is unwrapped too.
 function withdrawalText(body) {
   if (typeof body !== 'string' || body.length === 0) return '';
   const code = (content) => {
     const inner = plain(content);
-    return inner.match(CHANGES_RE) || LOOSE_CLAUDE_STARTED_RE.test(inner) ? '' : content;
+    const quotes = !/[\n|]/.test(content) && (inner.match(CHANGES_RE) || LOOSE_CLAUDE_STARTED_RE.test(inner));
+    return quotes ? PLACEHOLDER : content;
   };
   const text = scanInline(blockChunks(body, { strict: false }), { code });
-  return plain(reduceLinks(text.replace(/<\/?[a-z][^<>]*>/gi, '')));
+  // Read both as written and with tags and links reduced, so that a reduction which takes too
+  // much cannot lose a line.
+  return `${plain(text)}\n\n${plain(reduceLinks(text.replace(/<\/?[a-z][^<>]*>/gi, '')))}`;
 }
 
 // Raw HTML that renders no hidden text: no attributes (except href on <a>, open on <details>).
@@ -394,14 +412,20 @@ function stripSafeHtml(text) {
   return out;
 }
 
+// A link or image simple enough for reduceLinks: no nested brackets, a destination without
+// spaces (one level of parentheses) and a title on one line without quotes or parentheses.
+const SIMPLE_LINK_RE = /\[[^[\]]*\]\((?:[^()\s"'<>]|\([^()\s]*\))*(?:[ \t]+(?:"[^"()\n]*"|'[^'()\n]*'))?[ \t]*\)/g;
+
 // The strict reading: what a reader of the PR page certainly sees. No HTML comments (an unclosed
 // `<!--` hides the rest of the body), no raw HTML beyond SAFE_TAGS (else unsafe: no text at
 // all), no link reference definitions, image syntax removed and links reduced to their text,
-// and none of the quoted / code forms above. Returns { text, unsafe }.
+// and none of the quoted / code forms above. Any other `](` may hide text in a title, so such a
+// body has no verdict either. Returns { text, unsafe, html } (html: unsafe because of raw HTML).
 function renderParts(body) {
   if (typeof body !== 'string' || body.length === 0) return { text: '', unsafe: false };
   const safe = stripSafeHtml(scanInline(blockChunks(body, { strict: true }), { code: dropCode, unclosedHides: true }));
-  if (safe === null) return { text: '', unsafe: true };
+  if (safe === null) return { text: '', unsafe: true, html: true };
+  if (safe.replace(SIMPLE_LINK_RE, '').includes('](')) return { text: '', unsafe: true, html: false };
   return { text: reduceLinks(safe), unsafe: false };
 }
 
@@ -467,17 +491,19 @@ function analyze(entries) {
       if (m.verdict === 'changes-requested') note(m.sha, 'changes-requested');
       else hiddenOnly.add(m.sha);
     }
-    const { text: rendered, unsafe: unrenderable } = renderParts(body);
+    const { text: rendered, unsafe: unrenderable, html } = renderParts(body);
     // Withdrawals and review starts are read leniently (fail safe).
     const lenient = withdrawalText(body);
     for (const m of lenient.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
     if (lenient.match(CLAUDE_STARTED_RE)) claude.startedAt = order;
     if (unrenderable) {
-      // Hidden or unsupported HTML: never a verdict; a withdrawal is honoured, even quoted.
+      // Never a verdict. With raw HTML the structure is unknown: a withdrawal counts even quoted.
       const loose = plain(body.replace(/<!--(?:>|->|[\s\S]*?(?:-->|$))/g, ''));
       for (const m of loose.matchAll(LOOSE_ACCEPT_RE)) unsafe.add(m[1].toLowerCase());
-      for (const m of loose.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
-      if (LOOSE_CLAUDE_STARTED_RE.test(loose)) claude.startedAt = order;
+      if (html) {
+        for (const m of loose.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
+        if (LOOSE_CLAUDE_STARTED_RE.test(loose)) claude.startedAt = order;
+      }
     }
     // A body with both lines is a finished round: the completion is read at the same position.
     if (rendered.match(CLAUDE_COMPLETE_RE)) claude.completedAt = order;
@@ -650,7 +676,7 @@ function evaluateVerdict({ labels, headSha, entries, pushed, carry }) {
   if (v.unsafe) {
     return {
       state: 'failure',
-      description: truncate(`Review for ${short} uses hidden or unsupported HTML; post plain markdown with the verdict on its own line`),
+      description: truncate(`Review for ${short} uses hidden or unsupported HTML or links; post plain markdown with the verdict on its own line`),
     };
   }
   if (v.thin) {
