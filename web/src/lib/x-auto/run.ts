@@ -9,7 +9,7 @@
  * links and send nothing. A posted network is recorded on the same KV key as
  * the panel, so a republish does not post again.
  */
-import { blueskyProvider } from '../social-share/bluesky.ts';
+import { blueskyProvider, type ReadBlueskyCardImageBytes } from '../social-share/bluesky.ts';
 import type { FetchLike, ShareDraftBase, ShareKv, ShareProvider, ShareRecord } from '../social-share/panel.ts';
 import { readShareConfig } from '../social-share/panel.ts';
 import { articleUrl, graphemeLength, ShareNetworkError, shareRecordKey, snapshotFromContentItem } from '../social-share/policy.ts';
@@ -40,6 +40,10 @@ export interface XAutoDeps {
 	now: () => Date;
 	fetch: FetchLike;
 	log: (level: 'info' | 'warn' | 'error', message: string) => void;
+	/** The post's card image (absolute URL), or null when it has none. */
+	resolveCardImageUrl: (content: { id: string; slug: string; data: unknown; seo: unknown }) => Promise<string | null>;
+	/** Bluesky: card-image bytes from R2 by storage key. */
+	readCardImageBytes: ReadBlueskyCardImageBytes;
 }
 
 function isShareRecord(value: unknown): value is ShareRecord {
@@ -89,7 +93,24 @@ export async function handleXAutoPublish(
 	const snapshot = snapshotFromContentItem({ id, slug, status, data, seo });
 	if (!snapshot.title) return { action: 'skip', reason: 'no-headline', networks: [] };
 
-	const input = { title: snapshot.title, description: snapshot.description, url: articleUrl(slug), groups: snapshot.groups };
+	// A dry run sends nothing, so it needs no image (#285).
+	let cardImageUrl: string | null = null;
+	if (mode === 'api') {
+		try {
+			cardImageUrl = await deps.resolveCardImageUrl({ id, slug, data, seo });
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			deps.log('warn', `card image lookup failed for ${id}; posting without it: ${message}`);
+		}
+	}
+
+	const input = {
+		title: snapshot.title,
+		description: snapshot.description,
+		url: articleUrl(slug),
+		groups: snapshot.groups,
+		cardImageUrl,
+	};
 	const networks = [
 		await runNetwork(xProvider, id, input, mode, deps),
 		await runNetwork(blueskyProvider, id, input, mode, deps),
@@ -101,7 +122,7 @@ export async function handleXAutoPublish(
 async function runNetwork<TConfig, TDraft extends ShareDraftBase>(
 	provider: ShareProvider<TConfig, TDraft>,
 	postId: string,
-	post: { title: string; description: string; url: string; groups?: readonly string[] },
+	post: Parameters<ShareProvider<TConfig, TDraft>['buildDraft']>[0],
 	mode: 'dry-run' | 'api',
 	deps: XAutoDeps,
 ): Promise<SocialAutoNetworkResult> {
@@ -162,6 +183,7 @@ async function postNetwork<TConfig, TDraft extends ShareDraftBase>(
 			now: deps.now,
 			kv: deps.kv,
 			mode: 'production',
+			readCardImageBytes: deps.readCardImageBytes,
 		});
 		const posted: ShareRecord = {
 			...pending,
@@ -174,6 +196,7 @@ async function postNetwork<TConfig, TDraft extends ShareDraftBase>(
 		const saved = await deps.kv.compareAndSet(key, claim.revision, posted);
 		if (!saved.applied) await deps.kv.set(key, posted);
 		deps.log('info', `posted ${provider.network} ${postId} ${shared.url}`);
+		if (shared.warning) deps.log('warn', `${provider.network} ${postId}: ${shared.warning}`);
 		return { network: provider.network, action: 'posted', text: draft.text, remoteUrl: shared.url, intentUrl: provider.intentUrl(draft) };
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);

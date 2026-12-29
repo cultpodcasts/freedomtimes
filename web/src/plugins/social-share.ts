@@ -20,17 +20,11 @@ import { env as cfEnv } from 'cloudflare:workers';
 import type { ResolvedPlugin, RouteContext } from 'emdash';
 import { definePlugin, PluginRouteError } from 'emdash';
 
-import { readArticleNotificationImagePath } from '../lib/content/contentEntry';
-import { createRenderLookupBudget } from '../lib/content/renderLookup';
-import {
-	blueskyProvider,
-	readBlueskyCardImageFromMedia,
-	type BlueskyCardImageBucket,
-} from '../lib/social-share/bluesky';
+import { blueskyProvider } from '../lib/social-share/bluesky';
+import { readShareCardImageBytes, readShareCardImageUrl } from '../lib/social-share/card-image';
 import { SOCIAL_SHARE_ALLOWED_HOSTS, SOCIAL_SHARE_CAPABILITIES } from '../lib/social-share/manifest';
 import { handleSharePanel, ShareAccessError, type ShareDraftBase, type ShareKv, type ShareProvider } from '../lib/social-share/panel';
 import {
-	absoluteCardImageUrl,
 	PRODUCTION_SITE_ORIGIN,
 	snapshotFromContentItem,
 	socialShareMode,
@@ -59,17 +53,7 @@ function sharePanelRoute<TConfig, TDraft extends ShareDraftBase>(provider: Share
 								hostname,
 							});
 							const siteOrigin = mode === 'staging' ? new URL(ctx.request.url).origin : PRODUCTION_SITE_ORIGIN;
-							// Same OG pipeline as article pages (bare media ids, `_emdash_seo`, social → hero).
-							const data: Record<string, unknown> = {
-								...((item.data && typeof item.data === 'object' ? item.data : {}) as Record<string, unknown>),
-							};
-							if (item.slug && typeof data.slug !== 'string') data.slug = item.slug;
-							const imagePath = await readArticleNotificationImagePath(
-								{ id: item.id, data, seo: item.seo } as { id: string; data: Record<string, unknown> },
-								// #195: one budget per panel request; a Turso timeout skips the rest (hero fallback).
-								{ budget: createRenderLookupBudget() },
-							);
-							const cardImageUrl = imagePath ? absoluteCardImageUrl(imagePath, siteOrigin) : null;
+							const cardImageUrl = await readShareCardImageUrl(item, siteOrigin);
 							return snapshotFromContentItem(item, { siteOrigin, cardImageUrl });
 						},
 						fetch: async (url, init) => {
@@ -77,10 +61,7 @@ function sharePanelRoute<TConfig, TDraft extends ShareDraftBase>(provider: Share
 							return ctx.http.fetch(url, init);
 						},
 						now: () => new Date(),
-						// Bluesky link-card thumb: read MEDIA (R2) by storage key.
-						// Never HTTP-fetch same-origin /_emdash/api/media/file/… — Worker→self hangs.
-						readCardImageBytes: (storageKey) =>
-							readBlueskyCardImageFromMedia((cfEnv as { MEDIA?: BlueskyCardImageBucket }).MEDIA, storageKey),
+						readCardImageBytes: readShareCardImageBytes,
 					},
 				);
 			} catch (error) {
