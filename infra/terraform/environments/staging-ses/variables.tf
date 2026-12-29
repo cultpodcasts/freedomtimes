@@ -28,6 +28,12 @@ variable "notification_email" {
   sensitive   = true
 }
 
+variable "subscribe_site" {
+  description = "Subscribe the staging site to bounce and complaint reports. Turn on only when the site can confirm it: see README.md."
+  type        = bool
+  default     = false
+}
+
 variable "test_recipients" {
   description = "Addresses to verify for sandbox sending. Set in terraform.tfvars (git-ignored); never commit real ones."
   type        = list(string)
