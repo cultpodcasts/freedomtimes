@@ -14,7 +14,7 @@ The gate is a process interlock, not a security boundary. Verdicts count from an
    Acceptable to merge on head <full head sha>
    ```
 
-   The same body needs real review text: at least 200 characters and 25 distinct words of three or more letters, not counting the verdict line and the other gate lines. Say what was reviewed, what was found and how it ended. URLs do not count.
+   The same body needs real review text: at least 200 letters and digits (spaces and punctuation do not count) and 25 distinct words of three or more letters, not counting the verdict line and the other gate lines. Say what was reviewed, what was found and how it ended. URLs do not count.
 
 2. **Add the label** `review-acceptable`. A verdict posted in a PR review adds it on the next run of the workflow. After a verdict posted as a comment, add it yourself: `gh pr edit <n> --add-label review-acceptable`. Post the verdict first, because a run removes a label that has no acceptable verdict behind it.
 
@@ -26,9 +26,9 @@ The gate is a process interlock, not a security boundary. Verdicts count from an
 
 ## What counts as visible text
 
-Write the gate lines as plain Markdown. A heading, list marker or emphasis before the line and a full stop after it are fine. A sentence around it, such as "NOT acceptable to merge on head ...", is not a verdict.
+Write the gate lines as plain Markdown. A heading, list marker or emphasis before the line and a full stop after it are fine, and the line may be indented by up to three spaces. A sentence around it, such as "NOT acceptable to merge on head ...", is not a verdict.
 
-The script ignores HTML comments (an unclosed one hides the rest of the body), quoted lines, code blocks and inline code, link-reference definitions, images and link destinations. So do not put a gate line in backticks or a quote.
+For a line that can turn the gate green, the script ignores HTML comments (an unclosed one hides the rest of the body), quoted lines and any line that continues a quote without a blank line between, code blocks and inline code, link-reference definitions, images and link destinations, and everything from a footnote definition onwards. So do not put a gate line in backticks or a quote, and leave a blank line after a quote.
 
 A body with raw HTML beyond a small allow-list has no verdict at all. Put any other angle-bracket text, such as generics or placeholders, in backticks.
 
@@ -42,11 +42,13 @@ Any of these turns that head red. The latest trusted verdict per SHA wins, and c
 - The visible line `Changes requested on head <full sha>`.
 - The hidden marker `<!-- review-gate: changes-requested sha=<full sha> -->`.
 
+Withdrawals and `Claude review started` are read more leniently, so that doubt keeps the gate red. Emphasis, a backticked SHA or word, a `[P1]:` prefix and a quote continued without `>` do not hide them. A quoted line, a code block, a hidden comment or a whole gate phrase in backticks still does not count.
+
 A dismissed review is ignored.
 
 ## After a new push
 
-A new commit removes `review-acceptable` and needs a new review, a new verdict and the label again.
+A new commit removes `review-acceptable` and needs a new review, a new verdict and the label again. A re-run or late run of the push event keeps a verdict already given for that head.
 
 The exception is a head made only of merge-from-base commits on top of an accepted SHA. The acceptance and the label then carry over, with no new verdict. The walk follows first parents for at most 10 hops. A rebase, a feature commit, a merge that changes more than the base did, a changes-requested verdict on the way, or a comparison that cannot be verified does not carry. The exact rules are in `.github/scripts/merge-only-tip.cjs`. The review thread rule still applies to a carried head.
 

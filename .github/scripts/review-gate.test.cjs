@@ -379,7 +379,7 @@ test('run: setFailed is called when status is failure', async () => {
 
 test('run: synchronize removes the label and fails', async () => {
   const { github, calls } = fakeGithub({ labels: ['review-acceptable'],
-    comments: [{ created_at: '2026-11-21T18:00:00Z', author_association: 'OWNER', body: ok() }] });
+    comments: [{ created_at: '2026-11-21T18:00:00Z', author_association: 'OWNER', body: ok(OLD) }] });
   const r = await g.run({ github, core, context: ctx('pull_request_target', 'synchronize', { pull_request: { number: 1 } }) });
   assert.deepEqual(calls.removed, ['review-acceptable']);
   assert.equal(r.state, 'failure');
@@ -395,7 +395,7 @@ test('run: label already gone (404) on synchronize is fine', async () => {
 
 test('run: 403 on label removal still publishes a non-success status (synchronize)', async () => {
   const { github, calls } = fakeGithub({
-    labels: ['review-acceptable'], comments: [c(ok())], removeStatus: 403,
+    labels: ['review-acceptable'], comments: [c(ok(OLD))], removeStatus: 403,
   });
   const warnings = [];
   const coreWarn = { info() {}, warning(m) { warnings.push(m); } };
@@ -1125,4 +1125,142 @@ test('claude: descriptions fit the 140 char status limit', () => {
   for (const entries of [[at(1, ok()), at(2, STARTED())], [at(1, ok()), at(2, COMPLETE())]]) {
     assert.ok(claudeRun(entries).description.length <= 140);
   }
+});
+
+// ---- Parser and sweep hardening (cultpodcasts/freedomtimes#251) ----
+const FENCE = '```';
+const TICK = '`';
+const WITHDRAW = `Changes requested on head ${SHA}`;
+const afterAccept = (body) => latest([e(visible(), '2026-11-21T18:00:00Z'), e(body, '2026-11-21T19:00:00Z')]);
+const latest = (entries) => g.latestVerdict(entries, SHA).verdict;
+const withdraws = (bodies) => {
+  for (const [name, body] of Object.entries(bodies)) assert.equal(afterAccept(body), 'changes-requested', name);
+};
+const neverAccepts = (bodies) => {
+  for (const [name, body] of Object.entries(bodies)) assert.equal(latest([e(body)]), null, name);
+};
+const accepts = (bodies) => {
+  for (const [name, body] of Object.entries(bodies)) assert.equal(latest([e(body)]), 'acceptable', name);
+};
+
+test('#251 B1: a withdrawal with a backticked sha, bold or split words still counts', () => {
+  withdraws({
+    'backticked sha': `Changes requested on head ${TICK}${SHA}${TICK}`,
+    'bold words': `**Changes requested** on head ${SHA}`,
+    'bold sha': `Changes requested on head **${SHA}**`,
+    'one bold word': `Changes **requested** on head ${SHA}`,
+    'backticked words': `${TICK}Changes requested${TICK} on head ${SHA}`,
+    'html bold': `<b>Changes requested</b> on head ${SHA}`,
+    'soft wrap': `Changes requested on\nhead ${SHA}`,
+    'link': `Changes requested on head [${SHA}](https://x.test/c)`,
+  });
+});
+
+test('#251 B2: backticks do not pair across blank lines, and runs pair by exact length', () => {
+  withdraws({
+    'stray tick': `The ${TICK} character breaks it.\n\n${WITHDRAW}\n\nSee ${TICK}foo${TICK}.`,
+    'stray tick before a list': `The ${TICK} character breaks it.\n- ${WITHDRAW}\n- see ${TICK}foo${TICK}`,
+    'escaped ticks': `\\${TICK}${WITHDRAW}\\${TICK}`,
+    'unequal runs': `a ${TICK} b\n${WITHDRAW}\nc ${TICK}${TICK} d`,
+  });
+});
+
+test('#251 B3: <!-- inside code does not hide what follows', () => {
+  withdraws({
+    'inline code': `The ${TICK}<!--${TICK} marker.\n\n${WITHDRAW}`,
+    'fence': `${FENCE}\n<!--\n${FENCE}\n${WITHDRAW}`,
+    'escaped': `\\<!-- literal\n\n${WITHDRAW}`,
+    'unclosed mid-paragraph is literal': `see <!-- here\n\n${WITHDRAW}`,
+    'empty comment': `<!-->\n${WITHDRAW}\n-->`,
+  });
+  accepts({ 'inline code then verdict': `The ${TICK}<!--${TICK} marker.\n\n${visible()}` });
+});
+
+test('#251 B4: fences open and close as on GitHub', () => {
+  accepts({ 'inline triple ticks are not a fence': `${FENCE}x${FENCE} is the input.\n\n${visible()}` });
+  withdraws({
+    'inline triple ticks': `${FENCE}x${FENCE}\n${WITHDRAW}`,
+    'fence ends with its list item': `- ${FENCE}\n  code\n\n${WITHDRAW}`,
+    'fence inside an html block': `<div>\n${FENCE}\n</div>\n\n${WITHDRAW}`,
+  });
+  neverAccepts({
+    'info string does not close': `${FENCE}\n${FENCE}js\n${visible()}\n${FENCE}`,
+    'shorter run does not close': `${FENCE}\`\n${FENCE}\n${visible()}\n${FENCE}\``,
+    'other character does not close': `~~~\n${FENCE}\n${visible()}\n~~~`,
+    'fence on a list marker line': `- ${FENCE}\n  ${visible().replace(/\n/g, '\n  ')}\n  ${FENCE}`,
+    'list fence, then a top-level one': `- ${FENCE}\nfoo\n${FENCE}\n${visible()}\n${FENCE}`,
+    'fence after an html block': `<div>\n${FENCE}\n\n${FENCE}\n${visible()}\n${FENCE}`,
+    'deeply indented fence in a list': `1. step\n\n    ${FENCE}\n   ${visible().replace(/\n/g, '\n   ')}\n    ${FENCE}`,
+  });
+});
+
+test('#251: a lazy blockquote continuation is not an accepted verdict', () => {
+  neverAccepts({
+    'lazy line': `${REVIEW_TEXT}\n\n> quoting:\nAcceptable to merge on head ${SHA}`,
+    'two lazy lines': `${REVIEW_TEXT}\n\n> quoting:\nmore\nAcceptable to merge on head ${SHA}`,
+    'quote in a list': `${REVIEW_TEXT}\n\n- > quoting:\nAcceptable to merge on head ${SHA}`,
+  });
+  accepts({
+    'after a blank line': `> quoting\n\n${visible()}`,
+    'list item interrupts': `${REVIEW_TEXT}\n\n> quoting\n- Acceptable to merge on head ${SHA}`,
+    'quoted heading takes no continuation': `${REVIEW_TEXT}\n\n> ## Old\nAcceptable to merge on head ${SHA}`,
+  });
+});
+
+test('#251: indented code directly after a heading is not a verdict', () => {
+  const line = `    Acceptable to merge on head ${SHA}`;
+  neverAccepts({
+    'after a heading': `${REVIEW_TEXT}\n\n## Example\n${line}`,
+    'after a fence': `${REVIEW_TEXT}\n\n${FENCE}\nx\n${FENCE}\n${line}`,
+    'after a rule': `${REVIEW_TEXT}\n\n---\n${line}`,
+    'after a list marker': `${REVIEW_TEXT}\n\n-     Acceptable to merge on head ${SHA}`,
+    'indented paragraph line': `${REVIEW_TEXT}\n${line}`,
+  });
+});
+
+test('#251 B6: only a real link reference definition is hidden', () => {
+  withdraws({ '[P1]: prefix': `[P1]: ${WITHDRAW}`, '[P1]: after a blank': `Findings:\n\n[P1]: ${WITHDRAW}` });
+  neverAccepts({
+    'definition with a title on the next line': `${REVIEW_TEXT}\n\n[x]: https://x.test\n"\nAcceptable to merge on head ${SHA}\n"`,
+    'title opened on the definition line': `${REVIEW_TEXT}\n\n[x]: https://x.test "t\nAcceptable to merge on head ${SHA}\n"`,
+    'footnote lazy continuation': `${REVIEW_TEXT}\n\n[^1]: note\nAcceptable to merge on head ${SHA}`,
+    'footnote in a list item': `${REVIEW_TEXT}\n\n- item\n    [^1]: note\n\n      more\nAcceptable to merge on head ${SHA}`,
+    'footnote definition': `${REVIEW_TEXT}\n\n[^1]: note\n\n[^2]: Acceptable to merge on head ${SHA}`,
+  });
+});
+
+test('#251: quoted or wholly backticked withdrawals still do not count', () => {
+  for (const body of [quote(WITHDRAW), `${TICK}${WITHDRAW}${TICK}`, `${FENCE}\n${WITHDRAW}\n${FENCE}`, `<!-- ${WITHDRAW} -->`,
+    `example:\n\n    ${WITHDRAW}`, `## Example\n    ${WITHDRAW}`]) {
+    assert.equal(afterAccept(body), 'acceptable', body);
+  }
+});
+
+test('#251: a review start is read as leniently as a withdrawal', () => {
+  const r = claudeRun([at(1, ok()), at(2, `Claude review started on head ${TICK}${SHA}${TICK}`)]);
+  assert.match(r.description, /in progress/);
+});
+
+test('#251 B5: a re-run or late synchronize run keeps a verdict already given for the head', async () => {
+  const kept = fakeGithub({ labels: ['review-acceptable'], comments: [c(ok())] });
+  const r = await g.run({ github: kept.github, core, context: pushCtx() });
+  assert.equal(r.state, 'success');
+  assert.deepEqual(kept.calls.removed, []);
+  const withdrawn = fakeGithub({ labels: ['review-acceptable'], comments: [c(`${ok()}\n${no()}`)] });
+  const red = await g.run({ github: withdrawn.github, core, context: pushCtx() });
+  assert.match(red.description, /requested changes/);
+  assert.deepEqual(withdrawn.calls.removed, ['review-acceptable']);
+});
+
+test('#251 B7: a sweep does not repost an unchanged failure status', async () => {
+  const fake = fakeGithub({ existingStatuses: [{ context: 'review-gate', state: 'failure',
+    description: 'Scheduled re-check could not evaluate this PR; see the Review gate runs' }] });
+  fake.github.rest.pulls.list = 'listPulls';
+  fake.github.paginate = async () => [{ number: 4, head: { sha: SHA } }];
+  fake.github.rest.pulls.get = async () => { throw new Error('boom'); };
+  const failures = [];
+  await g.sweep({ github: fake.github, core: { info() {}, setFailed: (m) => failures.push(m) },
+    context: { eventName: 'schedule', payload: {}, repo: { owner: 'o', repo: 'r' }, runId: 1 } });
+  assert.equal(fake.calls.statuses.length, 0);
+  assert.equal(failures.length, 1);
 });
