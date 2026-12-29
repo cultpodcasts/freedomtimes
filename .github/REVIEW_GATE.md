@@ -30,7 +30,7 @@ Write the gate lines as plain Markdown. A heading, list marker or emphasis befor
 
 For a line that can turn the gate green, the script ignores HTML comments (an unclosed one hides the rest of the body), quoted lines and any line that continues a quote without a blank line between, code blocks and inline code, link-reference definitions, images and link destinations, and everything from a footnote definition onwards. So do not put a gate line in backticks or a quote, and leave a blank line after a quote.
 
-A line with inline code or an image on it is not a gate line. A body with a link more complex than `[text](url "title")` (nested brackets, a title with parentheses or a line break, or a backslash in the URL or title) has no verdict. A link-reference definition is ignored inside a list item too, and one whose label runs over two lines hides everything up to the next blank line.
+A line with inline code or an image on it is not a gate line. A body with a link more complex than `[text](url "title")` (nested brackets, a title with parentheses or a line break, or a backslash in the URL or title) has no verdict. The same goes for a body where a link-reference title runs on to the next line in a list item (or under a two-line label), or where a line numbered other than 1 follows an unclosed backtick in the same paragraph.
 
 A body with raw HTML beyond a small allow-list has no verdict at all. Put any other angle-bracket text, such as generics or placeholders, in backticks.
 

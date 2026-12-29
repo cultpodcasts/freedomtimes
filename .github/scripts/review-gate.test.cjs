@@ -1338,6 +1338,7 @@ test('#282: a definition in a list item or with a two-line label hides its title
   });
   accepts({
     'finding label in a list item': `- [P1]: the walk stops early\n\n${visible()}`,
+    'finding label with quotes and parentheses': `- [P1]: the "walk" stops (early)\n- [P2]: walk (see\n  below)\n\n${visible()}`.replace('walk (see', 'see the walk (see'),
     'wrapped link': `[the\nrun](https://x.test/1) passed.\n\n${visible()}`,
   });
 });
@@ -1351,9 +1352,43 @@ test('#282: a list marker that starts no item does not end a code span', () => {
     'comment': inCode('2. <!-- a'),
     'inside a list item': `${REVIEW_TEXT}\n\n- shown: \`\n  2. <p>\n  ${PHRASE}\n  \``,
   });
-  neverAccepts({ 'a quote after a table': `${REVIEW_TEXT}\n\n| a |\n|---|\n| b |\n2. > quoted:\n${PHRASE}` });
-  accepts({ 'numbered list items': `1. one\n2. <p>two</p>\n\n${visible()}` });
-  withdraws({ 'visible after a text marker fence': `see\n2. ~~~\n${WITHDRAW}` });
+  accepts({
+    'numbered list items': `1. one\n2. <p>two</p>\n\n${visible()}`,
+    'numbered items with code': `1. run \`a\`\n2. run \`b\`\n\n${visible()}`,
+    'numbered item after an unpaired tick': `1. a \` tick\n2. two\n\n${visible()}`,
+  });
+});
+
+// Regressions found in review of PR 287: each of these reads as it does on main.
+test('#282: an empty definition label does not swallow a fence', () => {
+  const openers = { 'empty label in a list': '- [P1]:', 'open title in a list': '- [x]: https://x.test "t' };
+  for (const [name, opener] of Object.entries(openers)) {
+    for (const fence of [FENCE, '~~~']) {
+      neverAccepts({ [`${name}, ${fence}`]: `${REVIEW_TEXT}\n\n${opener}\n${fence}\nexample output\n\n${PHRASE}\n${fence}` });
+    }
+  }
+  accepts({ 'label, fence, then the verdict': `- [P1]:\n${FENCE}\na\n\nb\n${FENCE}\n\n${visible()}` });
+});
+
+test('#282: dashes under a paragraph end it, so a numbered marker starts a list', () => {
+  for (const dashes of ['-', '--']) {
+    neverAccepts({
+      [`${dashes} then a quote`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n2. > earlier:\n${PHRASE}`,
+      [`${dashes} then a fence`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n2. ~~~\n   ${PHRASE}\n   ~~~`,
+    });
+    withdraws({ [`${dashes} then a closed fence`]: `Findings\n${dashes}\n2. ${FENCE}\n   x\n   ${FENCE}\n\n${WITHDRAW}` });
+  }
+  // lazy in a list item: the dashes are text and the code span runs on
+  neverAccepts({ 'lazy dashes': `${REVIEW_TEXT}\n\n- shown: \`\n--\n${PHRASE}\n\`` });
+});
+
+test('#282: a table needs no pipe, and checking for one stays linear', () => {
+  for (const row of [':-:', ':--', '--:']) {
+    neverAccepts({ [row]: `${REVIEW_TEXT}\n\na\n${row}\n2. > q\n${PHRASE}` });
+  }
+  const started = Date.now();
+  g.renderedText('a\n'.repeat(32000));
+  assert.ok(Date.now() - started < 5000);
 });
 
 test('#282: a linked sha between code spans holding angle brackets still withdraws', () => {
