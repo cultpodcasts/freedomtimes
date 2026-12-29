@@ -24,6 +24,7 @@ import {
 	buildBlueskyDraft,
 	buildBlueskyRecord,
 	postToBluesky,
+	readBlueskyCardImageFromMedia,
 	readBlueskyConfig,
 	readResponseBodyCapped,
 	utf8ByteRange,
@@ -590,6 +591,66 @@ describe('Bluesky client (mocked)', () => {
 		assert.equal(await run({ create: () => json(502, {}) }), false);
 		assert.equal(await run({ create: () => Promise.reject(new Error('socket hang up')) }), false);
 		assert.equal(await run({ create: () => json(200, {}) }), false);
+	});
+});
+
+describe('card image left off (#268)', () => {
+	const IMAGE_URL = 'https://freedomtimes.news/_emdash/api/media/file/og.png';
+	const object = (size: number, contentType = 'image/png') => ({
+		size,
+		httpMetadata: { contentType },
+		arrayBuffer: async () => new ArrayBuffer(size),
+	});
+	const bucket = (obj: ReturnType<typeof object> | null) => ({ get: async () => obj });
+
+	it('the MEDIA read says why it gave no image', async () => {
+		const read = (obj: ReturnType<typeof object> | null) => readBlueskyCardImageFromMedia(bucket(obj), 'og.png');
+		assert.deepEqual(await read(null), { leftOff: 'missing' });
+		assert.deepEqual(await read(object(0)), { leftOff: 'missing' });
+		assert.deepEqual(await read(object(BLUESKY_CARD_IMAGE_MAX_BYTES + 1)), { leftOff: 'too-large' });
+		assert.deepEqual(await read(object(4, 'text/html')), { leftOff: 'not-image' });
+		assert.deepEqual(await readBlueskyCardImageFromMedia(undefined, 'og.png'), { leftOff: 'unreadable' });
+		assert.deepEqual(await read(object(4)), { bytes: new Uint8Array(4), mimeType: 'image/png' });
+	});
+
+	it('the post carries a warning naming the reason, and none when the image goes or there is none', async () => {
+		const post = async (
+			cardImageUrl: string | null,
+			readCardImageBytes?: Parameters<typeof postToBluesky>[2]['readCardImageBytes'],
+			over: Parameters<typeof mockBluesky>[0] = {},
+		) => {
+			const bsky = mockBluesky(over);
+			const draft = buildBlueskyDraft({ title: 'T', description: '', url: articleUrl('s'), cardImageUrl });
+			const shared = await postToBluesky({ handle: 'h', appPassword: 'p' }, draft, { fetch: bsky.fetch, now: () => new Date(), readCardImageBytes });
+			assert.equal(bsky.creates(), 1);
+			return shared.warning;
+		};
+		const ok = async () => ({ bytes: Uint8Array.from([1]), mimeType: 'image/png' });
+		assert.equal(await post(IMAGE_URL, ok), undefined);
+		assert.equal(await post(null, ok), undefined);
+		assert.match((await post(IMAGE_URL, async () => ({ leftOff: 'too-large' as const }))) ?? '', /left off.*over Bluesky's 1 MB limit/);
+		assert.match((await post(IMAGE_URL, async () => null)) ?? '', /missing or empty/);
+		assert.match((await post(IMAGE_URL, async () => ({ bytes: Uint8Array.from([1]), mimeType: 'text/html' }))) ?? '', /not an image/);
+		assert.match((await post(IMAGE_URL, async () => Promise.reject(new Error('R2 down')))) ?? '', /could not be read/);
+		assert.match((await post(IMAGE_URL, ok, { upload: () => json(500, {}) })) ?? '', /upload to Bluesky failed/);
+		assert.match((await post(IMAGE_URL, ok, { upload: () => json(200, {}) })) ?? '', /upload to Bluesky failed/);
+		// HTTP path (no local reader).
+		assert.match((await post(IMAGE_URL, undefined, { image: () => new Response(null, { status: 404 }) })) ?? '', /missing or empty/);
+		const huge = () =>
+			new Response(new Uint8Array(BLUESKY_CARD_IMAGE_MAX_BYTES + 1), { status: 200, headers: { 'content-type': 'image/png' } });
+		assert.match((await post(IMAGE_URL, undefined, { image: huge })) ?? '', /1 MB limit/);
+	});
+
+	it('the panel says so in the toast and still says so when reopened', async () => {
+		const { deps } = harness({
+			post: { ...POST, cardImageUrl: IMAGE_URL },
+			readCardImageBytes: async () => ({ leftOff: 'too-large' as const }),
+		});
+		const preview = await load(deps);
+		const clicked = await act(deps, 'bluesky_post', findButton(preview.blocks, 'bluesky_post')?.value);
+		assert.match(clicked.toast?.message ?? '', /^Posted to Bluesky\. The card image was left off.*1 MB/);
+		assert.match(JSON.stringify(clicked.blocks), /card image was left off/);
+		assert.match(JSON.stringify((await load(deps)).blocks), /card image was left off/);
 	});
 });
 
