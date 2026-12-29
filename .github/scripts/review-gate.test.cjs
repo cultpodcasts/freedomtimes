@@ -1316,3 +1316,84 @@ test('PR281: a code span in a table or HTML block does not hide a withdrawal', (
     'html block': `<div>\n\`${WITHDRAW}\`\n</div>`,
   });
 });
+
+// ---- Leftovers from PR 281 (#282) ----
+test('#282: an escaped quote or parenthesis cannot put the verdict in a tooltip', () => {
+  neverAccepts({
+    'escaped double quote': `${REVIEW_TEXT}\n\n[ok](u "\\")\n${PHRASE}\n")`,
+    'escaped single quote': `${REVIEW_TEXT}\n\n[ok](u '\\')\n${PHRASE}\n')`,
+    'escaped paren in destination': `${REVIEW_TEXT}\n\n[ok](u\\) "\n${PHRASE}\n")`,
+  });
+});
+
+test('#282: a definition in a list item or with a two-line label hides its title', () => {
+  neverAccepts({
+    'in a list item': `${REVIEW_TEXT}\n\n- [x]: https://x.test "\n${PHRASE}\n"`,
+    'item after a paragraph': `${REVIEW_TEXT}\n- [x]: https://x.test "\n${PHRASE}\n"`,
+    'title on the next line': `${REVIEW_TEXT}\n\n1. [x]: https://x.test\n"\n${PHRASE}\n"`,
+    'deeper in a list': `${REVIEW_TEXT}\n\n- item\n\n    [x]: https://x.test "\n${PHRASE}\n"`,
+    'two-line label': `${REVIEW_TEXT}\n\n[a\nb]: https://x.test "\n${PHRASE}\n"`,
+    'two-line label in a list item': `${REVIEW_TEXT}\n\n- [a\n  b]: https://x.test "\n${PHRASE}\n"`,
+    'escaped bracket in label': `${REVIEW_TEXT}\n\n[a\\]]: https://x.test "\n${PHRASE}\n"`,
+  });
+  accepts({
+    'finding label in a list item': `- [P1]: the walk stops early\n\n${visible()}`,
+    'finding label with quotes and parentheses': `- [P1]: the "walk" stops (early)\n- [P2]: walk (see\n  below)\n\n${visible()}`.replace('walk (see', 'see the walk (see'),
+    'wrapped link': `[the\nrun](https://x.test/1) passed.\n\n${visible()}`,
+  });
+});
+
+test('#282: a list marker that starts no item does not end a code span', () => {
+  const inCode = (marker) => `${REVIEW_TEXT}\n\nshown: \`\n${marker}\n${PHRASE}\n\``;
+  neverAccepts({
+    'html block tag': inCode('2. <p>'),
+    'quote': inCode('2. >'),
+    'fence': inCode('2. ~~~\n~~~'),
+    'comment': inCode('2. <!-- a'),
+    'inside a list item': `${REVIEW_TEXT}\n\n- shown: \`\n  2. <p>\n  ${PHRASE}\n  \``,
+  });
+  accepts({
+    'numbered list items': `1. one\n2. <p>two</p>\n\n${visible()}`,
+    'numbered items with code': `1. run \`a\`\n2. run \`b\`\n\n${visible()}`,
+    'numbered item after an unpaired tick': `1. a \` tick\n2. two\n\n${visible()}`,
+  });
+});
+
+// Regressions found in review of PR 287: each of these reads as it does on main.
+test('#282: an empty definition label does not swallow a fence', () => {
+  const openers = { 'empty label in a list': '- [P1]:', 'open title in a list': '- [x]: https://x.test "t' };
+  for (const [name, opener] of Object.entries(openers)) {
+    for (const fence of [FENCE, '~~~']) {
+      neverAccepts({ [`${name}, ${fence}`]: `${REVIEW_TEXT}\n\n${opener}\n${fence}\nexample output\n\n${PHRASE}\n${fence}` });
+    }
+  }
+  accepts({ 'label, fence, then the verdict': `- [P1]:\n${FENCE}\na\n\nb\n${FENCE}\n\n${visible()}` });
+});
+
+test('#282: dashes under a paragraph end it, so a numbered marker starts a list', () => {
+  for (const dashes of ['-', '--']) {
+    neverAccepts({
+      [`${dashes} then a quote`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n2. > earlier:\n${PHRASE}`,
+      [`${dashes} then a fence`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n2. ~~~\n   ${PHRASE}\n   ~~~`,
+    });
+    withdraws({ [`${dashes} then a closed fence`]: `Findings\n${dashes}\n2. ${FENCE}\n   x\n   ${FENCE}\n\n${WITHDRAW}` });
+  }
+  // lazy in a list item: the dashes are text and the code span runs on
+  neverAccepts({ 'lazy dashes': `${REVIEW_TEXT}\n\n- shown: \`\n--\n${PHRASE}\n\`` });
+});
+
+test('#282: a table needs no pipe, and checking for one stays linear', () => {
+  for (const row of [':-:', ':--', '--:']) {
+    neverAccepts({ [row]: `${REVIEW_TEXT}\n\na\n${row}\n2. > q\n${PHRASE}` });
+  }
+  const started = Date.now();
+  g.renderedText('a\n'.repeat(32000));
+  assert.ok(Date.now() - started < 5000);
+});
+
+test('#282: a linked sha between code spans holding angle brackets still withdraws', () => {
+  withdraws({
+    'linked sha': `\`a<b\` Changes requested on head [${SHA}](https://x.test/c) \`c>d\``,
+    'across lines': `\`Map<string\`\nChanges requested on head [${SHA}](u)\n\`>\``,
+  });
+});

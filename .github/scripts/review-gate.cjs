@@ -129,16 +129,47 @@ const FOOTNOTE_DEFINITION_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[\^[^\]\
 // A definition that is not finished on its line: a title left open, or nothing after the colon.
 const OPEN_DEFINITION_RE = /^ {0,3}\[[^\]\n]+\]:(?:[ \t]*$|[ \t]*\S+[ \t]+["'(])/;
 
+// Two constructs the walk below does not model. Rather than change how it reads them, the strict
+// reading marks the whole body as doubtful (no verdict).
+// A definition whose title runs past its line, so hides what follows: in a list item, or with a
+// label over two lines or holding an escaped bracket. Matched against the rest of the paragraph.
+const HIDING_DEFINITION_RE = /^\[(?!\^)(?:[^[\]\\]|\\[\s\S])+\]:\s*(?:<[^<>\n]*>|\S+)\s+(?:"(?:[^"\\\n]|\\.)*\n|'(?:[^'\\\n]|\\.)*\n|\((?:[^()\\\n]|\\.)*\n)/;
+const PLAIN_DEFINITION_START_RE = /^ {0,3}\[[^\]\\\n]+\]:/;
+const LIST_MARKERS_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*/;
+
+// The rest of the paragraph from line i (up to a blank line, or a little over a label's 999).
+function paragraphFrom(lines, i, first) {
+  let text = first;
+  for (let j = i + 1; j < lines.length && lines[j].trim() !== '' && text.length <= 2000; j++) {
+    // A second `[` before any `]` means the first one opens no label: stop here (and stay quick).
+    if (!text.includes(']') && text.indexOf('[', 1) !== -1) break;
+    text += `\n${lines[j]}`;
+  }
+  return text;
+}
+
+// The length of the backtick run still open after this line (0: none).
+function openBackticks(line, open) {
+  for (const [run] of line.matchAll(/`+/g)) {
+    if (open === 0) open = run.length;
+    else if (run.length === open) open = 0;
+  }
+  return open;
+}
+
 const indentOf = (line) => line.match(/^[ \t]*/)[0].replace(/\t/g, '    ').length;
 
 // Splits a body into the chunks a code span or inline comment cannot cross, leaving out quoted
 // lines, code blocks and definitions. Each is { text, literal }; literal: raw HTML, where
 // backticks and backslashes mean nothing. keepComments: HTML comment blocks are kept verbatim.
+// The strict reading sets .doubtful on the result when it cannot tell what is hidden.
 function blockChunks(body, { strict, keepComments = false }) {
   const chunks = [];
   let current = [];
   let html = false;
+  let ticks = 0; // the backtick run left open in the current chunk
   const flush = () => {
+    ticks = 0;
     if (current.length) chunks.push({ text: current.join('\n'), literal: html });
     current = [];
   };
@@ -150,7 +181,8 @@ function blockChunks(body, { strict, keepComments = false }) {
   let quoteParagraph = false; // a quoted paragraph that an unmarked line would lazily continue
   let definition = false;
   let title = false; // strict: inside a definition's title, up to the next blank line
-  for (const line of String(body).split(/\r?\n/)) {
+  const lines = String(body).split(/\r?\n/);
+  for (const [index, line] of lines.entries()) {
     const blank = line.trim() === '';
     const indent = indentOf(line);
     if (comment) {
@@ -192,6 +224,15 @@ function blockChunks(body, { strict, keepComments = false }) {
       codeBlock = true;
       flush();
       continue;
+    }
+    if (strict) {
+      // A number other than 1 does not interrupt a paragraph, so an open code span runs on.
+      if (ticks && item && indent >= listColumn && /\d/.test(item[2]) && !/^1[.)]$/.test(item[2])) {
+        chunks.doubtful = true;
+      }
+      const bare = line.replace(LIST_MARKERS_RE, '');
+      if (bare.startsWith('[') && !PLAIN_DEFINITION_START_RE.test(line)
+        && HIDING_DEFINITION_RE.test(paragraphFrom(lines, index, bare))) chunks.doubtful = true;
     }
     // Inside an HTML block `>` is literal text; only the strict reading drops it there.
     if (QUOTE_RE.test(line) && (strict || !html)) {
@@ -278,6 +319,7 @@ function blockChunks(body, { strict, keepComments = false }) {
       continue;
     }
     current.push(line);
+    ticks = openBackticks(line, ticks);
     paragraph = true;
   }
   flush();
@@ -370,9 +412,10 @@ function withdrawalText(body) {
     return quotes ? PLACEHOLDER : content;
   };
   const text = scanInline(blockChunks(body, { strict: false }), { code });
-  // Read both as written and with tags and links reduced, so that a reduction which takes too
-  // much cannot lose a line.
-  return `${plain(text)}\n\n${plain(reduceLinks(text.replace(/<\/?[a-z][^<>]*>/gi, '')))}`;
+  // Read as written, with links reduced, and with tags removed too, so that a reduction which
+  // takes too much cannot lose a line.
+  const readings = [text, reduceLinks(text), reduceLinks(text.replace(/<\/?[a-z][^<>]*>/gi, ''))];
+  return readings.map(plain).join('\n\n');
 }
 
 // Raw HTML that renders no hidden text: no attributes (except href on <a>, open on <details>).
@@ -414,7 +457,8 @@ function stripSafeHtml(text) {
 
 // A link or image simple enough for reduceLinks: no nested brackets, a destination without
 // spaces (one level of parentheses) and a title on one line without quotes or parentheses.
-const SIMPLE_LINK_RE = /\[[^[\]]*\]\((?:[^()\s"'<>]|\([^()\s]*\))*(?:[ \t]+(?:"[^"()\n]*"|'[^'()\n]*'))?[ \t]*\)/g;
+// No backslash in either: an escaped quote or `)` does not end them, so the match would stop early.
+const SIMPLE_LINK_RE = /\[[^[\]]*\]\((?:[^()\s"'<>\\]|\([^()\s\\]*\))*(?:[ \t]+(?:"[^"()\n\\]*"|'[^'()\n\\]*'))?[ \t]*\)/g;
 
 // The strict reading: what a reader of the PR page certainly sees. No HTML comments (an unclosed
 // `<!--` hides the rest of the body), no raw HTML beyond SAFE_TAGS (else unsafe: no text at
@@ -423,9 +467,10 @@ const SIMPLE_LINK_RE = /\[[^[\]]*\]\((?:[^()\s"'<>]|\([^()\s]*\))*(?:[ \t]+(?:"[
 // body has no verdict either. Returns { text, unsafe, html } (html: unsafe because of raw HTML).
 function renderParts(body) {
   if (typeof body !== 'string' || body.length === 0) return { text: '', unsafe: false };
-  const safe = stripSafeHtml(scanInline(blockChunks(body, { strict: true }), { code: dropCode, unclosedHides: true }));
+  const chunks = blockChunks(body, { strict: true });
+  const safe = stripSafeHtml(scanInline(chunks, { code: dropCode, unclosedHides: true }));
   if (safe === null) return { text: '', unsafe: true, html: true };
-  if (safe.replace(SIMPLE_LINK_RE, '').includes('](')) return { text: '', unsafe: true, html: false };
+  if (chunks.doubtful || safe.replace(SIMPLE_LINK_RE, '').includes('](')) return { text: '', unsafe: true, html: false };
   return { text: reduceLinks(safe), unsafe: false };
 }
 
