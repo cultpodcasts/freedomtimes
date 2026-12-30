@@ -24,7 +24,8 @@ export const GET: APIRoute = async (context) => {
 	const { searchParams } = context.url;
 	// Confirmation links carry `token`, unsubscribe links `unsubscribe`, form redirects `result`.
 	if (['token', 'result', 'unsubscribe'].some((name) => searchParams.has(name))) {
-		return confirmationPage(context);
+		// EmDash sets `locals.emdash` at runtime; the adapter's `Locals` type does not declare it.
+		return confirmationPage({ url: context.url, locals: context.locals as Parameters<typeof confirmationPage>[0]['locals'] });
 	}
 	return newsletterSignupFormResponse();
 };
