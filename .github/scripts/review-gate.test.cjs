@@ -1397,3 +1397,58 @@ test('#282: a linked sha between code spans holding angle brackets still withdra
     'across lines': `\`Map<string\`\nChanges requested on head [${SHA}](u)\n\`>\``,
   });
 });
+
+// ---- Block-model gaps (#291) ----
+test('#291: a numbered line mid-paragraph does not hide a visible withdrawal', () => {
+  withdraws({
+    'tilde fence': `Findings:\n2. ~~~\n   ${WITHDRAW}`,
+    'backtick fence': `Findings:\n2. ${FENCE}\n   ${WITHDRAW}`,
+    'inside a list item': `- findings:\n  2. ~~~\n     ${WITHDRAW}`,
+  });
+});
+
+test('#291: a numbered line mid-paragraph that looks like a block opener gives no verdict', () => {
+  neverAccepts({
+    'code span after a tag': `${REVIEW_TEXT}\n2. <p>\n\`\n${PHRASE}\n\``,
+    'fence closed for the script only': `${REVIEW_TEXT}\n2. ~~~\n~~~\n\n${PHRASE}`,
+  });
+  accepts({
+    'a list after a blank line': `Seen:\n\n2. > q\n3. ${FENCE}\n   x\n   ${FENCE}\n\n${visible()}`,
+    'a numbered list with tags': `1. one\n2. <p>two</p>\n\n${visible()}`,
+    'numbered text mid-paragraph': `Seen:\n2. two\n\n${visible()}`,
+  });
+});
+
+test('#291: a short heading underline does not leave a definition readable', () => {
+  for (const dashes of ['-', '--']) {
+    neverAccepts({
+      [`${dashes} then a title`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n[x]: https://x.test "\n${PHRASE}\n"`,
+      [`${dashes} then a two-line label`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n[a\nb]: https://x.test "\n${PHRASE}\n"`,
+    });
+  }
+  accepts({ 'underline then a link': `Notes\n--\n[the run](https://x.test/1) passed.\n\n${visible()}` });
+});
+
+test('#291: an empty item does not end an open code span', () => {
+  for (const marker of ['*', '+', '1.', '2.']) {
+    neverAccepts({ [marker]: `${REVIEW_TEXT}\n\nshown: \`\n${marker}\n${PHRASE}\n\`` });
+  }
+  accepts({ 'empty item with no open span': `Seen \`a\`\n*\n\n${visible()}` });
+});
+
+test('#291: an unfinished title does not swallow a block opener', () => {
+  neverAccepts({
+    'fence': `${REVIEW_TEXT}\n\n[x]: u "t\n${FENCE}\n\n${PHRASE}\n${FENCE}`,
+    'tilde fence after a bare label': `${REVIEW_TEXT}\n\n[P1]:\n~~~\ncode\n\n${PHRASE}\n~~~`,
+    'title on the next line': `${REVIEW_TEXT}\n\n[x]: u\n"t\n~~~\n\n${PHRASE}\n~~~`,
+    'raw html': `${REVIEW_TEXT}\n\n[x]: u "t\n<style>\n\n${PHRASE}\n</style>`,
+  });
+  accepts({ 'destination on the next line': `[x]:\n<https://x.test/1>\n\n${visible()}` });
+});
+
+test('#291: a title ending in a backslash, or a label with an escaped bracket, still hides', () => {
+  neverAccepts({
+    'backslash': `${REVIEW_TEXT}\n\n- [x]: https://x.test "a\\\n${PHRASE}\n"`,
+    'escaped bracket in a two-line label': `${REVIEW_TEXT}\n\n[a\\[\nb]: https://x.test "\n${PHRASE}\n"`,
+  });
+});
