@@ -1,6 +1,6 @@
 /**
  * `/newsletter` (injected by astro.config.ts in staging builds only): the signup form, and the
- * plugin's own confirmation and result page when there is a `token` or `result`.
+ * plugin's own page when there is a `token` (confirm), `unsubscribe` or `result`.
  * Always needs a session while the path is not in PUBLIC_READER_PATHS.
  */
 import { GET as confirmationPage } from '@cultpodcasts/emdash-newsletter/page';
@@ -22,7 +22,8 @@ export const GET: APIRoute = async (context) => {
 	if (session instanceof Response) return session;
 
 	const { searchParams } = context.url;
-	if (searchParams.has('token') || searchParams.has('result')) {
+	// Confirmation links carry `token`, unsubscribe links `unsubscribe`, form redirects `result`.
+	if (['token', 'result', 'unsubscribe'].some((name) => searchParams.has(name))) {
 		return confirmationPage(context);
 	}
 	return newsletterSignupFormResponse();

@@ -57,14 +57,19 @@ So on staging, anything that cannot sign in is refused, including inbox-provider
 
 ## Newsletter (staging builds only, in testing, #256)
 
-The staging deploy sets `FT_NEWSLETTER=on`, which registers the `emdash-newsletter` plugin and the `/newsletter` page. Production builds have neither. `/newsletter` needs a Freedom Times session.
+The staging deploy sets `FT_NEWSLETTER=on`, which registers the `emdash-newsletter` plugin and the `/newsletter` page. Production builds have neither. `/newsletter` (signup form, confirmation, unsubscribe and result pages) needs a Freedom Times session.
 
 - Packages are `npm pack` tarballs in `web/vendor/` until the first release. **Replace them with the published packages before this is used in production.**
-- Email goes through Amazon SES. Its region and access keys, and the From address, are entered in the admin at `/_emdash/admin/plugins-manager/emdash-newsletter/settings`. Until they are, signup answers "unavailable" and the Worker log lists what is missing. SES sending has never been tried against AWS.
-- The confirmation link needs a session like the rest of `/newsletter`. Opened signed out, it goes to the login wall as `/?next=…` with the token, and signing in returns to it.
+- Email goes through Amazon SES. Its region and access keys, and the From address, are entered in the admin at `/_emdash/admin/plugins-manager/emdash-newsletter/settings`. Until they are, signup answers "unavailable" and the Worker log lists what is missing. Sending a test round-up also needs the test address setting; sending to subscribers needs the postal address.
+- Confirmation and unsubscribe links need a session like the rest of `/newsletter`. Opened signed out, they go to the login wall as `/?next=…` with the token, and signing in returns to it.
+- A mail program's one-click unsubscribe posts to the plugin route without a session, so on locked staging it is refused.
+- The admin has **Round-up**, **Subscribers** and **Suppressions** pages under the plugin.
 - `EMDASH_SITE_URL` (staging var) is the address used in emailed links.
 - Signup also needs the `EMDASH_ENCRYPTION_KEY` Worker secret (check `npx wrangler secret list --env staging` first, so an existing key is not replaced). Without it the site builds and runs, and only signup is refused.
-- The scheduled purge of unconfirmed signups does **not** run: the Worker has no `scheduled()` handler or Cron Trigger. The first signup of each hour purges one batch, so the 7-day limit is not guaranteed.
+- Plugin tasks do **not** run: the Worker has no `scheduled()` handler or Cron Trigger. So:
+  - an approved round-up goes out only when **Send next batch now** is pressed on the Round-up page (5 emails a press);
+  - the purge of unconfirmed signups runs only as the first signup of each hour (one batch), so the 7-day limit is not guaranteed;
+  - delivery records that an unsubscribe queued for later removal stay.
 - Staging is shared: another PR's staging deploy replaces this build. To put it back, re-run the staging job of this PR's **Deploy Worker** run.
 
 ## Temporary smoke test (staging → public)

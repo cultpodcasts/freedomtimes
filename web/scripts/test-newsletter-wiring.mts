@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { newsletterSignupFormResponse } from '../src/newsletter/signup-form.ts';
+import { sanitizeReturnToPath } from '../src/lib/auth-return-to.ts';
 import { requireReaderPageSession } from '../src/lib/editorial-session.ts';
 import { secureAccessWallResponse } from '../src/lib/secure-access-wall.ts';
 
@@ -33,6 +34,16 @@ describe('newsletter wiring', () => {
 		assert.ok(gate > 0);
 		assert.ok(gate < page.indexOf('return confirmationPage('));
 		assert.ok(gate < page.indexOf('return newsletterSignupFormResponse('));
+	});
+
+	it('hands confirmation, unsubscribe and result links to the plugin page', () => {
+		assert.match(read('../src/newsletter/page.ts'), /\['token', 'result', 'unsubscribe'\]\.some\(/);
+	});
+
+	it('keeps an unsubscribe token through the login wall', async () => {
+		const token = `u1.${'a'.repeat(43)}.weekly.${'b'.repeat(43)}`;
+		const url = new URL(`https://staging.freedomtimes.news/newsletter?unsubscribe=${token}`);
+		assert.equal(sanitizeReturnToPath(url.pathname + url.search), `/newsletter?unsubscribe=${token}`);
 	});
 
 	it('keeps the confirmation token through the login wall', async () => {
