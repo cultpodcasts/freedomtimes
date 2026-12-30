@@ -18,8 +18,8 @@
 		{
 			"binding": "DB",
 			"database_name": "freedomtimes-alerts-intake",
-			// Placeholder: paste the id printed by `wrangler d1 create` (runbook step 2).
-			"database_id": "00000000-0000-0000-0000-000000000000",
+			// Freedom Times' database. In another account, replace it with your own (runbook step 2).
+			"database_id": "349dafa3-f8f2-484f-a4cb-bd6743f09ae0",
 			"migrations_dir": "../infra/alerts-database/migrations"
 		}
 	]
