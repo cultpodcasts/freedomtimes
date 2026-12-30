@@ -52,7 +52,7 @@ npm ci
 npx wrangler d1 create freedomtimes-alerts-intake
 ```
 
-Paste the printed id over the zeros in `alerts-worker/wrangler.jsonc` (`database_id`) and commit that. If wrangler offers to add the binding for you, decline.
+Paste the printed id over the `database_id` in `alerts-worker/wrangler.jsonc` (the committed one is Freedom Times') and commit that. For your own account, change `account_id` there too. If wrangler offers to add the binding for you, decline.
 
 ### 3. Apply the migration
 
