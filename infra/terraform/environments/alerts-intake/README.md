@@ -38,14 +38,18 @@ Terraform sets the action only when it creates the rule, and ignores it afterwar
 
 ## Importing what was made by hand
 
-The ids are in the dashboard or the API (`wrangler d1 list` prints the database's).
+The ids are in the dashboard or the API (`wrangler d1 list` prints the database's). The list of routing rules includes `newsroom@` and the others: take the id of the rule whose address is `alerts@freedomtimes.news`, and check it before importing. Importing another rule and applying would repoint it, so its own address would stop being matched.
 
 ```powershell
 ./run.ps1 import cloudflare_d1_database.alerts <account_id>/<database_id>
 ./run.ps1 import cloudflare_email_routing_rule.alerts <zone_id>/<rule_id>
 ```
 
-Then plan. It should show no replacement. A change of the rule's name is expected.
+Then plan. It should show no replacement, and for the rule the only change allowed is `name`. If `matchers` or anything else on the rule would change, do not apply. Remove it from state, then import the right id:
+
+```powershell
+./run.ps1 state rm cloudflare_email_routing_rule.alerts
+```
 
 ## Removing it
 
