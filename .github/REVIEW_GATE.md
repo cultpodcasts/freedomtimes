@@ -32,6 +32,13 @@ For a line that can turn the gate green, the script ignores HTML comments (an un
 
 A line with inline code or an image on it is not a gate line. A body with a link more complex than `[text](url "title")` (nested brackets, a title with parentheses or a line break, or a backslash in the URL or title) has no verdict. The same goes for a body where a link-reference title runs on to the next line in a list item (or under a two-line label), or where a line numbered other than 1 follows an unclosed backtick in the same paragraph.
 
+So does a body with any of these, which the script cannot read with certainty:
+
+- a line numbered other than 1, straight after paragraph text, that then opens a quote, a code fence or an angle bracket (put a blank line before the list);
+- an empty `*`, `+` or numbered item after an unclosed backtick;
+- a `-` or `--` heading underline with a link-reference definition on the next line;
+- an unfinished link-reference title followed, before the next blank line, by a code fence, an angle bracket or a footnote.
+
 A body with raw HTML beyond a small allow-list has no verdict at all. Put any other angle-bracket text, such as generics or placeholders, in backticks.
 
 A hidden `<!-- review-gate: acceptable sha=... -->` marker never passes the gate, and neither does an Approve review without the visible line.
