@@ -12,6 +12,8 @@ import {
   shouldDenyEmDashAdminForSiteSession,
   verifyIdToken,
 } from './lib/auth';
+import { SES_REPORTS_SWITCH } from './lib/feature-switches';
+import { getFeatureSwitchState } from './lib/feature-switches-server';
 import { refuseAnonymousPluginRequest } from './lib/plugin-route-guard';
 import { resolveLoginWallGet } from './lib/root-route';
 import {
@@ -452,6 +454,8 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
   const pluginRefusal = await refuseAnonymousPluginRequest({
     locked: isLockedSiteAccess(),
     pathname: path,
+    request: context.request,
+    isSesReportsSwitchOn: async () => (await getFeatureSwitchState(SES_REPORTS_SWITCH)).enabled,
     hasEmDashUser: Boolean((context.locals as { user?: unknown }).user),
     authorizeSiteSession: () => authorizeReaderApiRequest(context),
   });

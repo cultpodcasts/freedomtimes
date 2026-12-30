@@ -2,7 +2,13 @@
  * Admin view model for /admin/feature-switches (PR #198): every registered switch with its effective
  * state, why, and recent audit entries. Switch-specific dependency checks are registered here.
  */
-import { FEATURE_SWITCHES, type FeatureSwitchAuditEntry, type FeatureSwitchState } from './feature-switches';
+import { isLockedSiteAccess } from './auth';
+import {
+	FEATURE_SWITCHES,
+	isFeatureSwitchAvailable,
+	type FeatureSwitchAuditEntry,
+	type FeatureSwitchState,
+} from './feature-switches';
 import { getFeatureSwitchState, readFeatureSwitchAudit } from './feature-switches-server';
 import { NOTIFICATIONS_SWITCH } from './notifications-availability';
 import { getNotificationsState } from './notifications-availability-server';
@@ -21,7 +27,7 @@ export async function getEffectiveSwitchState(name: string): Promise<FeatureSwit
 
 export async function listFeatureSwitchesForAdmin(): Promise<FeatureSwitchAdminRow[]> {
 	return Promise.all(
-		FEATURE_SWITCHES.map(async (definition) => ({
+		FEATURE_SWITCHES.filter((definition) => isFeatureSwitchAvailable(definition, isLockedSiteAccess())).map(async (definition) => ({
 			description: definition.description,
 			state: await getEffectiveSwitchState(definition.name),
 			audit: (await readFeatureSwitchAudit(definition.name)).slice(0, 10),

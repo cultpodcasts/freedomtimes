@@ -18,7 +18,18 @@ export type FeatureSwitchDefinition = {
 	envVar: string;
 	/** Used when neither an override nor the Worker var is set. */
 	defaultEnabled: boolean;
+	/**
+	 * Testing switch: only an admin override turns it on, for this long. The Worker var and
+	 * `defaultEnabled` are ignored, so it is off unless an unexpired override says otherwise.
+	 */
+	expiresAfterMs?: number;
+	/** Listed and changeable only on a locked site (staging); absent on the public site. */
+	lockedSiteOnly?: boolean;
 };
+
+/** Lets Amazon SNS post bounce and complaint reports to locked staging (#295, web/docs/STAGING_ACCESS.md). */
+export const SES_REPORTS_SWITCH = 'staging-ses-reports';
+export const SES_REPORTS_SWITCH_MS = 24 * 60 * 60 * 1000;
 
 export const FEATURE_SWITCHES = [
 	{
@@ -29,12 +40,26 @@ export const FEATURE_SWITCHES = [
 		envVar: 'NOTIFICATIONS_ENABLED',
 		defaultEnabled: true,
 	},
+	{
+		name: SES_REPORTS_SWITCH,
+		label: 'Testing: Amazon SES bounce and complaint reports',
+		description:
+			'Lets anyone on the internet POST to one route, the newsletter email-events route for Amazon SES, so that Amazon SNS can deliver reports. The route still checks the SNS signature and topic ARN. Turns itself off 24 hours after Enable.',
+		envVar: 'STAGING_SES_REPORTS',
+		defaultEnabled: false,
+		expiresAfterMs: SES_REPORTS_SWITCH_MS,
+		lockedSiteOnly: true,
+	},
 ] as const satisfies readonly FeatureSwitchDefinition[];
 
 export type FeatureSwitchName = (typeof FEATURE_SWITCHES)[number]['name'];
 
 export function getFeatureSwitchDefinition(name: string): FeatureSwitchDefinition | undefined {
 	return FEATURE_SWITCHES.find((s) => s.name === name);
+}
+
+export function isFeatureSwitchAvailable(definition: FeatureSwitchDefinition, lockedSite: boolean): boolean {
+	return lockedSite || !definition.lockedSiteOnly;
 }
 
 /** `on`/`true`/`1`/`yes` → true, `off`/`false`/`0`/`no` → false, anything else → undefined (unset). */
@@ -45,14 +70,19 @@ export function parseSwitchValue(raw: string | undefined | null): boolean | unde
 	return undefined;
 }
 
-export type FeatureSwitchOverride = { enabled: boolean; by: string; at: string };
+export type FeatureSwitchOverride = { enabled: boolean; by: string; at: string; expiresAt?: string };
 
 export function parseOverride(raw: string | null | undefined): FeatureSwitchOverride | null {
 	if (!raw) return null;
 	try {
 		const o = JSON.parse(raw) as Partial<FeatureSwitchOverride>;
 		if (typeof o.enabled !== 'boolean') return null;
-		return { enabled: o.enabled, by: String(o.by ?? 'unknown'), at: String(o.at ?? '') };
+		return {
+			enabled: o.enabled,
+			by: String(o.by ?? 'unknown'),
+			at: String(o.at ?? ''),
+			...(typeof o.expiresAt === 'string' ? { expiresAt: o.expiresAt } : {}),
+		};
 	} catch {
 		return null;
 	}
@@ -81,9 +111,20 @@ export function resolveBaseSwitch(
 	definition: FeatureSwitchDefinition,
 	envRaw: string | undefined,
 	override: FeatureSwitchOverride | null,
+	now: number = Date.now(),
 ): Omit<FeatureSwitchState, 'autoOffReason'> {
 	const configured = parseSwitchValue(envRaw);
 	const common = { name: definition.name, label: definition.label, envVar: definition.envVar, configured, override };
+	if (definition.expiresAfterMs !== undefined) {
+		const left = Date.parse(override?.expiresAt ?? '') - now;
+		// A missing or unreadable expiry, or one further away than the switch allows, counts as off.
+		const open = override?.enabled === true && left > 0 && left <= definition.expiresAfterMs;
+		if (open) {
+			return { ...common, enabled: true, source: 'override', reason: `Turned on by ${override.by}; closes ${override.expiresAt}` };
+		}
+		const reason = override?.enabled ? 'Off: the time it was turned on for has passed' : 'Off until an admin turns it on';
+		return { ...common, enabled: false, source: override ? 'override' : 'default', reason };
+	}
 	if (override) {
 		return { ...common, enabled: override.enabled, source: 'override', reason: `Admin override: ${onOff(override.enabled)} (by ${override.by}, ${override.at})` };
 	}

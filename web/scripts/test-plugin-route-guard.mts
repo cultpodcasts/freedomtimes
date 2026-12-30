@@ -19,6 +19,8 @@ const refuse = (over: Partial<Parameters<typeof refuseAnonymousPluginRequest>[0]
 	refuseAnonymousPluginRequest({
 		locked: true,
 		pathname: '/_emdash/api/plugins/newsletter/subscribe',
+		request: new Request('https://staging.freedomtimes.news/_emdash/api/plugins/newsletter/subscribe', { method: 'POST' }),
+		isSesReportsSwitchOn: async () => false,
 		hasEmDashUser: false,
 		authorizeSiteSession: anonymousSite,
 		...over,

@@ -53,7 +53,26 @@ Allowed through:
 
 EmDash still applies each route's own permission and CSRF checks afterwards.
 
-So on staging, anything that cannot sign in is refused, including inbox-provider one-click unsubscribe and email-provider delivery, bounce and complaint webhooks. Test those flows from a signed-in browser, or with the temporary smoke test below.
+### The one exception: Amazon SES reports, only while testing (#295)
+
+Amazon SNS posts bounce and complaint reports without signing in. An admin can let those through for a test:
+
+1. Sign in to staging as an `admin`, open `/admin/feature-switches` and press **Enable** on **Testing: Amazon SES bounce and complaint reports**. The page shows when it closes.
+2. It closes by itself **24 hours** after Enable. Press **Disable** to close it sooner; Enable again restarts the 24 hours.
+
+While it is on, anyone on the internet can make exactly one request without signing in:
+
+`POST https://staging.freedomtimes.news/_emdash/api/plugins/emdash-newsletter/email-events?transport=ses`
+
+Every other plugin route, method, transport and spelling of that address still answers 401. The route itself still refuses a report without a valid SNS signature from the topic ARN in the plugin settings.
+
+- **Off by default.** Only that button turns it on: there is no Worker var for it, and a switch that cannot be read counts as off.
+- **Only a signed-in admin in a browser** can change it (session cookie and CSRF token). API, OAuth and MCP tokens cannot.
+- **A change is not instant everywhere:** KV can take about a minute to reach every location, so Disable may lag by that much. The closing time is checked on every request.
+- **Production** does not have it: the public site does not list or accept the switch, and its plugin routes are not guarded by this rule.
+- **SNS setup needs it on:** the subscription is confirmed by a POST to the same address, so enable it before applying `subscribe_site`. With it off, SNS gets 401 and does not retry; those reports are lost.
+
+So on staging, anything that cannot sign in is refused, including inbox-provider one-click unsubscribe and email-provider delivery, bounce and complaint webhooks (except SES reports while the testing switch below is on). Test those flows from a signed-in browser, or with the temporary smoke test below.
 
 ## Newsletter (staging builds only, in testing, #256)
 

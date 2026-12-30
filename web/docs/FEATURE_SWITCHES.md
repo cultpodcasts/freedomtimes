@@ -65,6 +65,14 @@ it, and only when the switch is otherwise on, so an "off" switch costs no Turso 
 For a quicker test, an admin can press **Enable** on staging first; the health check still keeps it
 off if the DB is down.
 
+## Switch: `staging-ses-reports` (testing, locked staging only)
+
+Lets Amazon SNS post newsletter bounce and complaint reports to locked staging
+([STAGING_ACCESS.md](./STAGING_ACCESS.md#the-one-exception-amazon-ses-reports-only-while-testing-295)).
+It differs from the rules above: only an admin **Enable** turns it on (no Worker var, default off), it
+turns itself off 24 hours later, it is not cached per isolate, and the public site neither lists nor
+accepts it.
+
 ## Adding a switch
 
 Add an entry to `FEATURE_SWITCHES` (name, label, description, env var, default), add the env var to
