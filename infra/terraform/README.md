@@ -69,6 +69,8 @@ Do not run parallel Terraform against the same environment from separate termina
 - environments/production: production environment entrypoint and variables
 - environments/staging: staging environment entrypoint and variables
 - environments/auth0-shared: tenant-shared Auth0 entrypoint and variables
+- environments/staging-ses: staging newsletter sending, applied by hand ([README](./environments/staging-ses/README.md))
+- environments/alerts-intake: Google Alerts D1 database and `alerts@` routing rule, applied by hand ([README](./environments/alerts-intake/README.md))
 - modules/cloudflare_holding_page: reusable module for holding page worker and route
 - modules/auth0_app: reusable module for Auth0 app and shared auth resources
 

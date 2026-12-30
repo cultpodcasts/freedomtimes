@@ -2,7 +2,7 @@
 
 A second discovery source for the weekly pipeline ([#235](https://github.com/cultpodcasts/freedomtimes/issues/235)). Google Alerts emails `alerts@freedomtimes.news`; the Worker in [`alerts-worker/`](../alerts-worker/) stores the links in D1 and serves them through a read API. Discovery in `freedomtimes-agents` will read that API (a later slice).
 
-No workflow deploys this Worker or applies its migration. Every step below is run by hand.
+No workflow deploys this Worker or applies its migration. Every step below is run by hand, and needs no Terraform.
 
 ## What the Worker does
 
@@ -23,6 +23,16 @@ No workflow deploys this Worker or applies its migration. Every step below is ru
 
 - `wrangler login` for the Freedom Times Cloudflare account.
 - A verified Email Routing destination address that you can read (the one `newsroom@` already forwards to will do). Do not commit it: this repo is public.
+
+## Terraform instead (optional)
+
+Freedom Times makes the database and the `alerts` routing rule with its own Terraform root, [`infra/terraform/environments/alerts-intake/`](../infra/terraform/environments/alerts-intake/README.md). Its README has the token permissions and commands. If you use it, apply it first, then:
+
+- skip step 1.1 and do the rest of step 1;
+- in step 2, do not run `d1 create`: run `npm ci`, then paste the `database_id` that Terraform outputs and commit it;
+- carry on from step 3. Step 5 stays a dashboard step; later applies leave the rule's action alone.
+
+Use Terraform or the steps below to make these two things, not both.
 
 ## Steps (owner)
 
