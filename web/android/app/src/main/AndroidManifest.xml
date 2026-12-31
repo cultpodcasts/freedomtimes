@@ -89,15 +89,6 @@
         </provider>
     </application>
 
-    <!-- #327: find the browser that newsletter email links are handed to (Android 11+ visibility). -->
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <category android:name="android.intent.category.BROWSABLE" />
-            <data android:scheme="https" />
-        </intent>
-    </queries>
-
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />

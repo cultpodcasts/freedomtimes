@@ -15,29 +15,7 @@ final class NewsletterPolicy {
 	private NewsletterPolicy() {
 	}
 
-	/** Only staging is built with the newsletter today; production gets it with #232. */
-	static boolean hasNewsletter(AppEnvironment env) {
-		return env == AppEnvironment.STAGING;
-	}
-
-	/**
-	 * Whether the app offers the newsletter link: the app is set to a site with the newsletter and that
-	 * site is on screen. Not when a link merely opened a staging page in a production-set app, where
-	 * the staging sign-in can't finish.
-	 */
-	static boolean shouldShowLink(AppEnvironment active, String currentUrl) {
-		if (!hasNewsletter(active)) {
-			return false;
-		}
-		AppEnvironment onScreen = AppEnvironment.forUrl(currentUrl);
-		return onScreen == null || onScreen == active;
-	}
-
-	/**
-	 * A link from a newsletter email (confirm or unsubscribe) on either site. The app leaves these to
-	 * the browser: the phone may be set to the other site, and signing in to locked staging inside the
-	 * app does not return to the link, which would lose the token.
-	 */
+	/** A link from a newsletter email (confirm or unsubscribe) on either site. */
 	static boolean isEmailLink(String url) {
 		if (AppEnvironment.forUrl(url) == null) {
 			return false;
@@ -64,6 +42,35 @@ final class NewsletterPolicy {
 			return false;
 		} catch (Exception e) {
 			return false;
+		}
+	}
+
+	/**
+	 * The address to open for an email link. The one-click unsubscribe address answers 401 on locked
+	 * staging without a session, with no way to sign in; a GET of it only redirects to the page, so go
+	 * to the page directly. Other links are unchanged.
+	 */
+	static String pageUrl(String link) {
+		AppEnvironment env = AppEnvironment.forUrl(link);
+		if (env == null) {
+			return link;
+		}
+		try {
+			URI uri = new URI(link.trim());
+			if (!UNSUBSCRIBE_ROUTE.equals(uri.getPath())) {
+				return link;
+			}
+			String token = "";
+			String query = uri.getRawQuery();
+			for (String pair : (query == null ? "" : query).split("&")) {
+				if (pair.startsWith("token=")) {
+					token = pair.substring("token=".length());
+					break;
+				}
+			}
+			return env.origin + PAGE_PATH + "?unsubscribe=" + token;
+		} catch (Exception e) {
+			return link;
 		}
 	}
 }

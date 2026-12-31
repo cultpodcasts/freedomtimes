@@ -7,7 +7,6 @@
     <string name="default_notification_channel_id">reader-alerts</string>
     <string name="staging_indicator_label">STAGING</string>
     <string name="staging_indicator_description">Staging site. Not the live site. Double tap for the option to switch to production.</string>
-    <string name="newsletter_link_label">Newsletter signup</string>
     <string name="app_environment_to_staging_title">Switch to staging?</string>
     <string name="app_environment_to_staging_message">The app will restart on staging.freedomtimes.news. You\'ll sign in through Secure Access. This device\'s notifications move to staging: production notifications stop until you switch back.</string>
     <string name="app_environment_to_staging_confirm">Switch to staging</string>
