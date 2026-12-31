@@ -10,7 +10,6 @@ name: CI Guards
 #     terraform-*.yml (PR #212), against a fake curl (no network, no secrets).
 #   - shared/weekly-slug.test.mjs: one rule for weekly slugs (edition id weekly-summary-… and public
 #     <groups>-cult-news-{d}-{month}-{yyyy}).
-#   - .github/scripts/issue-close-sibling-guard.test.cjs: the reopen-while-a-PR-is-open guard (#333).
 #   - web/scripts/lib/backup-metadata-gate.test.mjs: the promote backup gate (verified, fresh, source proven by
 #     the Worker proxy or the live provenance hash match; no production wrangler needed).
 # deploy-worker.yml repeats the backup guard and the deploy guard tests before its first secret-bearing step.
@@ -55,9 +54,6 @@ jobs:
           node --test shared/weekly-slug.test.mjs
           node --test web/scripts/lib/backup-metadata-gate.test.mjs
           node scripts/ci-check-no-public-backups.mjs
-
-      - name: Issue close sibling guard tests
-        run: node --test .github/scripts/issue-close-sibling-guard.test.cjs
 
       - name: Deploy guard tests
         shell: pwsh

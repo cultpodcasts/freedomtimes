@@ -4,7 +4,7 @@ name: Issue close sibling guard
 # request for the ticket is still open (this repo, cultpodcasts/emdash-newsletter or
 # cultpodcasts/freedomtimes-agents), reopen it and put its card on user project 3 back to
 # In Progress. Logic: .github/scripts/issue-close-sibling-guard.cjs (tests beside it, run by
-# ci-guards.yml). Issues closed as "not planned" or "duplicate" are never touched.
+# workflow-scripts-test.yml). Issues closed as "not planned" or "duplicate" are never touched.
 #
 # Other repos need no copy of this: the issues live here, so a close by their merge fires here.
 # Their pull requests must say `Closes cultpodcasts/freedomtimes#N`.
@@ -38,14 +38,14 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
 
       - name: Guard
         # v9+ injects getOctokit, used for the two optional tokens.
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
           SIBLING_READ_TOKEN: ${{ secrets.SIBLING_READ_TOKEN }}
