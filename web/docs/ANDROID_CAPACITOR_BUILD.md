@@ -92,11 +92,10 @@ Editors can point an installed Android app at staging and back without reinstall
 - **Link:** while the app is set to **staging**, the red STAGING strip also shows **Newsletter signup**, which opens `/newsletter` on staging. It is native (`StagingIndicator` + `NewsletterPolicy.hasNewsletter`), so it needs a new APK but no site deploy. It isn't shown in production mode. The page only exists on a staging build made with `FT_NEWSLETTER=on` (PR #263); on any other staging build the link gets a "not found" page. **For #232:** production has no strip, so it needs its own link (for example in the site header), and `hasNewsletter` should then include production.
 - **Email links (decided 31 Dec 2026: open in the app):** confirm and unsubscribe links (`/newsletter?token=...`, `/newsletter?unsubscribe=...`) load in the app (`MainActivity.openEmailLink`, `NewsletterPolicy`).
   - **One-click unsubscribe address** (`/_emdash/api/plugins/emdash-newsletter/unsubscribe?token=...`): the app opens the matching `/newsletter?unsubscribe=...` page instead. On locked staging the address answers 401 without a session, with no way to sign in, and a GET of it only redirects to that page.
-  - **Signed out on staging:** the app's sign-in does not return to the page asked for, so the app holds the link and loads it again after signing in (`SignInReturn`, 15 minutes, in memory). If Android closes the app during sign-in the link is lost: tap it again.
-  - **Production link while the app is set to staging:** opens in the app. The page is public and needs no app bridge; the STAGING strip hides while it is on screen. Production has no newsletter until #232.
-  - **The one exception, a staging link while the app is set to production:** it goes to the phone's **browser** (`BrowserHandoff`). The app's bridge is only on the site the app is set to, so the staging sign-in can't finish in the app. The browser needs its own staging sign-in. With no browser installed the app opens the link itself.
+  - **Sign-in:** the link loads in the app whichever site the app is set to, because Capacitor injects its bridge on both sites (`server.allowNavigation`). Signed out on staging, the login wall keeps the link and the site returns to it after sign-in (`?next=`, #271).
+  - **A link for the other site:** the STAGING strip follows the page on screen. Production has no newsletter until #232.
 - **iOS:** the iOS app registers no universal links or URL scheme, so email links never open it, and it has no staging strip or newsletter link.
-- **Tests:** `./gradlew testDebugUnitTest` (`NewsletterPolicyTest`, `SignInReturnTest`).
+- **Tests:** `./gradlew testDebugUnitTest` (`NewsletterPolicyTest`).
 
 ## Signing notes
 

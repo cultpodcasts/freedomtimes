@@ -3,13 +3,11 @@ package news.freedomtimes.app;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.SystemClock;
 import android.util.Log;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 
 import com.getcapacitor.BridgeActivity;
-import com.getcapacitor.WebViewListener;
 
 import org.json.JSONObject;
 
@@ -17,8 +15,7 @@ import org.json.JSONObject;
  * Capacitor shell. Warm App Links must reach the WebView even when the current
  * document is EmDash login (no Layout.astro bridge). Prefer the JS hook
  * {@code window.__ftHandleAppUrlOpen}; if absent, {@code loadUrl} the HTTPS intent. Newsletter email
- * links are loaded natively ({@link NewsletterPolicy#isEmailLink}), and kept through a staging
- * sign-in ({@link SignInReturn}).
+ * links are loaded natively ({@link NewsletterPolicy#isEmailLink}).
  */
 public class MainActivity extends BridgeActivity {
 	private static final String TAG = "FTAndroidApp";
@@ -26,7 +23,6 @@ public class MainActivity extends BridgeActivity {
 
 	private AppEnvironment activeEnvironment;
 	private boolean environmentSwitchable;
-	private final SignInReturn signInReturn = new SignInReturn();
 
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
@@ -47,7 +43,6 @@ public class MainActivity extends BridgeActivity {
 		WebViewPullToRefresh.install(this, getBridge());
 		// #149: native STAGING strip over the WebView whenever staging is on screen.
 		StagingIndicator.install(this, getBridge(), activeEnvironment, environmentSwitchable);
-		returnToEmailLinkAfterSignIn();
 		// Reopening from recents must not replay the email link.
 		if (emailLink != null && !replayed) {
 			openEmailLink(emailLink);
@@ -95,37 +90,16 @@ public class MainActivity extends BridgeActivity {
 		return url;
 	}
 
+	/**
+	 * Loads the link whichever site the app is set to: the bridge is injected on both
+	 * ({@code allowNavigation}), and the site's sign-in returns to the page asked for.
+	 */
 	private void openEmailLink(String link) {
-		String url = NewsletterPolicy.pageUrl(link);
-		if (NewsletterPolicy.opensInBrowser(activeEnvironment, url)) {
-			String browser = BrowserHandoff.findBrowser(this);
-			if (browser != null) {
-				BrowserHandoff.open(this, browser, url);
-				return;
-			}
-			Log.w(TAG, "No browser found; opening the newsletter link in the app");
-		}
 		if (getBridge() == null || getBridge().getWebView() == null) {
 			Log.w(TAG, "WebView unavailable; cannot open the newsletter link");
 			return;
 		}
-		signInReturn.hold(url, SystemClock.elapsedRealtime());
-		getBridge().getWebView().loadUrl(url);
-	}
-
-	private void returnToEmailLinkAfterSignIn() {
-		if (getBridge() == null) {
-			return;
-		}
-		getBridge().addWebViewListener(new WebViewListener() {
-			@Override
-			public void onPageLoaded(WebView view) {
-				String link = signInReturn.onPageLoaded(view.getUrl(), SystemClock.elapsedRealtime());
-				if (link != null) {
-					view.loadUrl(link);
-				}
-			}
-		});
+		getBridge().getWebView().loadUrl(NewsletterPolicy.pageUrl(link));
 	}
 
 	private void deliverViewIntent(Intent intent) {
@@ -151,10 +125,6 @@ public class MainActivity extends BridgeActivity {
 			}
 			deliverHttpsAppLink(url);
 			return;
-		}
-
-		if (SignInReturn.isSignInCallback(url)) {
-			signInReturn.onSignInCallback();
 		}
 
 		// Custom scheme (Auth0 / magic-link): only JS can map to HTTPS verify.

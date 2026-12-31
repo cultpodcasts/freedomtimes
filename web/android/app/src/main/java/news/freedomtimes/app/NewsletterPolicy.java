@@ -22,8 +22,8 @@ final class NewsletterPolicy {
 
 	/**
 	 * Whether the app offers the newsletter link: the app is set to a site with the newsletter and that
-	 * site is on screen. Not when a link merely opened a staging page in a production-set app, where
-	 * the staging sign-in can't finish.
+	 * site is on screen. Not when a link merely opened a staging page in a production-set app: there the
+	 * strip is only the way back to production.
 	 */
 	static boolean shouldShowLink(AppEnvironment active, String currentUrl) {
 		if (!hasNewsletter(active)) {
@@ -90,15 +90,5 @@ final class NewsletterPolicy {
 		} catch (Exception e) {
 			return link;
 		}
-	}
-
-	/**
-	 * Email links open in the app, except a staging link while the app is set to something else: the
-	 * app's native bridge is only on the site it is set to, so the staging sign-in can't finish there.
-	 */
-	static boolean opensInBrowser(AppEnvironment active, String link) {
-		return isEmailLink(link)
-			&& AppEnvironment.forUrl(link) == AppEnvironment.STAGING
-			&& active != AppEnvironment.STAGING;
 	}
 }

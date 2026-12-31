@@ -32,18 +32,6 @@ public class NewsletterPolicyTest {
 	}
 
 	@Test
-	public void onlyAStagingLinkInAnAppNotSetToStagingGoesToTheBrowser() {
-		String staging = STAGING + "/newsletter?token=abc";
-		String production = PROD + "/newsletter?token=abc";
-		assertTrue(NewsletterPolicy.opensInBrowser(AppEnvironment.PRODUCTION, staging));
-		assertTrue("custom build", NewsletterPolicy.opensInBrowser(null, staging));
-		assertFalse(NewsletterPolicy.opensInBrowser(AppEnvironment.STAGING, staging));
-		assertFalse(NewsletterPolicy.opensInBrowser(AppEnvironment.PRODUCTION, production));
-		assertFalse(NewsletterPolicy.opensInBrowser(AppEnvironment.STAGING, production));
-		assertFalse(NewsletterPolicy.opensInBrowser(AppEnvironment.PRODUCTION, STAGING + "/some-article"));
-	}
-
-	@Test
 	public void theOneClickUnsubscribeAddressOpensThePage() {
 		for (String origin : new String[] { PROD, STAGING }) {
 			assertEquals(
