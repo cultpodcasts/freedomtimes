@@ -33,11 +33,7 @@ final class NewsletterPolicy {
 		return onScreen == null || onScreen == active;
 	}
 
-	/**
-	 * A link from a newsletter email (confirm or unsubscribe) on either site. The app leaves these to
-	 * the browser: the phone may be set to the other site, and signing in to locked staging inside the
-	 * app does not return to the link, which would lose the token.
-	 */
+	/** A link from a newsletter email (confirm or unsubscribe) on either site. */
 	static boolean isEmailLink(String url) {
 		if (AppEnvironment.forUrl(url) == null) {
 			return false;
@@ -65,5 +61,44 @@ final class NewsletterPolicy {
 		} catch (Exception e) {
 			return false;
 		}
+	}
+
+	/**
+	 * The address to open for an email link. The one-click unsubscribe address answers 401 on locked
+	 * staging without a session, with no way to sign in; a GET of it only redirects to the page, so go
+	 * to the page directly. Other links are unchanged.
+	 */
+	static String pageUrl(String link) {
+		AppEnvironment env = AppEnvironment.forUrl(link);
+		if (env == null) {
+			return link;
+		}
+		try {
+			URI uri = new URI(link.trim());
+			if (!UNSUBSCRIBE_ROUTE.equals(uri.getPath())) {
+				return link;
+			}
+			String token = "";
+			String query = uri.getRawQuery();
+			for (String pair : (query == null ? "" : query).split("&")) {
+				if (pair.startsWith("token=")) {
+					token = pair.substring("token=".length());
+					break;
+				}
+			}
+			return env.origin + PAGE_PATH + "?unsubscribe=" + token;
+		} catch (Exception e) {
+			return link;
+		}
+	}
+
+	/**
+	 * Email links open in the app, except a staging link while the app is set to something else: the
+	 * app's native bridge is only on the site it is set to, so the staging sign-in can't finish there.
+	 */
+	static boolean opensInBrowser(AppEnvironment active, String link) {
+		return isEmailLink(link)
+			&& AppEnvironment.forUrl(link) == AppEnvironment.STAGING
+			&& active != AppEnvironment.STAGING;
 	}
 }
