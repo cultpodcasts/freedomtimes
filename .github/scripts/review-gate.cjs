@@ -127,7 +127,16 @@ const HTML_LONE_TAG_RE = /^ {0,3}<\/?[a-z][a-z0-9-]*(?:\s+[^\s"'<>\/=]+(?:\s*=\s
 const LINK_DEFINITION_RE = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/;
 const FOOTNOTE_DEFINITION_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[\^[^\]\n]+\]:/;
 // A definition that is not finished on its line: a title left open, or nothing after the colon.
-const OPEN_DEFINITION_RE = /^ {0,3}\[[^\]\n]+\]:(?:[ \t]*$|[ \t]*\S+[ \t]+["'(])/;
+const OPEN_DEFINITION_RE = /^ {0,3}\[[^\]\n]+\]:(?:[ \t]*$|[ \t]*(?:<[^<>\n]*>|\S+)[ \t]+["'(])/;
+// ...unless the title closes on that line with more text after it, or other text follows the
+// destination: GitHub reads that as a paragraph. A backslash can move where a title or destination
+// ends, and brackets or an angle destination change what is what: those stay doubtful.
+const SPOILT_TITLE_RE = /^ {0,3}\[[^[\]\\\n]+\]:[ \t]*(?!<)\S+[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\))[ \t]*[^ \t\f\v]/;
+const SPOILT_DESTINATION_RE = /^ {0,3}\[[^[\]\\\n]+\]:[ \t]*(?!<)[^ \t\f\v]+[ \t]+[^ \t\f\v"'(]/;
+const isNotDefinition = (line) => !line.includes('\\')
+  && (SPOILT_TITLE_RE.test(line) || SPOILT_DESTINATION_RE.test(line));
+// A line that certainly leaves a paragraph open for the next one.
+const PLAIN_TEXT_RE = /^ {0,3}[A-Za-z]/;
 
 // Constructs the walk below does not model. Rather than change how it reads them, the strict
 // reading marks the whole body as doubtful (no verdict).
@@ -154,6 +163,16 @@ function paragraphFrom(lines, i, first) {
   }
   return text;
 }
+
+// Whether the text after a number that cannot start a list reads as a block opener, which GitHub
+// shows as plain text. Inline triple backticks and autolinks do not.
+function readsAsOpener(rest) {
+  if (/^(?:>|`{3,}(?=[^`]*$)|~{3})/.test(rest)) return true;
+  AUTOLINK_RE.lastIndex = 0;
+  return rest.startsWith('<') && !AUTOLINK_RE.test(rest);
+}
+
+const DETAILS_RE = /<details/i;
 
 // The length of the backtick run still open after this line (0: none).
 function openBackticks(line, open) {
@@ -189,7 +208,9 @@ function blockChunks(body, { strict, keepComments = false, proseNumbers = false 
   let quoteParagraph = false; // a quoted paragraph that an unmarked line would lazily continue
   let definition = false;
   let title = false; // strict: inside a definition's title, up to the next blank line
-  const lines = String(body).split(/\r?\n/);
+  let labelled = false; // an earlier line since the last blank one holds `]:`
+  // A lone CR ends a line too.
+  const lines = String(body).split(/\r\n|\r|\n/);
   for (const [index, line] of lines.entries()) {
     const blank = line.trim() === '';
     const indent = indentOf(line);
@@ -219,10 +240,11 @@ function blockChunks(body, { strict, keepComments = false, proseNumbers = false 
       quoteParagraph = false;
       definition = false;
       title = false;
+      labelled = false;
       continue;
     }
     if (title) {
-      if (HIDES_PAST_TITLE_RE.test(line)) chunks.doubtful = true;
+      if (HIDES_PAST_TITLE_RE.test(line) || DETAILS_RE.test(line)) chunks.doubtful = true;
       continue;
     }
     if (codeBlock) {
@@ -233,6 +255,8 @@ function blockChunks(body, { strict, keepComments = false, proseNumbers = false 
     if (!item && !paragraph && indent < listColumn) listColumn = 0;
     if (!html && !paragraph && !quoteParagraph && indent >= listColumn + 4) {
       codeBlock = true;
+      // Straight after a definition GitHub reads an indented line as text, so a tag in it counts.
+      if (definition && DETAILS_RE.test(line)) chunks.doubtful = true;
       flush();
       continue;
     }
@@ -249,11 +273,15 @@ function blockChunks(body, { strict, keepComments = false, proseNumbers = false 
         chunks.doubtful = true;
       }
       // Such a line that reads as a quote, fence, HTML or comment opener is only text on GitHub.
-      const rest = prose ? line.slice(item[0].length) : '';
-      if (/^(?:>|`{3}|~{3}|<)/.test(rest)) chunks.doubtful = true;
+      const rest = prose ? line.slice(item[0].length).replace(LIST_MARKERS_RE, '') : '';
+      if (readsAsOpener(rest)) chunks.doubtful = true;
       if (ticks && EMPTY_ITEM_RE.test(line)) chunks.doubtful = true;
       if (paragraph && SHORT_UNDERLINE_RE.test(line)
         && DEFINITION_START_RE.test((lines[index + 1] || '').replace(LIST_MARKERS_RE, ''))) chunks.doubtful = true;
+      // An unfinished definition may hide what follows, and GitHub ends a paragraph in more places
+      // than this walk does (list items, their tables and HTML, earlier definitions).
+      if (paragraph && !item && DEFINITION_START_RE.test(line.trimStart()) && !isNotDefinition(line)
+        && (listColumn > 0 || html || labelled || !PLAIN_TEXT_RE.test(lines[index - 1]))) chunks.doubtful = true;
       const bare = line.replace(LIST_MARKERS_RE, '');
       if (bare.startsWith('[') && !PLAIN_DEFINITION_START_RE.test(line)
         && HIDING_DEFINITION_RE.test(paragraphFrom(lines, index, bare))) chunks.doubtful = true;
@@ -322,17 +350,22 @@ function blockChunks(body, { strict, keepComments = false, proseNumbers = false 
       definition = true;
       continue;
     }
-    if (strict && !paragraph && OPEN_DEFINITION_RE.test(line)) {
+    if (strict && !paragraph && OPEN_DEFINITION_RE.test(line) && !isNotDefinition(line)) {
       title = true;
+      if (DETAILS_RE.test(line)) chunks.doubtful = true;
       continue;
     }
     if (definition) {
       // A title, or footnote text, can carry on over the following lines.
       if (strict && /^[ \t]*["'(]/.test(line)) {
         title = true;
+        if (DETAILS_RE.test(line)) chunks.doubtful = true;
         continue;
       }
-      if (strict && indent >= 4) continue;
+      if (strict && indent >= 4) {
+        if (DETAILS_RE.test(line)) chunks.doubtful = true;
+        continue;
+      }
       definition = false;
     }
     if (heading || rule) {
@@ -344,6 +377,7 @@ function blockChunks(body, { strict, keepComments = false, proseNumbers = false 
     }
     current.push(line);
     ticks = openBackticks(line, ticks);
+    labelled = labelled || line.includes(']:');
     paragraph = true;
   }
   flush();
@@ -456,15 +490,25 @@ const AUTOLINK_RE = /<[a-z][a-z0-9+.-]{1,31}:[^\s<>]*>/iy;
 const TAG_RE = /<(\/?)([a-z][a-z0-9]*)((?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/iy;
 const ATTR_RE = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
 
+// A closing tag is only trusted on a line that starts with a details or summary tag: elsewhere (a
+// table cell, say) GitHub may ignore it.
+const DETAILS_LINE_RE = /^ {0,3}<\/?(?:details|summary)(?![a-z0-9])/i;
+
 // Remove safe tags and autolinks (keeping their text). Returns null when any other tag-like
-// construct appears.
+// construct appears. Every line inside a <details> not certainly closed, a collapsed one, is
+// marked so that it cannot be a gate line.
 function stripSafeHtml(text) {
   let out = '';
   let i = 0;
+  let depth = 0;
+  let table = false; // raw table tags: a closing tag inside a cell closes nothing outside it
+  const keep = (part) => {
+    out += depth ? part.replace(/[\n\u2028\u2029]/g, `$&${PLACEHOLDER}`) : part;
+  };
   while (i < text.length) {
     const lt = text.indexOf('<', i);
-    if (lt === -1) { out += text.slice(i); break; }
-    out += text.slice(i, lt);
+    if (lt === -1) { keep(text.slice(i)); break; }
+    keep(text.slice(i, lt));
     if (!/[a-z\/!?]/i.test(text[lt + 1] || '')) { out += '<'; i = lt + 1; continue; }
     AUTOLINK_RE.lastIndex = lt;
     if (AUTOLINK_RE.test(text)) { i = AUTOLINK_RE.lastIndex; continue; }
@@ -476,6 +520,15 @@ function stripSafeHtml(text) {
     const allowed = SAFE_ATTRS[name] || new Set();
     for (const a of m[3].matchAll(ATTR_RE)) {
       if (m[1] || !allowed.has(a[1].toLowerCase())) return null;
+    }
+    if (['table', 'td', 'th'].includes(name)) table = true;
+    if (name === 'details') {
+      if (!m[1]) {
+        depth++;
+        out += PLACEHOLDER;
+      } else if (depth && !table && DETAILS_LINE_RE.test(text.slice(text.lastIndexOf('\n', lt) + 1, lt + 10))) {
+        depth--;
+      }
     }
     i = TAG_RE.lastIndex;
   }
