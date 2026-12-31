@@ -10,6 +10,9 @@
 //   2. in one of SIBLING_REPOS, with `Closes|Fixes|Resolves` for this issue in its live title or
 //      body (`#N` only inside this repo; `owner/repo#N` or the issue URL from anywhere).
 // `Refs` and prose mentions do not count.
+// Either way the PR must be trusted: its head branch is in the base repo (needs write access), or
+// its author is OWNER, MEMBER or COLLABORATOR. These repos are public; an outsider's fork PR must
+// not be able to reopen issues.
 //
 // A lookup that cannot complete fails the job; it is never reported as "no open PRs".
 // Only issues closed as completed (or with no reason) are guarded, never not_planned / duplicate.
@@ -36,14 +39,17 @@ function escapeRegExp(t) {
   return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+
 // Does a PR's title + body carry a closing keyword for owner/repo#number? HTML comments, fenced
-// blocks and code spans are ignored, as GitHub ignores them. `prRepo` is the PR's "owner/name".
+// blocks, code spans and quoted lines are ignored. `prRepo` is the PR's "owner/name".
 function closesIssue(text, { owner, repo, number, prRepo }) {
   if (!text) return false;
   const prose = String(text)
     .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`[^`\n]*`/g, ' ');
+    .replace(/(```|~~~)[\s\S]*?\1/g, ' ')
+    .replace(/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, ' ')
+    .replace(/^[ \t]*>.*$/gm, ' ');
   const full = escapeRegExp(`${owner}/${repo}`);
   const refs = [`${full}#${number}`, `https?://github\\.com/${full}/issues/${number}`];
   if (prRepo?.toLowerCase() === `${owner}/${repo}`.toLowerCase()) refs.push(`#${number}`);
@@ -56,7 +62,7 @@ const LINKS_QUERY = `
       issue(number: $number) {
         closedByPullRequestsReferences(first: 100, includeClosedPrs: true) {
           pageInfo { hasNextPage }
-          nodes { number state url title repository { nameWithOwner isPrivate } }
+          nodes { number state isCrossRepository authorAssociation repository { nameWithOwner isPrivate } }
         }
       }
     }
@@ -70,13 +76,8 @@ async function developmentLinks(github, { owner, repo, number }) {
   if (links.pageInfo?.hasNextPage) throw new Error('more than 100 linked pull requests; refusing to guess');
   return (links.nodes ?? [])
     .filter((p) => p?.state === 'OPEN' && p.repository?.nameWithOwner?.split('/')[0].toLowerCase() === owner.toLowerCase())
-    .map((p) => ({
-      repo: p.repository.nameWithOwner,
-      number: p.number,
-      url: p.url,
-      title: p.title,
-      private: Boolean(p.repository.isPrivate),
-    }));
+    .filter((p) => p.isCrossRepository === false || TRUSTED_ASSOCIATIONS.has(p.authorAssociation))
+    .map((p) => ({ repo: p.repository.nameWithOwner, number: p.number, private: Boolean(p.repository.isPrivate) }));
 }
 
 // Every open PR of one sibling repo that closes the issue. Listed rather than searched: no index
@@ -90,8 +91,9 @@ async function closingPullRequests(client, sibling, { owner, repo, number }) {
     per_page: 100,
   });
   return pulls
+    .filter((p) => p.head?.repo?.full_name === p.base.repo.full_name || TRUSTED_ASSOCIATIONS.has(p.author_association))
     .filter((p) => closesIssue(`${p.title ?? ''}\n${p.body ?? ''}`, { owner, repo, number, prRepo }))
-    .map((p) => ({ repo: prRepo, number: p.number, url: p.html_url, title: p.title, private: Boolean(sibling.private) }));
+    .map((p) => ({ repo: prRepo, number: p.number, private: Boolean(sibling.private) }));
 }
 
 // Returns the open PRs for the issue, the private repos that were skipped for want of a token, and
@@ -130,13 +132,12 @@ async function stillOpen({ github, siblingClient }, companions) {
   return open;
 }
 
-// The comment is public: a private repo's PR title is never put in it.
+// PR titles are left out: in a bot comment they could mention people or render links, and a private
+// repo's title must not be published. `owner/repo#N` links by itself.
 function buildComment(companions) {
-  const list = companions
-    .map((p) => (p.private ? `- ${p.repo}#${p.number}` : `- ${p.repo}#${p.number}: ${p.title} (${p.url})`))
-    .join('\n');
+  const list = companions.map((p) => `${p.repo}#${p.number}`).join(', ');
   return (
-    `Reopened automatically: this was closed while these pull requests for it were still open.\n\n${list}\n\n` +
+    `Reopened automatically: this was closed while these pull requests for it were still open: ${list}.\n\n` +
     'The ticket stays open until all of its pull requests are merged or closed. To close it anyway, ' +
     'close it as "not planned", or close or unlink the pull requests first.'
   );
@@ -272,7 +273,8 @@ async function run({
   if (open.length === 0) {
     core.info(`No open PR for ${full}; left closed.`);
     let settled = false;
-    if (board && !lookup.failed.length) {
+    // A repo that was not checked may still have an open PR: leave the card where it is.
+    if (board && !lookup.failed.length && !lookup.unchecked.length) {
       try {
         settled = await settleClosedCard(board.graphql, ids);
       } catch (e) {
@@ -295,7 +297,14 @@ async function run({
   core.info(`Reopened ${full}; open: ${open.map((p) => `${p.repo}#${p.number}`).join(', ')}.`);
 
   // A PR that merged between the check and the reopen could not close the then-closed issue.
-  if ((await stillOpen({ github, siblingClient }, open)).length === 0) {
+  let allGone = false;
+  try {
+    allGone = (await stillOpen({ github, siblingClient }, open)).length === 0;
+  } catch (e) {
+    // The issue is already open again, so still move the card; a re-run would skip it.
+    core.setFailed(`Could not re-check the pull requests for ${full} after reopening: ${e.message || e}`);
+  }
+  if (allGone) {
     await github.rest.issues.update({ owner, repo, issue_number: number, state: 'closed', state_reason: 'completed' });
     await github.rest.issues.updateComment({
       owner,

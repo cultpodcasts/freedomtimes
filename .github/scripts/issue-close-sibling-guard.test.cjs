@@ -13,7 +13,9 @@ const pull = (number, body = 'Closes cultpodcasts/freedomtimes#10', extra = {}) 
   number,
   body,
   title: `title ${number}`,
-  html_url: `url/${number}`,
+  head: { repo: { full_name: 'cultpodcasts/repo' } },
+  base: { repo: { full_name: 'cultpodcasts/repo' } },
+  author_association: 'OWNER',
   state: 'open',
   merged_at: null,
   ...extra,
@@ -21,7 +23,7 @@ const pull = (number, body = 'Closes cultpodcasts/freedomtimes#10', extra = {}) 
 
 // pulls: open PRs per repo name. card: its Status (null = not on project 3). states: successive
 // issues.get answers, then live. mergedOnGet: PR numbers that pulls.get reports as merged.
-function harness({ pulls = {}, linked = [], card = 'Done', states = [], mergedOnGet = [], stateReason = 'completed', projectToken = 'p', siblingToken, siblingError, listError } = {}) {
+function harness({ pulls = {}, linked = [], card = 'Done', states = [], mergedOnGet = [], getErrorAfterReopen, stateReason = 'completed', projectToken = 'p', siblingToken, siblingError, listError } = {}) {
   const calls = { order: [], comments: [], writes: [], warnings: [], failed: [], listed: [] };
   let open = false;
   let status = card;
@@ -35,11 +37,14 @@ function harness({ pulls = {}, linked = [], card = 'Done', states = [], mergedOn
           if (listError === repo) throw new Error('rate limited');
           return pulls[repo] ?? [];
         },
-        get: async ({ repo, pull_number }) => ({
-          data: mergedOnGet.includes(pull_number)
-            ? { state: 'closed', merged_at: 'now' }
-            : (pulls[repo] ?? []).find((p) => p.number === pull_number) ?? pull(pull_number),
-        }),
+        get: async ({ repo, pull_number }) => {
+          if (getErrorAfterReopen && open) throw new Error(getErrorAfterReopen);
+          return {
+            data: mergedOnGet.includes(pull_number)
+              ? { state: 'closed', merged_at: 'now' }
+              : (pulls[repo] ?? []).find((p) => p.number === pull_number) ?? pull(pull_number),
+          };
+        },
       },
       issues: {
         get: async () => ({
@@ -94,6 +99,8 @@ test('closing keywords: bare #N only in this repo, qualified from anywhere, neve
   assert.equal(g.closesIssue('Refs cultpodcasts/freedomtimes#10, see #10', here), false);
   assert.equal(g.closesIssue('Closes #100', here), false);
   assert.equal(g.closesIssue('`Closes #10` <!-- Closes #10 -->', here), false);
+  assert.equal(g.closesIssue('``Closes #10`` or\n~~~\nCloses #10\n~~~\n> Closes #10', here), false);
+  assert.equal(g.closesIssue('Run `x`.\nCloses #10\nThen ``y``.', here), true);
 });
 
 test('project 3, back to In Progress', () => {
@@ -106,7 +113,8 @@ test('open newsletter PR: comment, then reopen, card to In Progress', async () =
   const r = await g.run(h.args);
   assert.equal(r.reopened, true);
   assert.deepEqual(h.calls.order, ['comment', 'reopen']);
-  assert.match(h.calls.comments[0], /cultpodcasts\/emdash-newsletter#5: title 5/);
+  assert.match(h.calls.comments[0], /cultpodcasts\/emdash-newsletter#5/);
+  assert.doesNotMatch(h.calls.comments[0], /title 5/);
   assert.equal(h.status, 'In Progress');
 });
 
@@ -117,12 +125,58 @@ test('a card that never reached Done is also put back to In Progress', async () 
 });
 
 test('a Development link counts, even with no keyword in any listed PR', async () => {
-  const linked = [{ number: 7, state: 'OPEN', url: 'u', title: 't', repository: { nameWithOwner: 'cultpodcasts/website' } }];
-  assert.equal((await g.run(harness({ linked }).args)).reopened, true);
+  assert.equal((await g.run(harness({ linked: [link(false, 'NONE')] }).args)).reopened, true);
+});
+
+const link = (isCrossRepository, authorAssociation) => ({
+  number: 7,
+  state: 'OPEN',
+  isCrossRepository,
+  authorAssociation,
+  repository: { nameWithOwner: 'cultpodcasts/website' },
+});
+
+test("an outsider's fork PR never reopens: neither listed nor as a Development link", async () => {
+  for (const association of ['NONE', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR']) {
+    const fork = { head: { repo: { full_name: 'stranger/freedomtimes' } }, author_association: association };
+    const deletedFork = { head: { repo: null }, author_association: association };
+    const h = harness({
+      pulls: { freedomtimes: [pull(5, 'Closes #10', fork)], 'emdash-newsletter': [pull(6, undefined, deletedFork)] },
+      linked: [link(true, association)],
+    });
+    assert.equal((await g.run(h.args)).reopened, false);
+    assert.deepEqual(h.calls.order, []);
+  }
+});
+
+test('a fork PR by a trusted author and a same-repo bot branch both count', async () => {
+  const fork = { head: { repo: { full_name: 'someone/freedomtimes' } } };
+  for (const association of ['OWNER', 'MEMBER', 'COLLABORATOR']) {
+    const h = harness({ pulls: { freedomtimes: [pull(5, 'Closes #10', { ...fork, author_association: association })] } });
+    assert.equal((await g.run(h.args)).reopened, true);
+    assert.equal((await g.run(harness({ linked: [link(true, association)] }).args)).reopened, true);
+  }
+  const bot = harness({ pulls: { freedomtimes: [pull(5, 'Closes #10', { author_association: 'NONE' })] } });
+  assert.equal((await g.run(bot.args)).reopened, true);
+});
+
+test('a skipped or failed private repo leaves the card where it is', async () => {
+  for (const options of [{}, { siblingToken: 's', siblingError: 'Bad credentials' }]) {
+    const h = harness({ card: 'In Progress', ...options });
+    assert.equal((await g.run(h.args)).settled, false);
+    assert.equal(h.status, 'In Progress');
+  }
+});
+
+test('a failed re-check after the reopen still moves the card and fails the job', async () => {
+  const h = harness({ pulls: { freedomtimes: [pull(5)] }, getErrorAfterReopen: 'boom' });
+  assert.equal((await g.run(h.args)).reopened, true);
+  assert.equal(h.status, 'In Progress');
+  assert.match(h.calls.failed.join(), /boom/);
 });
 
 test('no open PR: stays closed and a card left on In Progress goes to Done', async () => {
-  const h = harness({ card: 'In Progress' });
+  const h = harness({ card: 'In Progress', siblingToken: 's' });
   const r = await g.run(h.args);
   assert.deepEqual([r.reopened, r.settled, h.status], [false, true, 'Done']);
   assert.deepEqual(h.calls.order, []);
@@ -169,7 +223,7 @@ test('private repo PR reopens the issue without publishing its title', async () 
   const h = harness({ pulls: { 'freedomtimes-agents': [pull(9)] }, siblingToken: 's' });
   assert.equal((await g.run(h.args)).reopened, true);
   assert.match(h.calls.comments[0], /cultpodcasts\/freedomtimes-agents#9/);
-  assert.doesNotMatch(h.calls.comments[0], /title 9|url\/9/);
+  assert.doesNotMatch(h.calls.comments[0], /title 9/);
 });
 
 test('failed private lookup fails the job but still guards the public repos', async () => {
