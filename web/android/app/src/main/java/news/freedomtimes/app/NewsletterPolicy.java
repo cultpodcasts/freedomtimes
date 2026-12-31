@@ -15,24 +15,6 @@ final class NewsletterPolicy {
 	private NewsletterPolicy() {
 	}
 
-	/** Only staging is built with the newsletter today; production gets it with #232. */
-	static boolean hasNewsletter(AppEnvironment env) {
-		return env == AppEnvironment.STAGING;
-	}
-
-	/**
-	 * Whether the app offers the newsletter link: the app is set to a site with the newsletter and that
-	 * site is on screen. Not when a link merely opened a staging page in a production-set app: there the
-	 * strip is only the way back to production.
-	 */
-	static boolean shouldShowLink(AppEnvironment active, String currentUrl) {
-		if (!hasNewsletter(active)) {
-			return false;
-		}
-		AppEnvironment onScreen = AppEnvironment.forUrl(currentUrl);
-		return onScreen == null || onScreen == active;
-	}
-
 	/** A link from a newsletter email (confirm or unsubscribe) on either site. */
 	static boolean isEmailLink(String url) {
 		if (AppEnvironment.forUrl(url) == null) {

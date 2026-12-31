@@ -11,16 +11,6 @@ public class NewsletterPolicyTest {
 	private static final String STAGING = "https://staging.freedomtimes.news";
 
 	@Test
-	public void theLinkShowsOnlyWhereTheNewsletterExists() {
-		assertTrue(NewsletterPolicy.shouldShowLink(AppEnvironment.STAGING, STAGING + "/homepage"));
-		assertTrue("before the first page loads", NewsletterPolicy.shouldShowLink(AppEnvironment.STAGING, null));
-		assertFalse(NewsletterPolicy.shouldShowLink(AppEnvironment.STAGING, PROD + "/"));
-		assertFalse(NewsletterPolicy.shouldShowLink(AppEnvironment.PRODUCTION, PROD + "/"));
-		assertFalse("a staging link in a production-set app", NewsletterPolicy.shouldShowLink(AppEnvironment.PRODUCTION, STAGING + "/"));
-		assertFalse(NewsletterPolicy.shouldShowLink(null, STAGING + "/"));
-	}
-
-	@Test
 	public void emailedLinksOnBothSitesAreRecognised() {
 		for (String origin : new String[] { PROD, STAGING }) {
 			assertTrue(NewsletterPolicy.isEmailLink(origin + "/newsletter?token=abc123"));
