@@ -19,6 +19,17 @@ describe('newsletter wiring', () => {
 		assert.match(config, /\.\.\.\(newsletterEnabled\s+\? \[\s+\{\s+name: 'freedomtimes-newsletter-page'/);
 	});
 
+	it('links to the signup page from the footer only in builds that have it', () => {
+		assert.match(
+			read('../astro.config.ts'),
+			/define: \{ 'import\.meta\.env\.FT_NEWSLETTER_ENABLED': JSON\.stringify\(newsletterEnabled\) \}/,
+		);
+		const footer = read('../src/components/Footer.astro');
+		assert.match(footer, /const newsletterEnabled = Boolean\(import\.meta\.env\.FT_NEWSLETTER_ENABLED\);/);
+		assert.match(footer, /\{newsletterEnabled && <a href="\/newsletter">Newsletter signup<\/a>\}/);
+		assert.equal(footer.split('href="/newsletter"').length, 2, 'no link outside the condition');
+	});
+
 	it('sends through the Amazon SES transport', () => {
 		assert.match(read('../src/newsletter/plugin.ts'), /transports: \[sesTransport\(\)\]/);
 	});

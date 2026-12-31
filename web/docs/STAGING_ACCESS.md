@@ -76,7 +76,7 @@ So on staging, anything that cannot sign in is refused, including inbox-provider
 
 ## Newsletter (staging builds only, in testing, #256)
 
-The staging deploy sets `FT_NEWSLETTER=on`, which registers the `emdash-newsletter` plugin and the `/newsletter` page. Production builds have neither. `/newsletter` (signup form, confirmation, unsubscribe and result pages) needs a Freedom Times session.
+The staging deploy sets `FT_NEWSLETTER=on`, which registers the `emdash-newsletter` plugin and the `/newsletter` page. Production builds have neither. The site footer links to it as **Newsletter signup** in the same builds only (#327), in the browser and in the app; production gets the link with #232. `/newsletter` (signup form, confirmation, unsubscribe and result pages) needs a Freedom Times session.
 
 - Packages are `npm pack` tarballs in `web/vendor/` until the first release. **Replace them with the published packages before this is used in production.**
 - Email goes through Amazon SES. Its region and access keys, and the From address, are entered in the admin at `/_emdash/admin/plugins-manager/emdash-newsletter/settings`. Until they are, signup answers "unavailable" and the Worker log lists what is missing. Sending a test round-up also needs the test address setting; sending to subscribers needs the postal address.

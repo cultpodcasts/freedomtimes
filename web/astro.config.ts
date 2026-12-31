@@ -123,6 +123,8 @@ export default defineConfig({
   },
   vite: {
     envPrefix: ['PUBLIC_', 'FT_', 'GITHUB_'],
+    // The same switch as the plugin and the /newsletter route, for the footer's signup link (#327).
+    define: { 'import.meta.env.FT_NEWSLETTER_ENABLED': JSON.stringify(newsletterEnabled) },
     resolve: {
       alias: {
         '@libsql/kysely-libsql': libsqlShimPath,
