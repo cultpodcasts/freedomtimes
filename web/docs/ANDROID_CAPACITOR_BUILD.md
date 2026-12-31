@@ -87,6 +87,13 @@ Editors can point an installed Android app at staging and back without reinstall
 - **Push never crosses environments:** staging and production share one Firebase project, so one FCM token would be valid in both sites' subscription tables. Before a switch the app deletes its FCM token (`FirebaseMessaging.deleteToken`). The old site's row is then dead: FCM answers `UNREGISTERED` and the scheduler deactivates it on its next send. On the new site, if notification permission is granted, the normal page-load registration (`ensureNativePushRegistration`) gets a new token and stores it with that site only. If the token can't be deleted (for example offline), the switch is cancelled and nothing changes. An editor on staging gets only staging notifications, and production notifications come back after switching back.
 - **Tests:** `./gradlew testDebugUnitTest` (`AppEnvironmentPolicyTest`: default, host matching, indicator rule, request gate) and `npx tsx --test scripts/test-android-app-environment.mts` (page view logic, server gate, native wiring, push reset order). Both run in `capacitor-android.yml`.
 
+## Newsletter in the app (#327)
+
+- **Link:** while the app is set to **staging**, the red STAGING strip also shows **Newsletter signup**, which opens `/newsletter` on staging. It is native (`StagingIndicator` + `NewsletterPolicy.hasNewsletter`), so it needs a new APK but no site deploy. It isn't shown in production mode. The page only exists on a staging build made with `FT_NEWSLETTER=on` (PR #263); on any other staging build the link gets a "not found" page. **For #232:** production has no strip, so it needs its own link (for example in the site header), and `hasNewsletter` should then include production.
+- **Email links:** confirm and unsubscribe links (`/newsletter?token=...`, `/newsletter?unsubscribe=...` and the plugin's `unsubscribe` address) on either site are handed to the phone's **browser**, whichever environment the app is set to (`NewsletterPolicy.isEmailLink`, `BrowserHandoff`). Android still opens the app first, which passes the link on. On locked staging the browser needs its own staging sign-in; the login wall keeps the link. With no browser installed the app opens the link itself. Every other link behaves as before.
+- **iOS:** the iOS app registers no universal links or URL scheme, so email links never open it, and it has no staging strip or newsletter link.
+- **Tests:** `./gradlew testDebugUnitTest` (`NewsletterPolicyTest`).
+
 ## Signing notes
 
 - **Debug:** uses **`ANDROID_STAGING_SIGNING_*`** from repo-root `.env.dev` when all four are set; otherwise the default debug keystore (`%USERPROFILE%\.android\debug.keystore`).

@@ -2,6 +2,7 @@ package news.freedomtimes.app;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.util.Log;
 import android.util.TypedValue;
@@ -10,6 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.getcapacitor.Bridge;
@@ -24,6 +26,9 @@ import com.getcapacitor.WebViewListener;
  * appears when an App Link opens staging on a production-set app. Production shows nothing. A tap
  * offers "Switch to production" (always allowed: it is the safe direction and an escape hatch if a
  * staging sign-in is stuck). Nothing on the page can hide it.
+ *
+ * <p>While the app is set to staging the strip also carries the newsletter link (#327,
+ * {@link NewsletterPolicy#shouldShowLink}): the app has no address bar to reach {@code /newsletter}.
  */
 final class StagingIndicator {
 	private static final String TAG = "FTAndroidApp";
@@ -33,15 +38,17 @@ final class StagingIndicator {
 	private final Bridge bridge;
 	private final AppEnvironment active;
 	private final boolean switchable;
-	private final TextView banner;
+	private final LinearLayout banner;
+	private final TextView newsletter;
 	private final View page;
 
-	private StagingIndicator(Activity activity, Bridge bridge, AppEnvironment active, boolean switchable, TextView banner, View page) {
+	private StagingIndicator(Activity activity, Bridge bridge, AppEnvironment active, boolean switchable, LinearLayout banner, TextView newsletter, View page) {
 		this.activity = activity;
 		this.bridge = bridge;
 		this.active = active;
 		this.switchable = switchable;
 		this.banner = banner;
+		this.newsletter = newsletter;
 		this.page = page;
 	}
 
@@ -56,16 +63,26 @@ final class StagingIndicator {
 			return null;
 		}
 		View page = content.getChildAt(0);
-		TextView banner = buildBanner(activity);
+		LinearLayout banner = buildBanner(activity);
+		TextView label = buildText(activity, R.string.staging_indicator_label);
+		label.setContentDescription(activity.getString(R.string.staging_indicator_description));
+		label.setLetterSpacing(0.12f);
+		banner.addView(label);
+		TextView newsletter = buildText(activity, R.string.newsletter_link_label);
+		newsletter.setPaintFlags(newsletter.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+		newsletter.setVisibility(View.GONE);
+		banner.addView(newsletter);
 		content.addView(banner, new FrameLayout.LayoutParams(
 			ViewGroup.LayoutParams.MATCH_PARENT,
 			ViewGroup.LayoutParams.WRAP_CONTENT,
 			Gravity.TOP
 		));
 
-		StagingIndicator indicator = new StagingIndicator(activity, bridge, active, switchable, banner, page);
+		StagingIndicator indicator = new StagingIndicator(activity, bridge, active, switchable, banner, newsletter, page);
 		banner.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> indicator.applyPageOffset());
 		banner.setOnClickListener(v -> indicator.offerProduction());
+		label.setOnClickListener(v -> indicator.offerProduction());
+		newsletter.setOnClickListener(v -> indicator.openNewsletter());
 		bridge.addWebViewListener(new WebViewListener() {
 			@Override
 			public void onPageStarted(WebView view) {
@@ -87,32 +104,39 @@ final class StagingIndicator {
 		return indicator;
 	}
 
-	private static TextView buildBanner(Activity activity) {
-		TextView banner = new TextView(activity);
-		banner.setText(R.string.staging_indicator_label);
-		banner.setContentDescription(activity.getString(R.string.staging_indicator_description));
-		banner.setTextColor(Color.WHITE);
+	private static LinearLayout buildBanner(Activity activity) {
+		LinearLayout banner = new LinearLayout(activity);
+		banner.setOrientation(LinearLayout.HORIZONTAL);
 		banner.setBackgroundColor(BACKGROUND);
-		banner.setTypeface(Typeface.DEFAULT_BOLD);
-		banner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-		banner.setLetterSpacing(0.12f);
 		banner.setGravity(Gravity.CENTER);
-		int padV = dp(activity, 4);
-		banner.setPadding(dp(activity, 12), padV, dp(activity, 12), padV);
-		banner.setMinHeight(dp(activity, 24));
 		banner.setElevation(dp(activity, 16));
 		banner.setClickable(true);
 		banner.setVisibility(View.GONE);
 		return banner;
 	}
 
+	private static TextView buildText(Activity activity, int label) {
+		TextView text = new TextView(activity);
+		text.setText(label);
+		text.setTextColor(Color.WHITE);
+		text.setTypeface(Typeface.DEFAULT_BOLD);
+		text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+		text.setGravity(Gravity.CENTER);
+		int padV = dp(activity, 8);
+		text.setPadding(dp(activity, 12), padV, dp(activity, 12), padV);
+		text.setMinHeight(dp(activity, 32));
+		return text;
+	}
+
 	void update(String url) {
 		boolean show = AppEnvironmentPolicy.shouldShowStagingIndicator(active, url);
+		boolean showNewsletter = NewsletterPolicy.shouldShowLink(active, url);
 		activity.runOnUiThread(() -> {
 			int visibility = show ? View.VISIBLE : View.GONE;
 			if (banner.getVisibility() != visibility) {
 				banner.setVisibility(visibility);
 			}
+			newsletter.setVisibility(showNewsletter ? View.VISIBLE : View.GONE);
 			applyPageOffset();
 		});
 	}
@@ -126,6 +150,13 @@ final class StagingIndicator {
 		if (params.topMargin != top) {
 			params.topMargin = top;
 			page.setLayoutParams(params);
+		}
+	}
+
+	private void openNewsletter() {
+		WebView webView = bridge.getWebView();
+		if (webView != null) {
+			webView.loadUrl(active.origin + NewsletterPolicy.PAGE_PATH);
 		}
 	}
 

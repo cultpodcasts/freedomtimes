@@ -14,7 +14,8 @@ import org.json.JSONObject;
 /**
  * Capacitor shell. Warm App Links must reach the WebView even when the current
  * document is EmDash login (no Layout.astro bridge). Prefer the JS hook
- * {@code window.__ftHandleAppUrlOpen}; if absent, {@code loadUrl} the HTTPS intent.
+ * {@code window.__ftHandleAppUrlOpen}; if absent, {@code loadUrl} the HTTPS intent. Newsletter email
+ * links are the exception: they go to the browser ({@link NewsletterPolicy#isEmailLink}).
  */
 public class MainActivity extends BridgeActivity {
 	private static final String TAG = "FTAndroidApp";
@@ -31,7 +32,16 @@ public class MainActivity extends BridgeActivity {
 		config = environment.config;
 		activeEnvironment = environment.active;
 		environmentSwitchable = environment.switchable;
+		// #327: taken out of the intent before the bridge reads it.
+		Intent launch = getIntent();
+		boolean replayed = savedInstanceState != null
+			|| (launch != null && (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0);
+		BrowserLink emailLink = takeEmailLink(launch);
 		super.onCreate(savedInstanceState);
+		// Reopening from recents must not open the browser again.
+		if (emailLink != null && !replayed) {
+			emailLink.open();
+		}
 		appendUserAgentMarker();
 		// #150: native pull-to-refresh around the WebView (reloads the current origin).
 		WebViewPullToRefresh.install(this, getBridge());
@@ -43,6 +53,12 @@ public class MainActivity extends BridgeActivity {
 
 	@Override
 	protected void onNewIntent(Intent intent) {
+		// #327: don't pass a newsletter email link to Capacitor or the page.
+		BrowserLink emailLink = takeEmailLink(intent);
+		if (emailLink != null) {
+			emailLink.open();
+			return;
+		}
 		super.onNewIntent(intent);
 		setIntent(intent);
 		deliverViewIntent(intent);
@@ -55,6 +71,32 @@ public class MainActivity extends BridgeActivity {
 
 	boolean isEnvironmentSwitchable() {
 		return environmentSwitchable;
+	}
+
+	private interface BrowserLink {
+		void open();
+	}
+
+	/**
+	 * #327: if the intent is a newsletter email link and there is a browser, clears it from the intent
+	 * and returns how to open it there. Otherwise null and the app handles the intent as before.
+	 */
+	private BrowserLink takeEmailLink(Intent intent) {
+		if (intent == null || intent.getData() == null) {
+			return null;
+		}
+		String url = intent.getData().toString();
+		if (!NewsletterPolicy.isEmailLink(url)) {
+			return null;
+		}
+		String browser = BrowserHandoff.findBrowser(this);
+		if (browser == null) {
+			Log.w(TAG, "No browser found; opening the newsletter link in the app");
+			return null;
+		}
+		intent.setData(null);
+		intent.setAction(Intent.ACTION_MAIN);
+		return () -> BrowserHandoff.open(this, browser, url);
 	}
 
 	private void deliverViewIntent(Intent intent) {
