@@ -1,4 +1,5 @@
 ---
+import { authCookieNames } from '../../lib/auth';
 import Header from '../../components/Header.astro';
 import Layout from '../../layouts/Layout.astro';
 import { requireNotificationDiagnosticsSession } from '../../lib/notification-diagnostics-session';
@@ -22,6 +23,7 @@ if (auth instanceof Response) {
 	description="Review reader-submitted push notification troubleshooting reports."
 	canonicalUrl={Astro.url.href}
 >
+	<span hidden data-ft-csrf-cookie={authCookieNames().csrf}></span>
 	<Header section="Push diagnostics" isAdmin={true} isSignedIn={true} isEditor={true} />
 	<article class="diagnostics-admin">
 		<h1>Push notification diagnostics</h1>
@@ -504,7 +506,7 @@ if (auth instanceof Response) {
 	}
 
 	async function patchReport(id: string, payload: { status?: ReportStatus }) {
-		const csrfToken = readCookie('ft_csrf');
+		const csrfToken = readCookie(document.querySelector<HTMLElement>('[data-ft-csrf-cookie]')?.dataset.ftCsrfCookie ?? 'ft_csrf');
 		const response = await fetch(`/api/admin/notification-diagnostics/${encodeURIComponent(id)}`, {
 			method: 'PATCH',
 			credentials: 'include',
