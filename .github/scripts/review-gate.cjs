@@ -128,6 +128,9 @@ const LINK_DEFINITION_RE = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]
 const FOOTNOTE_DEFINITION_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[\^[^\]\n]+\]:/;
 // A definition that is not finished on its line: a title left open, or nothing after the colon.
 const OPEN_DEFINITION_RE = /^ {0,3}\[[^\]\n]+\]:(?:[ \t]*$|[ \t]*\S+[ \t]+["'(])/;
+// ...unless the title closes on that line with more text after it: GitHub reads that as a paragraph.
+// Not for escaped or nested brackets in the label, or an angle destination: those stay doubtful.
+const SPOILT_TITLE_RE = /^ {0,3}\[[^[\]\\\n]+\]:[ \t]*(?!<)\S+[ \t]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))[ \t]*[^ \t\f\v]/;
 
 // Constructs the walk below does not model. Rather than change how it reads them, the strict
 // reading marks the whole body as doubtful (no verdict).
@@ -141,6 +144,10 @@ const SHORT_UNDERLINE_RE = /^[ \t]*--?[ \t]*$/;
 const DEFINITION_START_RE = /^\[(?:\\.|[^\]\\])*(?:\]:|\\?$)/;
 // An empty item cannot interrupt a paragraph, so an open code span runs on past it.
 const EMPTY_ITEM_RE = /^[ \t]*(?:[*+]|\d{1,9}[.)])[ \t]*$/;
+// List items that leave no paragraph for the next line to continue, so a definition there hides:
+// markers with nothing after them, or (inside an item) a heading, a break or indented code.
+const ONLY_MARKERS_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$))+$/;
+const ITEM_CODE_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:[-*+]|\d{1,9}[.)]) {5,}\S/;
 // Lines that end an unfinished definition title and may hide what follows the next blank line.
 const HIDES_PAST_TITLE_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:`{3}|~{3}|<(?![a-z][a-z0-9+.-]{1,31}:)|\[\^)/i;
 
@@ -153,6 +160,28 @@ function paragraphFrom(lines, i, first) {
     text += `\n${lines[j]}`;
   }
   return text;
+}
+
+function itemLeavesNoParagraph(line) {
+  if (ONLY_MARKERS_RE.test(line) || ITEM_CODE_RE.test(line)) return true;
+  const bare = line.replace(LIST_MARKERS_RE, '');
+  return bare !== line.trimStart() && (HEADING_RE.test(bare) || BREAK_RE.test(bare));
+}
+
+// Whether the text after a number that cannot start a list (`rest`, on line i) reads as a block
+// opener, which GitHub shows as plain text. Inline triple backticks and autolinks do not. A
+// <details> or <summary> tag does not either, while no code follows it before the next blank line:
+// only then do the paragraph and HTML block readings agree on what is visible.
+function readsAsOpener(rest, lines, i) {
+  if (/^(?:>|`{3,}(?=[^`]*$)|~{3})/.test(rest)) return true;
+  if (!rest.startsWith('<')) return false;
+  AUTOLINK_RE.lastIndex = 0;
+  if (AUTOLINK_RE.test(rest)) return false;
+  if (!/^<\/?(?:details|summary)(?=[\s/>])/i.test(rest)) return true;
+  for (let j = i; j < lines.length && lines[j].trim() !== ''; j++) {
+    if (/`|~~~/.test(lines[j])) return true;
+  }
+  return false;
 }
 
 // The length of the backtick run still open after this line (0: none).
@@ -249,10 +278,10 @@ function blockChunks(body, { strict, keepComments = false, proseNumbers = false 
         chunks.doubtful = true;
       }
       // Such a line that reads as a quote, fence, HTML or comment opener is only text on GitHub.
-      const rest = prose ? line.slice(item[0].length) : '';
-      if (/^(?:>|`{3}|~{3}|<)/.test(rest)) chunks.doubtful = true;
+      const rest = prose ? line.slice(item[0].length).replace(LIST_MARKERS_RE, '') : '';
+      if (readsAsOpener(rest, lines, index)) chunks.doubtful = true;
       if (ticks && EMPTY_ITEM_RE.test(line)) chunks.doubtful = true;
-      if (paragraph && SHORT_UNDERLINE_RE.test(line)
+      if (((paragraph && SHORT_UNDERLINE_RE.test(line)) || itemLeavesNoParagraph(line))
         && DEFINITION_START_RE.test((lines[index + 1] || '').replace(LIST_MARKERS_RE, ''))) chunks.doubtful = true;
       const bare = line.replace(LIST_MARKERS_RE, '');
       if (bare.startsWith('[') && !PLAIN_DEFINITION_START_RE.test(line)
@@ -322,7 +351,7 @@ function blockChunks(body, { strict, keepComments = false, proseNumbers = false 
       definition = true;
       continue;
     }
-    if (strict && !paragraph && OPEN_DEFINITION_RE.test(line)) {
+    if (strict && !paragraph && OPEN_DEFINITION_RE.test(line) && !SPOILT_TITLE_RE.test(line)) {
       title = true;
       continue;
     }

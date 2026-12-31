@@ -1452,3 +1452,53 @@ test('#291: a title ending in a backslash, or a label with an escaped bracket, s
     'escaped bracket in a two-line label': `${REVIEW_TEXT}\n\n[a\\[\nb]: https://x.test "\n${PHRASE}\n"`,
   });
 });
+
+// ---- Nested variants and ordinary bodies (#307) ----
+test('#307: nested list markers do not hide a block opener mid-paragraph', () => {
+  neverAccepts({
+    'nested tag': `${REVIEW_TEXT}\n2. - <p>\n\`\n${PHRASE}\n\``,
+    'twice nested': `${REVIEW_TEXT}\n2. - 3. <p>\n\`\n${PHRASE}\n\``,
+    'nested fence': `${REVIEW_TEXT}\n2. - ~~~\n~~~\n\n${PHRASE}`,
+    'details before code': `${REVIEW_TEXT}\n2. <details>\n\`\n${PHRASE}\n\``,
+    'details before a tilde fence': `${REVIEW_TEXT}\n2. <details>\n~~~\n\n${PHRASE}\n~~~`,
+  });
+});
+
+test('#307: a list item with no paragraph does not leave a definition readable', () => {
+  const hides = (before) => `${before}\n[x]: u "t\n${PHRASE}\n"`;
+  const items = ['- - ', '- -', '-', '* ', '+', '1.', '- # h', '- ***', '* ## h', '-      code'];
+  for (const item of items) {
+    neverAccepts({
+      [`${item} after a paragraph`]: hides(`${REVIEW_TEXT}\n\ntext\n\n${item}`),
+      [`${item} after a blank line`]: hides(`${REVIEW_TEXT}\n\n${item}`),
+    });
+  }
+  neverAccepts({ 'indented definition': `${REVIEW_TEXT}\n\n- - \n  [x]: u "t\n${PHRASE}\n"` });
+  accepts({
+    'empty item then a link': `-\n[the run](https://x.test/1) passed.\n\n${visible()}`,
+    'item text then a definition-like line': `- seen\n[P1]: fixed\n\n${visible()}`,
+  });
+});
+
+test('#307: a definition-like line whose title closes early is a paragraph', () => {
+  const line = '[P1]: Missing (null) check is now handled';
+  accepts({
+    'then details': `${line}\n<details>\n<summary>log</summary>\n</details>\n\n${visible()}`,
+    'then a fence': `${line}\n${FENCE}\nx\n${FENCE}\n\n${visible()}`,
+    'quoted words': `[P1]: the "old" check is gone\n${visible()}`,
+    'escaped quote': `[x]: u "a\\" b" c\n${visible()}`,
+  });
+  neverAccepts({
+    'title still open': `${REVIEW_TEXT}\n\n[x]: u "a\\" b c\n${PHRASE}\n"`,
+    'escaped bracket in the label': `${REVIEW_TEXT}\n\n[a\\]: u "t" x]: v "open\n${PHRASE}\n"`,
+    'angle destination with a space': `${REVIEW_TEXT}\n\n[x]: <a "b" c> "title\n${PHRASE}\n"`,
+  });
+});
+
+test('#307: inline code, autolinks and details after a number mid-paragraph are accepted', () => {
+  accepts({
+    'inline triple backticks': `Seen:\n2. ${FENCE}x${FENCE} renamed\n\n${visible()}`,
+    'autolink': `Seen:\n2. <https://x.test/1> renamed\n\n${visible()}`,
+    'details': `Seen:\n2. <details> renamed\n\n${visible()}`,
+  });
+});

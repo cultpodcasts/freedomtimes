@@ -34,9 +34,10 @@ A line with inline code or an image on it is not a gate line. A body with a link
 
 So does a body with any of these, which the script cannot read with certainty:
 
-- a line numbered other than 1, straight after paragraph text, that then opens a quote, a code fence or an angle bracket (put a blank line before the list);
+- a line numbered other than 1, straight after paragraph text, that then (after any further list markers) opens a quote, a code fence or an angle bracket (put a blank line before the list). Inline triple backticks and autolinks are fine, and so is `<details>` or `<summary>` with no backtick or `~~~` before the next blank line;
 - an empty `*`, `+` or numbered item after an unclosed backtick;
 - a `-` or `--` heading underline with a link-reference definition on the next line;
+- an empty list item, or a list item holding a heading, a break or indented code, with a link-reference definition on the next line;
 - an unfinished link-reference title followed, before the next blank line, by a code fence, an angle bracket or a footnote.
 
 A body with raw HTML beyond a small allow-list has no verdict at all. Put any other angle-bracket text, such as generics or placeholders, in backticks.
