@@ -1,0 +1,62 @@
+name: Issue close sibling guard
+
+# GitHub closes an issue when ANY pull request with Closes/Fixes for it merges. While another pull
+# request for the ticket is still open (this repo, cultpodcasts/emdash-newsletter or
+# cultpodcasts/freedomtimes-agents), reopen it and put its card on user project 3 back to
+# In Progress. Logic: .github/scripts/issue-close-sibling-guard.cjs (tests beside it, run by
+# ci-guards.yml). Issues closed as "not planned" or "duplicate" are never touched.
+#
+# Other repos need no copy of this: the issues live here, so a close by their merge fires here.
+# Their pull requests must say `Closes cultpodcasts/freedomtimes#N`.
+#
+# Secrets (both optional for the reopen itself; without them the job warns):
+#   PROJECT_TOKEN       classic PAT with the `project` scope, to move the card. GITHUB_TOKEN cannot
+#                       write a user-owned project.
+#   SIBLING_READ_TOKEN  fine-grained PAT, cultpodcasts/freedomtimes-agents only, Pull requests:
+#                       read. GITHUB_TOKEN cannot read that private repo.
+
+on:
+  issues:
+    types: [closed]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+# One run per issue at a time: several merges can close it within seconds. Every run re-reads the
+# live state, so replacing an older pending run loses nothing.
+concurrency:
+  group: issue-close-sibling-guard-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  reopen-if-siblings-open:
+    name: Reopen while a pull request for the issue is open
+    if: github.event.issue.state_reason != 'not_planned' && github.event.issue.state_reason != 'duplicate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Guard
+        # v9+ injects getOctokit, used for the two optional tokens.
+        uses: actions/github-script@v9
+        env:
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          SIBLING_READ_TOKEN: ${{ secrets.SIBLING_READ_TOKEN }}
+        with:
+          script: |
+            const { run } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/issue-close-sibling-guard.cjs`);
+            await run({
+              github,
+              context,
+              core,
+              getOctokit: typeof getOctokit === 'function' ? getOctokit : undefined,
+              projectToken: process.env.PROJECT_TOKEN,
+              siblingToken: process.env.SIBLING_READ_TOKEN
+            });
