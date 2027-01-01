@@ -26,6 +26,7 @@ import { defaultPageCache, readPageCacheEpoch } from './lib/page-cache';
 import { handlePageCache, type PageCacheDeps } from './lib/page-cache-handler';
 import type { PageCacheEnv } from './lib/page-cache-policy';
 import { recordPageView } from './lib/page-view-analytics';
+import { withOriginOnlyReferrer } from './lib/referrer-policy';
 
 const ASTRO_SESSION_COOKIE = 'astro-session';
 const NEXT_HANG_WARN_MS = 3_000;
@@ -49,12 +50,14 @@ function pageCacheDeps(): PageCacheDeps {
 }
 
 export const onRequest = defineMiddleware(async (context, next) => {
-	return handlePageCache(pageCacheDeps(), {
-		request: context.request,
-		url: context.url,
-		next: () => tracedNext(context, next),
-		hasPendingCookies: () => !context.cookies.headers().next().done,
-	});
+	return withOriginOnlyReferrer(
+		await handlePageCache(pageCacheDeps(), {
+			request: context.request,
+			url: context.url,
+			next: () => tracedNext(context, next),
+			hasPendingCookies: () => !context.cookies.headers().next().done,
+		}),
+	);
 });
 
 async function tracedNext(
