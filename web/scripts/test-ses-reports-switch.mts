@@ -232,7 +232,9 @@ describe('who can switch it', () => {
 
 	it('is absent on the public site', async () => {
 		stubEnv.SITE_ACCESS_MODE = 'public';
-		const response = await post({ cookies: await admin(), headers: { 'x-csrf-token': 'c1' } });
+		// The public site reads the unsuffixed cookie names (#332).
+		const cookies = { ft_session: await idToken(['admin']), ft_csrf: 'c1' };
+		const response = await post({ cookies, headers: { 'x-csrf-token': 'c1' } });
 		assert.equal(response.status, 404);
 		assert.equal(kv.size, 0);
 		const names = (await listFeatureSwitchesForAdmin()).map((row) => row.state.name);
