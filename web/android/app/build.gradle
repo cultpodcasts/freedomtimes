@@ -78,6 +78,14 @@ def androidProductionSigningFile = androidProductionSigningConfigured
     ? createMaterializedSigningFile(androidProductionSigningStoreBase64, 'android-production-signing.jks', 'ANDROID_PRODUCTION_SIGNING')
     : null
 
+// A Google Play bundle must never fall back to the staging or debug key (#349). Set by android-release.yml.
+if (System.getenv('ANDROID_REQUIRE_PRODUCTION_SIGNING') == 'true' && !androidProductionSigningConfigured) {
+    throw new GradleException('ANDROID_REQUIRE_PRODUCTION_SIGNING is set but not all four ANDROID_PRODUCTION_SIGNING_* values are')
+}
+
+// android-release.yml sets an increasing ANDROID_VERSION_CODE; local builds keep the fixed value.
+def ciVersionCode = System.getenv('ANDROID_VERSION_CODE')?.trim()
+
 if (androidProductionSigningConfigured) {
     logger.lifecycle('Production Android signing keystore found (used for release builds)')
 } else if (androidStagingSigningConfigured) {
@@ -111,7 +119,7 @@ android {
         applicationId "news.freedomtimes.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
+        versionCode ciVersionCode ? ciVersionCode.toInteger() : 2
         versionName "1.0.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

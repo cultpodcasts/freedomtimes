@@ -40,9 +40,29 @@ From the **repository root**:
 - **Android SDK:** `web/android/local.properties` with `sdk.dir=...` (see [LOCAL_DEV_REQUIREMENTS.md](../../LOCAL_DEV_REQUIREMENTS.md) § Android).
 - **Firebase (push):** optional for building; required for FCM at runtime — `web/android/app/google-services.json` (gitignored).
 
-## Local publish (GH Actions offline)
+## Release bundle for Google Play (#349)
 
-GitHub Actions is not publishing Android APKs right now — build and sideload locally from the repo root:
+`.github/workflows/android-release.yml` (**Android Release Bundle**) builds a signed `app-release.aab` that opens `https://freedomtimes.news`. It runs only when started by hand on `main` (Actions → Android Release Bundle → Run workflow, or `gh workflow run android-release.yml --ref main`). It does **not** upload to Play: download the `freedomtimes-release-aab-<versionCode>` artifact (kept 30 days), unzip it and upload the `.aab` in the Play Console.
+
+**Secrets.** The job fails, naming what is missing, unless all five are set. Put them in the GitHub environment `play-release` with deployment branches limited to `main`, so that other workflows and branches cannot read the upload key (repository secrets also work, without that protection).
+
+| Secret | Value |
+|--------|-------|
+| `ANDROID_PRODUCTION_SIGNING_KEYSTORE_BASE64` | The upload keystore, base64 on **one line** (no wrapping) |
+| `ANDROID_PRODUCTION_SIGNING_STORE_PASSWORD` | Keystore password |
+| `ANDROID_PRODUCTION_SIGNING_KEY_ALIAS` | Key alias |
+| `ANDROID_PRODUCTION_SIGNING_KEY_PASSWORD` | Key password |
+| `PUSH_PRODUCTION_ANDROID_GOOGLE_SERVICES_JSON_BASE64` | `google-services.json` for `news.freedomtimes.app`, base64 on one line |
+
+The upload key is new and belongs to Freedom Times only. Keep a copy of the keystore and passwords outside GitHub: secrets cannot be read back.
+
+**versionCode** is the workflow run number plus `VERSION_CODE_OFFSET` (100); `versionName` is still set by hand in `build.gradle`. Renaming the workflow restarts the run number, so raise the offset if you do. Re-running a run keeps its number: once Play has that versionCode, start a new run instead.
+
+The job sets `ANDROID_REQUIRE_PRODUCTION_SIGNING=true`, so Gradle fails instead of falling back to another key, and it checks that the bundle's certificate matches the upload keystore. The run summary shows that certificate's SHA-256. Store installs are signed by Play's **app signing key**, not this one (see [Play App Signing caveat](#do-you-need-a-new-sha-in-assetlinksjson)).
+
+## Local publish
+
+To build and sideload locally, from the repo root:
 
 ```powershell
 # EmDash / magic-link tests against production host (recommended for prod Outlook links)
@@ -118,18 +138,18 @@ Verified 2026-07-18: operator `.env.dev` has staging signing configured (so loca
 
 `GET https://freedomtimes.news/.well-known/assetlinks.json` (and staging) publishes package `news.freedomtimes.app` with SHA-256 fingerprints for the default debug keystore and the staging signing cert (`ANDROID_STAGING_SIGNING_*` in repo-root `.env.dev`).
 
-**CI / sideload APK (verified):** The Capacitor Android workflow only builds **debug** APKs signed with staging secrets (`ANDROID_STAGING_SIGNING_*`). The last successful artifact before Actions breakage — run [`24776062850`](https://github.com/cultpodcasts/freedomtimes/actions/runs/24776062850), artifact `capacitor-android-debug-apk` (2026-04-22) — fingerprints as:
+**CI / sideload APK (verified):** The Capacitor Android workflow only builds **debug** APKs signed with staging secrets (`ANDROID_STAGING_SIGNING_*`). A checked artifact — run [`24776062850`](https://github.com/cultpodcasts/freedomtimes/actions/runs/24776062850), artifact `capacitor-android-debug-apk` (2026-04-22) — fingerprints as:
 
 | Field | Value |
 |-------|--------|
 | Signer DN | `CN=Freedom Times Staging, OU=Engineering, O=Freedom Times, L=London, ST=London, C=GB` |
 | SHA-256 | `D9:A6:A7:73:0F:F0:6F:ED:F6:B3:41:0C:4A:F0:3A:48:58:71:63:8F:E3:49:C7:28:79:F5:12:98:B4:6F:14:60` |
 
-That matches the staging fingerprint already in `web/src/pages/.well-known/assetlinks.json.ts`. There are **no** GitHub Releases and **no** production-signed APK/AAB artifacts. `ANDROID_PRODUCTION_SIGNING_*` is still placeholders in `.env.dev.example` (not set locally).
+That matches the staging fingerprint already in `web/src/pages/.well-known/assetlinks.json.ts`. Production-signed bundles come from [the release workflow](#release-bundle-for-google-play-349) once its secrets are set.
 
 **When you later add a dedicated production/upload keystore:**
 
-1. Put all four `ANDROID_PRODUCTION_SIGNING_*` values in `.env.dev` (and GitHub secrets if CI signs release APKs).
+1. Set the [release workflow secrets](#release-bundle-for-google-play-349) (and the four `ANDROID_PRODUCTION_SIGNING_*` values in `.env.dev` only if you also build releases locally).
 2. Extract SHA-256 (colon-separated, as keytool prints):
 
 ```powershell
