@@ -6,7 +6,7 @@ The text is the social title (or the SEO title, or the post title), a blank line
 
 A network posts only when its production secrets are already on the Worker (the same names as the panels). If they are not, that network is skipped. The post editor shows the exact text and an **Open X to post** or **Open Bluesky to post** link. EmDash renders that link with `target="_blank"`. Opening it does not post; the person signed in as the Freedom Times account presses Post on that site. Nothing is emailed.
 
-Staging publishes never send. A republish of a post that already went out on a network does not send that network again. One network failing does not stop the other, and a failure does not fail the publish.
+Staging publishes never send. A republish of a post that already went out on a network does not send that network again, and neither does one where the earlier attempt may have gone out: check the profile, then use **Release lock** in that network's panel. One network failing does not stop the other, and a failure does not fail the publish.
 
 ## Modes
 

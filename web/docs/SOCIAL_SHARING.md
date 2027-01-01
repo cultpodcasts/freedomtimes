@@ -130,6 +130,8 @@ real or test post.
 4. If the outcome is unknown (the connection dropped, a 5xx, or a success with no post id), the claim stays,
    because the post may exist. Check the profile. If the post isn't there, press **Release lock**. A claim that
    has been pending for more than 2 minutes counts as interrupted and can be released the same way.
+5. Posting on publish never posts over a `pending` or `uncertain` record, however old. Only **Release lock**
+   clears it.
 
 ## Setting the secrets (Jon)
 

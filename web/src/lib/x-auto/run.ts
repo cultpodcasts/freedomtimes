@@ -7,7 +7,9 @@
  * shows an intent link instead. Nothing is emailed. Staging, local, and any
  * Worker without X_AUTO_POST_ALLOW_SEND=yes dry-run: they log both intent
  * links and send nothing. A posted network is recorded on the same KV key as
- * the panel, so a republish does not post again.
+ * the panel, so a republish does not post again. Nor does it post over a
+ * `pending` or `uncertain` record, however old: that post may exist, so only
+ * the panel's Release lock clears it (#369).
  */
 import { blueskyCardImageLeftOffMessage, blueskyProvider, type ReadBlueskyCardImageBytes } from '../social-share/bluesky.ts';
 import type { FetchLike, ShareDraftBase, ShareKv, ShareProvider, ShareRecord } from '../social-share/panel.ts';
@@ -15,9 +17,6 @@ import { readShareConfig } from '../social-share/panel.ts';
 import { articleUrl, graphemeLength, ShareNetworkError, shareRecordKey, snapshotFromContentItem } from '../social-share/policy.ts';
 import { xProvider } from '../social-share/x.ts';
 import { effectiveXAutoMode } from './mode.ts';
-
-/** How long a crashed attempt blocks a retry. After this, a republish can try again. */
-export const X_AUTO_STALE_PENDING_MS = 2 * 60 * 1000;
 
 export interface SocialAutoNetworkResult {
 	network: string;
@@ -113,10 +112,11 @@ export async function handleXAutoPublish(
 		groups: snapshot.groups,
 		cardImageUrl,
 	};
-	const networks = [
-		await runNetwork(xProvider, id, input, mode, deps),
+	// Side by side, so the run takes as long as the slower network, not both (#369).
+	const networks = await Promise.all([
+		runNetwork(xProvider, id, input, mode, deps),
 		// X reads the card image from the page; only Bluesky is sent it.
-		await runNetwork(
+		runNetwork(
 			blueskyProvider,
 			id,
 			input,
@@ -124,7 +124,7 @@ export async function handleXAutoPublish(
 			deps,
 			cardImageLookupFailed ? blueskyCardImageLeftOffMessage('unreadable') : undefined,
 		),
-	];
+	]);
 
 	return { action: mode === 'dry-run' ? 'dry-run' : 'api', networks };
 }
@@ -172,11 +172,10 @@ async function postNetwork<TConfig, TDraft extends ShareDraftBase>(
 	if (record?.status === 'posted') {
 		return { network: provider.network, action: 'skipped', reason: 'already-posted', remoteUrl: record.remoteUrl, text: draft.text };
 	}
-	if (record && (record.status === 'pending' || record.status === 'uncertain')) {
-		const age = deps.now().getTime() - Date.parse(record.claimedAt);
-		if (!Number.isFinite(age) || age < X_AUTO_STALE_PENDING_MS) {
-			return { network: provider.network, action: 'skipped', reason: 'in-progress', text: draft.text };
-		}
+	if (record) {
+		// The earlier attempt may have posted. Only an admin, having checked, can release it.
+		deps.log('warn', `${provider.network} ${postId} not posted: an earlier attempt is ${record.status}; see the panel in the post editor`);
+		return { network: provider.network, action: 'skipped', reason: record.status, text: draft.text };
 	}
 
 	const pending: ShareRecord = {
