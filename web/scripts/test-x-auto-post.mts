@@ -267,6 +267,35 @@ describe('publish hook', () => {
 		assert.deepEqual((await run).networks.map((n) => n.action), ['posted', 'posted']);
 	});
 
+	it('a KV error on one network waits for the other and reports both', async () => {
+		const { deps, kv, logs } = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' });
+		const read = kv.getVersioned.bind(kv);
+		kv.getVersioned = async <T,>(key: string) => {
+			if (key === 'share:x:post-1') throw new Error('KV down');
+			return read<T>(key);
+		};
+		deps.fetch = async (url) => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			return networkResponse(url);
+		};
+		const result = await handleXAutoPublish(post(), 'posts', deps);
+		assert.deepEqual(result.networks.map((n) => n.action), ['failed', 'posted']);
+		assert.equal((kv.data.get('share:bluesky:post-1')?.value as { status: string }).status, 'posted');
+		assert.match(logs.join('\n'), /error:x auto post failed for post-1: KV down/);
+	});
+
+	it('a 5xx on the token refresh releases the claim and sends no post', async () => {
+		const { deps, kv, calls } = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' });
+		deps.fetch = async (url) => {
+			calls.push(url);
+			return networkResponse(url, url.includes('oauth2/token') ? 503 : 200);
+		};
+		const result = await handleXAutoPublish(post(), 'posts', deps);
+		assert.equal(result.networks[0]?.action, 'failed');
+		assert.equal(kv.data.has('share:x:post-1'), false);
+		assert.equal(calls.some((url) => url.includes('/2/tweets')), false);
+	});
+
 	it('a token refresh that times out releases the claim; a post that times out keeps it', async () => {
 		const token = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' });
 		token.deps.fetch = async (url) => {

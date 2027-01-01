@@ -294,8 +294,8 @@ export async function refreshXAccessToken(
 	}
 	const body = await readJson(res);
 	if (!res.ok) {
-		const definitelyNotPosted = res.status >= 400 && res.status < 500;
-		throw new ShareNetworkError(`X refused to refresh the access token (${xError(body, res.status)}).`, definitelyNotPosted);
+		// Any status, 5xx included: the post request is only sent after this returns a token.
+		throw new ShareNetworkError(`X refused to refresh the access token (${xError(body, res.status)}).`, true);
 	}
 	const accessToken = typeof body.access_token === 'string' ? body.access_token : '';
 	if (!accessToken) {

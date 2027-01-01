@@ -113,7 +113,8 @@ export async function handleXAutoPublish(
 		cardImageUrl,
 	};
 	// Side by side, so the run takes as long as the slower network, not both (#369).
-	const networks = await Promise.all([
+	// `allSettled`: a KV error on one must not end the hook while the other is still posting.
+	const settled = await Promise.allSettled([
 		runNetwork(xProvider, id, input, mode, deps),
 		// X reads the card image from the page; only Bluesky is sent it.
 		runNetwork(
@@ -125,6 +126,13 @@ export async function handleXAutoPublish(
 			cardImageLookupFailed ? blueskyCardImageLeftOffMessage('unreadable') : undefined,
 		),
 	]);
+	const networks = settled.map((result, index): SocialAutoNetworkResult => {
+		if (result.status === 'fulfilled') return result.value;
+		const network = [xProvider, blueskyProvider][index]!.network;
+		const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
+		deps.log('error', `${network} auto post failed for ${id}: ${reason}`);
+		return { network, action: 'failed', reason };
+	});
 
 	return { action: mode === 'dry-run' ? 'dry-run' : 'api', networks };
 }
