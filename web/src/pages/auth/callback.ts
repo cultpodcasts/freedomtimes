@@ -10,6 +10,7 @@ import {
   getAuthConfig,
   getReturnToCookieName,
   makeState,
+  pathWithoutQuery,
   getStateCookieName,
   hasStaffLoginRole,
   isLockedSiteAccess,
@@ -38,7 +39,7 @@ export const GET: APIRoute = async (ctx) => {
     hasCode: Boolean(code),
     hasState: Boolean(stateParam),
     hasStateCookie: Boolean(expectedState),
-    returnTo,
+    returnToPath: pathWithoutQuery(returnTo),
   });
 
   for (const deleteOptions of deleteOptionsList) {
@@ -66,8 +67,6 @@ export const GET: APIRoute = async (ctx) => {
     if (!hasStaffLoginRole(payload, isLockedSiteAccess() ? 'locked' : 'public')) {
       console.warn('[auth.callback] user denied: missing required staff role claim', {
         requestId,
-        idToken,
-        decodedPayload: payload,
         roleDebug: getRoleClaimDebug(payload),
       });
       clearAuthCookies(ctx.cookies, deleteOptionsList);
@@ -91,7 +90,7 @@ export const GET: APIRoute = async (ctx) => {
       console.warn('[auth.callback] token exchange did not return a refresh_token', { requestId });
     }
 
-    console.info('[auth.callback] login successful', { requestId, returnTo });
+    console.info('[auth.callback] login successful', { requestId, returnToPath: pathWithoutQuery(returnTo) });
 
     return ctx.redirect(resolvePostLoginRedirect(returnTo, payload));
   } catch (error) {

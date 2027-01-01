@@ -240,7 +240,7 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
   const env = cfEnv as Record<string, string | undefined>;
 
   if (env.DEBUG_MIDDLEWARE) {
-    console.info('[middleware] onRequest called', { path: context.url.pathname, full: context.url.href });
+    console.info('[middleware] onRequest called', { path: context.url.pathname });
   }
 
   // Production public host: `/homepage` is not a reader URL. 301 to `/` on
@@ -403,8 +403,9 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
     if (shouldRedirect) {
       const redirectUrl = `${url.pathname}${url.search}`;
       console.info('[middleware] normalized emdash oauth authorize params', {
-        originalUrl: context.url.href,
-        redirectUrl,
+        path,
+        addedScope: !scope,
+        addedSlug: !slug,
       });
       return context.redirect(redirectUrl, 302);
     }
@@ -413,11 +414,11 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
   // Always inject a default slug param for /authorize, even if other params are present
   if (path === '/authorize') {
     // Logging for debug
-    console.info('[middleware] /authorize hit', { originalUrl: context.url.href });
+    console.info('[middleware] /authorize hit', { path });
     const url = new URL(context.url.href);
     url.searchParams.set('slug', 'default'); // Change 'default' if a specific slug is required
     const redirectUrl = '/_emdash/oauth/authorize' + url.search;
-    console.info('[middleware] redirecting to', { redirectUrl });
+    console.info('[middleware] redirecting to', { path: '/_emdash/oauth/authorize' });
     return context.redirect(redirectUrl, 302);
   }
 
