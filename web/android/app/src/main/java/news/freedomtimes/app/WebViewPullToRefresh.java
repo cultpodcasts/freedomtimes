@@ -166,11 +166,12 @@ final class WebViewPullToRefresh {
 
 	private void onPullToRefresh() {
 		String currentUrl = webView.getUrl();
-		// #350: on the offline page, reloading would only show it again; load the site instead.
+		String appUrl = bridge.getAppUrl();
+		// #350: on the offline page, reloading would only show it again; do what "Try again" does.
 		if (currentUrl != null && currentUrl.equals(bridge.getErrorUrl())) {
 			currentUrl = null;
+			appUrl = ((OfflinePageWebViewClient) bridge.getWebViewClient()).retryUrl();
 		}
-		String appUrl = bridge.getAppUrl();
 		PullToRefreshPolicy.Action action = PullToRefreshPolicy.decide(isOnline(), currentUrl, appUrl);
 		Log.i(TAG, "Pull-to-refresh action=" + action);
 		switch (action) {

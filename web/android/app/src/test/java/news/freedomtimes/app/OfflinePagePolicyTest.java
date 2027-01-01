@@ -1,24 +1,74 @@
 package news.freedomtimes.app;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+
+import java.util.Arrays;
 
 import org.junit.Test;
 
 public class OfflinePagePolicyTest {
 	private static final String ERROR_URL = "https://localhost/offline.html";
+	private static final String HOME = "https://freedomtimes.news";
+	private static final String ARTICLE = "https://freedomtimes.news/posts/a";
 
 	@Test
 	public void retryLinkOfTheOfflinePage() {
-		assertTrue(OfflinePagePolicy.isRetry("https://localhost/ft-retry", ERROR_URL));
-		assertTrue(OfflinePagePolicy.isRetry("http://localhost/ft-retry", "http://localhost/offline.html"));
+		assertTrue(OfflinePagePolicy.isRetryLink("https://localhost/ft-retry", ERROR_URL));
+		assertTrue(OfflinePagePolicy.isRetryLink("http://localhost/ft-retry", "http://localhost/offline.html"));
 	}
 
 	@Test
 	public void otherUrlsLoadNormally() {
-		assertFalse(OfflinePagePolicy.isRetry("https://freedomtimes.news/ft-retry", ERROR_URL));
-		assertFalse(OfflinePagePolicy.isRetry(ERROR_URL, ERROR_URL));
-		assertFalse(OfflinePagePolicy.isRetry("https://localhost/ft-retry", null));
-		assertFalse(OfflinePagePolicy.isRetry(null, ERROR_URL));
+		assertFalse(OfflinePagePolicy.isRetryLink("https://freedomtimes.news/ft-retry", ERROR_URL));
+		assertFalse(OfflinePagePolicy.isRetryLink(ERROR_URL, ERROR_URL));
+		assertFalse(OfflinePagePolicy.isRetryLink("https://localhost/ft-retry", null));
+		assertFalse(OfflinePagePolicy.isRetryLink(null, ERROR_URL));
+	}
+
+	@Test
+	public void retryOpensWhatFailed() {
+		String email = "https://staging.freedomtimes.news/newsletter?token=t";
+		assertEquals(ARTICLE, OfflinePagePolicy.retryUrl(ARTICLE, null, HOME));
+		assertEquals(email, OfflinePagePolicy.retryUrl(email, null, HOME));
+		assertEquals("http://10.0.2.2:4321/a",
+			OfflinePagePolicy.retryUrl("http://10.0.2.2:4321/a", null, "http://10.0.2.2:4321"));
+	}
+
+	@Test
+	public void retryOtherwiseOpensTheStartPage() {
+		assertEquals(HOME, OfflinePagePolicy.retryUrl(null, null, HOME));
+		assertEquals(HOME, OfflinePagePolicy.retryUrl("https://example.com/a", null, HOME));
+		assertEquals(HOME, OfflinePagePolicy.retryUrl(ERROR_URL, null, HOME));
+		// The site opens the launch link itself, once.
+		assertEquals(HOME, OfflinePagePolicy.retryUrl(ARTICLE, ARTICLE, HOME));
+	}
+
+	@Test
+	public void backOnTheOfflinePageLeavesTheApp() {
+		assertEquals(OfflinePagePolicy.BACK_LEAVE, back(0, ERROR_URL));
+		assertEquals(OfflinePagePolicy.BACK_LEAVE, back(1, HOME, ERROR_URL));
+	}
+
+	@Test
+	public void backNeverReturnsToTheOfflinePage() {
+		assertEquals(OfflinePagePolicy.BACK_LEAVE, back(1, ERROR_URL, HOME));
+		assertEquals(OfflinePagePolicy.BACK_LEAVE, back(2, ERROR_URL, ERROR_URL, HOME));
+		assertEquals(-2, back(2, ARTICLE, ERROR_URL, HOME));
+		assertEquals(-3, back(3, ARTICLE, ERROR_URL, ERROR_URL, HOME));
+	}
+
+	@Test
+	public void backIsUnchangedAwayFromTheOfflinePage() {
+		assertEquals(OfflinePagePolicy.BACK_DEFAULT, back(0, HOME));
+		assertEquals(OfflinePagePolicy.BACK_DEFAULT, back(2, ERROR_URL, HOME, ARTICLE));
+		assertEquals(OfflinePagePolicy.BACK_DEFAULT, back(-1));
+		assertEquals(OfflinePagePolicy.BACK_DEFAULT,
+			OfflinePagePolicy.back(Arrays.asList(ERROR_URL), 0, null));
+	}
+
+	private static int back(int current, String... history) {
+		return OfflinePagePolicy.back(Arrays.asList(history), current, ERROR_URL);
 	}
 }

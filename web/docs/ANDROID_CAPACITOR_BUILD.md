@@ -102,7 +102,8 @@ Editors can point an installed Android app at staging and back without reinstall
 When the main page can't load (no network, DNS failure, connection refused), the app shows the bundled `web/cap-web/offline.html` ("You're offline", **Try again**) instead of the WebView's error page.
 
 - **Config:** `server.errorPath` in `web/capacitor.config.ts` (left out of an iOS-only sync). The staging/production copy of the config (#149) keeps it.
-- **Try again:** a plain link to `ft-retry`, which `OfflinePageWebViewClient` turns into a load of the chosen site's start page. It doesn't return to the page that failed. Pull-to-refresh on the offline page does the same.
+- **Try again:** a plain link to `ft-retry`, which `OfflinePageWebViewClient` accepts only from the offline page's main frame. It loads the Freedom Times page or link that failed, else the chosen site's start page. The link that launched the app is left to the site's `getLaunchUrl()` handling, so it isn't opened twice. Pull-to-refresh on the offline page does the same.
+- **Back:** on the offline page it leaves the app; from a later page it skips over the offline page (`OfflinePageBack`).
 - **HTTP errors** (404, 403, 5xx) are not "offline": the site's own response is shown. Capacitor's default would replace those with the error page too.
 - **Tests:** `./gradlew testDebugUnitTest` (`OfflinePagePolicyTest`). The page itself needs a check on a device or emulator with the network off.
 
