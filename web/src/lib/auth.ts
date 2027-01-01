@@ -604,6 +604,7 @@ export function resolvePostLoginRedirect(
   return sanitizeReturnToPath(returnToCookie) ?? getPostLoginPath(payload);
 }
 
+/** Goes into Workers Logs: role claims only, never anything that identifies the person. */
 export function getRoleClaimDebug(payload: JWTPayload): Record<string, unknown> {
   const roleClaims = getRoleClaims();
   const roleClaimValues: Record<string, unknown> = {};
@@ -619,8 +620,12 @@ export function getRoleClaimDebug(payload: JWTPayload): Record<string, unknown> 
     configuredRoleClaims: roleClaims,
     roleClaimValues,
     availableRoleLikeClaims,
-    sub: payload.sub ?? null,
   };
+}
+
+/** For logs: a return-to path without its query string, which can hold codes or search terms. */
+export function pathWithoutQuery(path: string | null): string | null {
+  return path === null ? null : path.split(/[?#]/, 1)[0];
 }
 
 export function getDisplayName(payload: JWTPayload): string {
