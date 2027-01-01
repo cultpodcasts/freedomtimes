@@ -39,6 +39,8 @@ public class MainActivity extends BridgeActivity {
 		String emailLink = takeEmailLink(launch);
 		super.onCreate(savedInstanceState);
 		appendUserAgentMarker();
+		// #350: offline page "Try again", and keep the site's own HTTP error pages.
+		getBridge().setWebViewClient(new OfflinePageWebViewClient(getBridge()));
 		// #150: native pull-to-refresh around the WebView (reloads the current origin).
 		WebViewPullToRefresh.install(this, getBridge());
 		// #149: native STAGING strip over the WebView whenever staging is on screen.

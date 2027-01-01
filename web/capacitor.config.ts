@@ -25,6 +25,10 @@ function resolveAppendedUserAgent(): string {
 
 const appendedUserAgent = resolveAppendedUserAgent();
 
+// #350: bundled offline page for the Android shell. Left out of an iOS-only sync: its "Try again"
+// link is handled natively by the Android app only.
+const omitErrorPage = appendedUserAgent.endsWith('/iOS');
+
 const config: CapacitorConfig = {
   appId: 'news.freedomtimes.app',
   appName: SITE_DISPLAY_NAME,
@@ -32,6 +36,7 @@ const config: CapacitorConfig = {
   appendUserAgent: appendedUserAgent,
   server: {
     url: serverUrl,
+    ...(omitErrorPage ? {} : { errorPath: 'offline.html' }),
     cleartext: usesCleartext,
     androidScheme: usesCleartext ? 'http' : 'https',
     // Allow App Link / cross-env navigations (magic-link verify on prod while
