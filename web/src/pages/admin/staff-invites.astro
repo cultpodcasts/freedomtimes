@@ -1,0 +1,170 @@
+---
+/**
+ * /admin/staff-invites (#373): admin-only list of email addresses invited to sign in before they
+ * have a role. Changes go to POST /api/admin/staff-invites (same gate + CSRF).
+ */
+import Header from '../../components/Header.astro';
+import Layout from '../../layouts/Layout.astro';
+import { requireAdminPageSession } from '../../lib/admin-session';
+import { authCookieNames, hasAdminRole } from '../../lib/auth';
+import { listStaffInvites, type StaffInvite } from '../../lib/staff-invites';
+import { staffInviteKv } from '../../lib/staff-invites-server';
+
+export const prerender = false;
+
+const auth = await requireAdminPageSession({
+	context: { cookies: Astro.cookies, url: Astro.url, request: Astro.request, redirect: Astro.redirect },
+	roleCheck: hasAdminRole,
+	loginNextPath: '/admin/staff-invites',
+	logPrefix: 'admin-staff-invites-page',
+});
+if (auth instanceof Response) {
+	return auth;
+}
+Astro.response.headers.set('Cache-Control', 'no-store, private');
+
+let invites: StaffInvite[] | null = null;
+try {
+	invites = await listStaffInvites(staffInviteKv());
+} catch (error) {
+	console.error('[admin-staff-invites-page] list failed', { error: error instanceof Error ? error.name : 'error' });
+}
+const day = (iso: string) => iso.slice(0, 10);
+---
+
+<Layout title="Staff invites" description="Admin-only staff invite list." canonicalUrl={null} noindex>
+	<span hidden data-ft-csrf-cookie={authCookieNames().csrf}></span>
+	<Header section="Admin" sectionUrl="/admin" isAdmin={true} isSignedIn={true} isEditor={true} />
+	<article class="invites-page">
+		<h1>Staff invites</h1>
+		<p>
+			Add a new editor or admin here <strong>before</strong> they first sign in, then give them their role in Auth0.
+			A Google sign-in with no role and no invitation has its account record deleted. Allow a minute for a change to
+			reach every server. Remove the address once the role is given.
+		</p>
+
+		<form data-ft-staff-invite-add>
+			<label for="invite-email">Email address</label>
+			<input id="invite-email" name="email" type="email" required autocomplete="off" />
+			<button type="submit">Invite</button>
+		</form>
+		<p role="status" data-ft-staff-invite-status></p>
+
+		{invites === null ? (
+			<p>The list could not be read. Try again.</p>
+		) : invites.length === 0 ? (
+			<p>Nobody is on the list.</p>
+		) : (
+			<ul>
+				{invites.map((invite) => (
+					<li>
+						<strong>{invite.email}</strong>
+						<span>{invite.addedAt && `added ${day(invite.addedAt)}`} {invite.addedBy && `by ${invite.addedBy}`}</span>
+						<button type="button" data-remove={invite.email}>Remove</button>
+					</li>
+				))}
+			</ul>
+		)}
+	</article>
+</Layout>
+
+<script>
+	function readCookie(name: string): string {
+		const prefix = `${name}=`;
+		for (const part of document.cookie.split(';')) {
+			const trimmed = part.trim();
+			if (trimmed.startsWith(prefix)) return decodeURIComponent(trimmed.slice(prefix.length));
+		}
+		return '';
+	}
+
+	const status = document.querySelector<HTMLElement>('[data-ft-staff-invite-status]');
+
+	async function change(action: 'add' | 'remove', email: string) {
+		if (status) status.textContent = 'Saving…';
+		const csrfToken = readCookie(document.querySelector<HTMLElement>('[data-ft-csrf-cookie]')?.dataset.ftCsrfCookie ?? 'ft_csrf');
+		try {
+			const response = await fetch('/api/admin/staff-invites', {
+				method: 'POST',
+				credentials: 'include',
+				headers: { 'content-type': 'application/json', ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}) },
+				body: JSON.stringify({ action, email }),
+			});
+			const body = (await response.json()) as { error?: string };
+			if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+			window.location.reload();
+		} catch (error) {
+			if (status) status.textContent = `Not saved: ${error instanceof Error ? error.message : String(error)}`;
+		}
+	}
+
+	document.querySelector<HTMLFormElement>('[data-ft-staff-invite-add]')?.addEventListener('submit', (event) => {
+		event.preventDefault();
+		const input = (event.target as HTMLFormElement).elements.namedItem('email') as HTMLInputElement;
+		void change('add', input.value);
+	});
+
+	for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-remove]')) {
+		button.addEventListener('click', () => void change('remove', button.dataset.remove ?? ''));
+	}
+</script>
+
+<style>
+	.invites-page {
+		max-width: var(--max-width-article);
+		margin: 0 auto;
+		padding: var(--page-padding-top) var(--page-padding-side) 4rem;
+		font-family: 'Inter', sans-serif;
+	}
+
+	h1 {
+		margin: 0 0 1rem;
+		font-family: 'Playfair Display', Georgia, serif;
+		font-weight: 900;
+		font-size: clamp(2rem, 4vw, 3rem);
+		line-height: 1;
+	}
+
+	form,
+	li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.75rem;
+	}
+
+	input {
+		flex: 1;
+		min-width: 14rem;
+		padding: 0.5rem 0.6rem;
+		border: 1px solid #111111;
+		font: inherit;
+	}
+
+	button {
+		padding: 0.5rem 1rem;
+		border: 0;
+		border-radius: 6px;
+		background: #111111;
+		color: #ffffff;
+		font: inherit;
+		font-weight: 700;
+		cursor: pointer;
+	}
+
+	ul {
+		padding: 0;
+		list-style: none;
+	}
+
+	li {
+		padding: 0.75rem 0;
+		border-top: 1px solid #dddddd;
+	}
+
+	li span {
+		flex: 1;
+		color: var(--text-secondary);
+		font-size: 0.9rem;
+	}
+</style>
