@@ -13,7 +13,7 @@ Operations rules for the newsletter's subscriber data, decided on [#301](https:/
 
 The 30-day period was Claude's pick under Jon's instruction, not legal advice.
 
-**Exception to the backup-before-change rule.** [AGENTS.md](../../AGENTS.md) guardrail 2 says to export or branch a database before changing it. Never do either to the subscriber database. AGENTS.md does not yet name this exception ([#360](https://github.com/cultpodcasts/freedomtimes/issues/360)), so until it does, agents do not write to the subscriber database at all.
+**Exception to the backup-before-change rule.** [AGENTS.md](../../AGENTS.md) guardrail 2 says to export or branch a database before changing it. Never do either to the subscriber database, and agents do not write to it. AGENTS.md guardrail 2 names this exception ([#360](https://github.com/cultpodcasts/freedomtimes/issues/360)).
 
 ## Before the first signup
 
