@@ -477,47 +477,60 @@ test("--ci-staging-only rules never select prod-*, ci-*, staging-backup-* or nam
 	assert.equal(isCiStagingCandidate("staging-rollback-20250101-000000"), true);
 });
 
-test("--ci-staging-only keeps the newest 5 whatever their age and deletes only > 1 day", () => {
-	const ci = ciStagingOnlyRules();
-	const young = Array.from({ length: 15 }, (_, i) => db(`staging-rollback-${stamp(0.05 + i * 0.05)}`));
-	assert.equal(planRetention({ databases: young, rules: ci, now: NOW }).filter((e) => e.action === "delete").length, 0);
-	const old = Array.from({ length: 14 }, (_, i) => db(`staging-rollback-${stamp(40 + i)}`));
-	const plan = planRetention({ databases: [...old, db("prod-backup-20250101-000000")], rules: ci, now: NOW });
-	assert.equal(plan.length, 14);
-	const del = plan.filter((e) => e.action === "delete");
-	assert.equal(del.length, 9);
-	assert.ok(del.every((e) => e.ageDays > 44));
-	assert.throws(() => ciStagingOnlyRules({ stagingKeepNewest: 4 }));
-	assert.throws(() => ciStagingOnlyRules({ stagingKeepDays: 0 }));
+// The CI rule (#377): first and last of the current UTC day, and the latest from before today.
+const ciPlan = (stamps, now = "2026-10-31T12:00:00Z", protect) => {
+	const plan = planRetention({
+		databases: stamps.map((s) => db(`staging-rollback-${s}`)),
+		rules: ciStagingOnlyRules(),
+		now: new Date(now),
+		protect,
+	});
+	const names = (action) => plan.filter((e) => e.action === action).map((e) => e.name.slice("staging-rollback-".length)).sort();
+	return { kept: names("keep"), deleted: names("delete") };
+};
+
+test("--ci-staging-only keeps the first and last of today and the latest from before", () => {
+	const { kept, deleted } = ciPlan([
+		"20261029-090000", "20261030-080000", "20261030-200000",
+		"20261031-060000", "20261031-070000", "20261031-080000", "20261031-110000",
+	]);
+	assert.deepEqual(kept, ["20261030-200000", "20261031-060000", "20261031-110000"]);
+	assert.deepEqual(deleted, ["20261029-090000", "20261030-080000", "20261031-070000", "20261031-080000"]);
 });
 
-test("age floors compare the unrounded age; only the reported age is rounded", () => {
-	const ci = ciStagingOnlyRules();
-	const newest = Array.from({ length: 5 }, (_, i) => db(`staging-rollback-${stamp(0.1 + i * 0.1)}`));
-	const under = `staging-rollback-${stamp(0.96)}`;
-	const over = `staging-rollback-${stamp(1.01)}`;
-	const plan = byName(planRetention({ databases: [...newest, db(under), db(over)], rules: ci, now: NOW }));
-	assert.equal(plan[under].action, "keep");
-	assert.match(plan[under].reasons.join(";"), /younger than 1d/);
-	assert.equal(plan[under].ageDays, 1);
-	assert.equal(plan[over].action, "delete");
-	assert.equal(plan[over].ageDays, 1);
+test("--ci-staging-only with no backup today keeps only the latest from before", () => {
+	const { kept, deleted } = ciPlan(["20261001-000000", "20261030-080000", "20261030-200000"]);
+	assert.deepEqual(kept, ["20261030-200000"]);
+	assert.deepEqual(deleted, ["20261001-000000", "20261030-080000"]);
 });
 
-test("--ci-staging-only does not purge a branch in the middle of later clean deploys", () => {
-	const ci = ciStagingOnlyRules();
-	const newest = Array.from({ length: 5 }, (_, i) => db(`staging-rollback-${stamp(0.05 + i * 0.05)}`));
-	const middle = Array.from({ length: 4 }, (_, i) => db(`staging-rollback-${stamp(0.5 + i * 0.1)}`));
-	const oldest = Array.from({ length: 3 }, (_, i) => db(`staging-rollback-${stamp(20 + i)}`));
-	const plan = planRetention({ databases: [...newest, ...middle, ...oldest], rules: ci, now: NOW });
-	const byName = new Map(plan.map((e) => [e.name, e]));
-	for (const d of middle) assert.equal(byName.get(d.Name).action, "keep", d.Name);
-	for (const d of oldest) assert.equal(byName.get(d.Name).action, "delete", d.Name);
-	let seenDelete = false;
-	for (const e of [...plan].sort((a, b) => (a.ageDays ?? 0) - (b.ageDays ?? 0))) {
-		if (e.action === "delete") seenDelete = true;
-		else if (seenDelete) assert.fail(`kept ${e.name} after a newer branch was already marked for deletion`);
-	}
+test("--ci-staging-only with one backup today keeps it and the latest from before", () => {
+	const { kept, deleted } = ciPlan(["20261029-090000", "20261030-200000", "20261031-060000"]);
+	assert.deepEqual(kept, ["20261030-200000", "20261031-060000"]);
+	assert.deepEqual(deleted, ["20261029-090000"]);
+});
+
+test("--ci-staging-only with nothing before today keeps the first and last of today", () => {
+	const { kept, deleted } = ciPlan(["20261031-060000", "20261031-070000", "20261031-110000"]);
+	assert.deepEqual(kept, ["20261031-060000", "20261031-110000"]);
+	assert.deepEqual(deleted, ["20261031-070000"]);
+	assert.deepEqual(ciPlan(["20261031-060000"]), { kept: ["20261031-060000"], deleted: [] });
+	assert.deepEqual(ciPlan([]), { kept: [], deleted: [] });
+});
+
+test("--ci-staging-only changes day at UTC midnight", () => {
+	const stamps = ["20261030-100000", "20261030-235958", "20261030-235959", "20261031-000000"];
+	// One second before midnight the 30th is today (and the later stamp is clock skew).
+	assert.deepEqual(ciPlan(stamps, "2026-10-30T23:59:59Z").kept, ["20261030-100000", "20261031-000000"]);
+	// At midnight the 30th is before today: only its latest stays.
+	assert.deepEqual(ciPlan(stamps, "2026-10-31T00:00:00Z").kept, ["20261030-235959", "20261031-000000"]);
+});
+
+test("--ci-staging-only keeps protected and unreadable branches on top of the three", () => {
+	const protect = new Map([["staging-rollback-20261001-000000", ["live staging target"]]]);
+	const { kept, deleted } = ciPlan(["20261001-000000", "20261002-000000", "20261399-000000", "20261030-200000"], undefined, protect);
+	assert.deepEqual(kept, ["20261001-000000", "20261030-200000", "20261399-000000"]);
+	assert.deepEqual(deleted, ["20261002-000000"]);
 });
 
 test("--ci-staging-only delete is allowed on Actions but capped and staging-only", () => {
@@ -587,7 +600,7 @@ const realStamp = (daysAgo) => {
 };
 const emptyDirs = ["--metadata-dir", "/nonexistent-ft-meta", "--agents-dir", "/nonexistent-ft-agents"];
 
-test("run --ci-staging-only --delete on Actions deletes only old staging-rollback-<stamp> beyond the newest 5", async () => {
+test("run --ci-staging-only --delete on Actions deletes only old staging-rollback-<stamp> but the latest from before today", async () => {
 	const old = Array.from({ length: 13 }, (_, i) => `staging-rollback-${realStamp(20 + i)}`);
 	const others = [
 		"freedomtimes-emdash-production", "freedomtimes-emdash-staging", "prod-work-embeds",
@@ -597,7 +610,7 @@ test("run --ci-staging-only --delete on Actions deletes only old staging-rollbac
 	const t = stubTurso([...others, ...old]);
 	const code = await run(["--ci-staging-only", "--delete", ...emptyDirs], { env: CI_ENV, fetch: t.fetch, ...quiet });
 	assert.equal(code, 0);
-	assert.deepEqual(t.deletes(), old.slice(5).reverse()); // oldest first
+	assert.deepEqual(t.deletes(), old.slice(1).reverse()); // oldest first
 });
 
 test("run --ci-staging-only above the cap deletes the oldest --max-delete and leaves the rest", async () => {
@@ -607,17 +620,17 @@ test("run --ci-staging-only above the cap deletes the oldest --max-delete and le
 	const code = await run(["--ci-staging-only", "--delete", "--max-delete", "20", ...emptyDirs], { env: CI_ENV, fetch: t.fetch, out: () => {}, err: (l) => lines.push(l) });
 	assert.equal(code, 0);
 	assert.deepEqual(t.deletes(), old.slice(15).reverse());
-	assert.match(lines.join("\n"), /deleted 20 staging-rollback branch\(es\), 0 failed, 10 left for later runs/);
+	assert.match(lines.join("\n"), /deleted 20 staging-rollback branch\(es\), 0 failed, 14 left for later runs/);
 });
 
 test("run --ci-staging-only carries on after a failed delete and exits non-zero", async () => {
-	const old = Array.from({ length: 8 }, (_, i) => `staging-rollback-${realStamp(20 + i)}`);
-	const t = stubTurso(["freedomtimes-emdash-staging", ...old], { failDelete: [old[7]] });
+	const old = Array.from({ length: 4 }, (_, i) => `staging-rollback-${realStamp(20 + i)}`);
+	const t = stubTurso(["freedomtimes-emdash-staging", ...old], { failDelete: [old[3]] });
 	const lines = [];
 	const code = await run(["--ci-staging-only", "--delete", ...emptyDirs], { env: CI_ENV, fetch: t.fetch, out: () => {}, err: (l) => lines.push(l) });
 	assert.equal(code, 3);
-	assert.deepEqual(t.deletes(), [old[7], old[6], old[5]]);
-	assert.match(lines.join("\n"), new RegExp(`NOT deleted ${old[7]} .*HTTP 500`));
+	assert.deepEqual(t.deletes(), [old[3], old[2], old[1]]);
+	assert.match(lines.join("\n"), new RegExp(`NOT deleted ${old[3]} .*HTTP 500`));
 	assert.match(lines.join("\n"), /deleted 2 staging-rollback branch\(es\), 1 failed, 0 left/);
 });
 
@@ -626,7 +639,7 @@ test("run --ci-staging-only never deletes the database TURSO_STAGING_EMDASH_DB_U
 	const t = stubTurso(["freedomtimes-emdash-staging", ...old]);
 	const env = { ...CI_ENV, TURSO_STAGING_EMDASH_DB_URL: `libsql://${old[7]}-${ORG}.aws-eu-west-1.turso.io` };
 	assert.equal(await run(["--ci-staging-only", "--delete", ...emptyDirs], { env, fetch: t.fetch, ...quiet }), 0);
-	assert.deepEqual(t.deletes(), [old[6], old[5]]);
+	assert.deepEqual(t.deletes(), old.slice(1, 7).reverse());
 });
 
 test("run --ci-staging-only refuses when the staging target is missing", async () => {
@@ -638,7 +651,7 @@ test("run --ci-staging-only refuses when the staging target is missing", async (
 	const t3 = stubTurso(old);
 	const env = { ...CI_ENV, TF_VAR_TURSO_DATABASE_NAME_STAGING: old[7] };
 	assert.equal(await run(["--ci-staging-only", "--delete", ...emptyDirs], { env, fetch: t3.fetch, ...quiet }), 0);
-	assert.deepEqual(t3.deletes().sort(), old.slice(5, 7).sort());
+	assert.deepEqual(t3.deletes().sort(), old.slice(1, 7).sort());
 });
 
 test("run --ci-staging-only deletes nothing when a set TURSO_*_URL matches no database", async () => {
@@ -658,12 +671,12 @@ test("run --ci-staging-only deletes nothing when a set TURSO_*_URL matches no da
 	// An unset secret arrives as an empty string and does not block.
 	const t = stubTurso(["freedomtimes-emdash-staging", ...old]);
 	assert.equal(await run(["--ci-staging-only", "--delete", ...emptyDirs], { env: { ...CI_ENV, TURSO_STAGING_EMDASH_DB_URL: "" }, fetch: t.fetch, ...quiet }), 0);
-	assert.equal(t.deletes().length, 3);
+	assert.equal(t.deletes().length, 7);
 });
 
 test("run --ci-staging-only rejects loose or production rule options", async () => {
 	const t = stubTurso(["freedomtimes-emdash-staging"]);
-	for (const extra of [["--prod-keep-days", "30"], ["--max-age-days", "30"], ["--staging-keep-newest", "4"], ["--staging-keep-days", "0"]]) {
+	for (const extra of [["--prod-keep-days", "30"], ["--max-age-days", "30"], ["--staging-keep-newest", "10"], ["--staging-keep-days", "7"]]) {
 		await assert.rejects(() => run(["--ci-staging-only", ...extra, ...emptyDirs], { env: CI_ENV, fetch: t.fetch, ...quiet }), extra.join(" "));
 	}
 	assert.deepEqual(t.deletes(), []);

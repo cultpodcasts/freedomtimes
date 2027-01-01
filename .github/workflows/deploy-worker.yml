@@ -156,7 +156,7 @@ jobs:
       - name: Install pinned Turso CLI (sha256-verified, no secrets)
         run: bash ./scripts/ci-install-turso-cli.sh
 
-      # #177: delete-only, staging-rollback-<stamp> only; newest 5 and anything under 1 day stay (#377).
+      # #177: delete-only, staging-rollback-<stamp> only; keeps the first and last of the UTC day and the latest from before (#377).
       # At most 20 per run, oldest first. Never fails the deploy. Production backups are never deleted in CI.
       # Skipped on the PR that added it, so nothing is deleted before that PR is merged.
       - name: Prune old staging-rollback branches
