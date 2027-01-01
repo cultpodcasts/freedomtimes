@@ -1,6 +1,7 @@
 package news.freedomtimes.app;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Decisions for the bundled offline page (#350, {@code cap-web/offline.html}), kept free of Android
@@ -28,18 +29,27 @@ final class OfflinePagePolicy {
 
 	/**
 	 * The address that failed, if it is on Freedom Times or the app's own origin, else the start page.
-	 * The link that launched the app also goes to the start page: the site opens it itself from
-	 * {@code getLaunchUrl()} and remembers that it did, so loading it here would open it twice (a
-	 * single-use sign-in link would then fail).
+	 * A link the site is going to open itself ({@code siteOpens}: the launch link, from
+	 * {@code getLaunchUrl()}, and kept {@code appUrlOpen} events) also goes to the start page: loading
+	 * it here would open it twice, and a single-use sign-in link would then fail.
 	 */
-	static String retryUrl(String failedUrl, String launchUrl, String appUrl) {
-		if (failedUrl == null || failedUrl.equals(launchUrl)) {
+	static String retryUrl(String failedUrl, Set<String> siteOpens, String appUrl) {
+		if (failedUrl == null || siteOpens.contains(failedUrl)) {
 			return appUrl;
 		}
 		String origin = PullToRefreshPolicy.originOf(failedUrl);
 		boolean ours = origin != null
 			&& (AppEnvironment.forUrl(failedUrl) != null || origin.equals(PullToRefreshPolicy.originOf(appUrl)));
 		return ours ? failedUrl : appUrl;
+	}
+
+	/**
+	 * Whether a "handled" mark written on {@code pageUrl} is seen by {@code linkUrl}'s pages. It is in
+	 * {@code sessionStorage}, so only on the same origin.
+	 */
+	static boolean claimHolds(String pageUrl, String linkUrl) {
+		String origin = PullToRefreshPolicy.originOf(pageUrl);
+		return origin != null && origin.equals(PullToRefreshPolicy.originOf(linkUrl));
 	}
 
 	/**

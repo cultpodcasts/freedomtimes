@@ -185,6 +185,11 @@ public class MainActivity extends BridgeActivity {
 						+ ");}catch(e){}";
 				webView.evaluateJavascript(claimJs, ignored -> {
 					Log.i(TAG, "Loading HTTPS App Link in WebView (no JS hook)");
+					// #350: the claim above only counts on the link's own origin.
+					if (!OfflinePagePolicy.claimHolds(webView.getUrl(), url)
+							&& getBridge().getWebViewClient() instanceof OfflinePageWebViewClient) {
+						((OfflinePageWebViewClient) getBridge().getWebViewClient()).leaveToSite(url);
+					}
 					webView.loadUrl(url);
 				});
 			}

@@ -5,6 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Set;
 
 import org.junit.Test;
 
@@ -12,6 +14,7 @@ public class OfflinePagePolicyTest {
 	private static final String ERROR_URL = "https://localhost/offline.html";
 	private static final String HOME = "https://freedomtimes.news";
 	private static final String ARTICLE = "https://freedomtimes.news/posts/a";
+	private static final Set<String> NONE = Collections.emptySet();
 
 	@Test
 	public void retryLinkOfTheOfflinePage() {
@@ -30,19 +33,35 @@ public class OfflinePagePolicyTest {
 	@Test
 	public void retryOpensWhatFailed() {
 		String email = "https://staging.freedomtimes.news/newsletter?token=t";
-		assertEquals(ARTICLE, OfflinePagePolicy.retryUrl(ARTICLE, null, HOME));
-		assertEquals(email, OfflinePagePolicy.retryUrl(email, null, HOME));
+		assertEquals(ARTICLE, OfflinePagePolicy.retryUrl(ARTICLE, NONE, HOME));
+		assertEquals(email, OfflinePagePolicy.retryUrl(email, NONE, HOME));
 		assertEquals("http://10.0.2.2:4321/a",
-			OfflinePagePolicy.retryUrl("http://10.0.2.2:4321/a", null, "http://10.0.2.2:4321"));
+			OfflinePagePolicy.retryUrl("http://10.0.2.2:4321/a", NONE, "http://10.0.2.2:4321"));
 	}
 
 	@Test
 	public void retryOtherwiseOpensTheStartPage() {
-		assertEquals(HOME, OfflinePagePolicy.retryUrl(null, null, HOME));
-		assertEquals(HOME, OfflinePagePolicy.retryUrl("https://example.com/a", null, HOME));
-		assertEquals(HOME, OfflinePagePolicy.retryUrl(ERROR_URL, null, HOME));
+		assertEquals(HOME, OfflinePagePolicy.retryUrl(null, NONE, HOME));
+		assertEquals(HOME, OfflinePagePolicy.retryUrl("https://example.com/a", NONE, HOME));
+		assertEquals(HOME, OfflinePagePolicy.retryUrl(ERROR_URL, NONE, HOME));
 		// The site opens the launch link itself, once.
-		assertEquals(HOME, OfflinePagePolicy.retryUrl(ARTICLE, ARTICLE, HOME));
+		assertEquals(HOME, OfflinePagePolicy.retryUrl(ARTICLE, Collections.singleton(ARTICLE), HOME));
+	}
+
+	@Test
+	public void signInLinkTappedOnTheOfflinePageIsLeftToTheSite() {
+		String verify = "https://freedomtimes.news/_emdash/api/auth/magic-link/verify?token=t";
+		// Claimed on the offline page's origin, so the site's kept appUrlOpen event will open it.
+		assertFalse(OfflinePagePolicy.claimHolds(ERROR_URL, verify));
+		assertEquals(HOME, OfflinePagePolicy.retryUrl(verify, Collections.singleton(verify), HOME));
+	}
+
+	@Test
+	public void aClaimHoldsOnlyOnTheLinksOrigin() {
+		assertTrue(OfflinePagePolicy.claimHolds(HOME + "/_emdash/admin/login", ARTICLE));
+		assertFalse(OfflinePagePolicy.claimHolds("https://staging.freedomtimes.news/", ARTICLE));
+		assertFalse(OfflinePagePolicy.claimHolds("about:blank", ARTICLE));
+		assertFalse(OfflinePagePolicy.claimHolds(null, ARTICLE));
 	}
 
 	@Test
