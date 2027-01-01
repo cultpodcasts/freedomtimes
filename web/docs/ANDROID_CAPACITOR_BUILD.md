@@ -149,6 +149,16 @@ Editors can point an installed Android app at staging and back without reinstall
 - **iOS:** the iOS app registers no universal links or URL scheme, so email links never open it, and it has no staging strip.
 - **Tests:** `./gradlew testDebugUnitTest` (`NewsletterPolicyTest`).
 
+## Offline page (#350)
+
+When the main page can't load (no network, DNS failure, connection refused), the app shows the bundled `web/cap-web/offline.html` ("You're offline", **Try again**) instead of the WebView's error page.
+
+- **Config:** `server.errorPath` in `web/capacitor.config.ts` (left out of an iOS-only sync). The staging/production copy of the config (#149) keeps it.
+- **Try again:** a plain link to `ft-retry`, which `OfflinePageWebViewClient` accepts only from the offline page's main frame. It loads the Freedom Times page or link that failed, else the chosen site's start page. A link the site opens itself isn't loaded again, so it isn't opened twice: the launch link (`getLaunchUrl()`), and an App Link that arrived while the offline or another site's page was showing (the kept `appUrlOpen` event). Pull-to-refresh on the offline page does the same.
+- **Back:** on the offline page it leaves the app; from a later page it skips over the offline page (`OfflinePageBack`).
+- **HTTP errors** (404, 403, 5xx) are not "offline": the site's own response is shown. Capacitor's default would replace those with the error page too.
+- **Tests:** `./gradlew testDebugUnitTest` (`OfflinePagePolicyTest`). The page itself needs a check on a device or emulator with the network off.
+
 ## Signing notes
 
 - **Debug:** uses **`ANDROID_STAGING_SIGNING_*`** from repo-root `.env.dev` when all four are set; otherwise the default debug keystore (`%USERPROFILE%\.android\debug.keystore`).

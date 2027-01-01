@@ -39,6 +39,10 @@ public class MainActivity extends BridgeActivity {
 		String emailLink = takeEmailLink(launch);
 		super.onCreate(savedInstanceState);
 		appendUserAgentMarker();
+		// #350: offline page "Try again", and keep the site's own HTTP error pages.
+		getBridge().setWebViewClient(new OfflinePageWebViewClient(getBridge()));
+		// #350: after super.onCreate, so this runs before the App plugin's Back handler.
+		OfflinePageBack.install(this, getBridge().getWebView(), getBridge().getErrorUrl());
 		// #150: native pull-to-refresh around the WebView (reloads the current origin).
 		WebViewPullToRefresh.install(this, getBridge());
 		// #149: native STAGING strip over the WebView whenever staging is on screen.
@@ -181,6 +185,11 @@ public class MainActivity extends BridgeActivity {
 						+ ");}catch(e){}";
 				webView.evaluateJavascript(claimJs, ignored -> {
 					Log.i(TAG, "Loading HTTPS App Link in WebView (no JS hook)");
+					// #350: the claim above only counts on the link's own origin.
+					if (!OfflinePagePolicy.claimHolds(webView.getUrl(), url)
+							&& getBridge().getWebViewClient() instanceof OfflinePageWebViewClient) {
+						((OfflinePageWebViewClient) getBridge().getWebViewClient()).leaveToSite(url);
+					}
 					webView.loadUrl(url);
 				});
 			}
