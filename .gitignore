@@ -78,3 +78,6 @@ web/auth-wal
 
 temp_*.txt
 scheduler-worker/.wrangler/
+# Signing keystores never belong in the repository (#349)
+*.jks
+*.keystore
