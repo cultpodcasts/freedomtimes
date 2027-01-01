@@ -65,8 +65,8 @@
  *
  * --ci-staging-only (#limit, 31 Oct 2026): the one mode allowed to delete on GitHub Actions. It only
  * ever considers staging-rollback-YYYYMMDD-HHMMSS branches (never prod-*, ci-*, staging-backup-*,
- * named or unstamped DBs), keeps the newest 10 whatever their age, deletes only branches older than
- * 7 days, skips the MSI export (staging copies are disposable; the repo is public, so CI never
+ * named or unstamped DBs), keeps the newest 5 whatever their age, deletes only branches older than
+ * 1 day, skips the MSI export (staging copies are disposable; the repo is public, so CI never
  * writes a .db). One run deletes at most --max-delete (default 20) branches, oldest first; the rest
  * wait for later runs. A failed delete does not stop the others, and the run then exits 3. It deletes
  * nothing while a set TURSO_*_URL matches no database (that database could not be protected).
@@ -106,11 +106,11 @@ export const DEFAULT_DATABASE_LIMIT_THRESHOLD = 95;
 /** --ci-staging-only: most branches one CI run deletes (the oldest ones; the rest wait). */
 export const DEFAULT_CI_MAX_DELETE = 20;
 export const CI_STAGING_PREFIX = "staging-rollback-";
-/** --ci-staging-only floors. Newest 10 always stay. Jon, 1 Nov 2026 (PR #176):
- *  do not purge a branch in the middle of later deploys that had no known issue.
- *  The 7-day floor is that rule. Deletes are only the oldest tail past both floors. */
-export const CI_STAGING_MIN_KEEP_NEWEST = 10;
-export const CI_STAGING_MIN_KEEP_DAYS = 7;
+/** --ci-staging-only floors: the newest 5 and anything under 1 day old always stay (#377; was newest
+ *  10 and 7 days, which let ordinary PR traffic fill the database limit). Deletes are only the oldest
+ *  tail past both floors, so no branch is purged from between kept ones (Jon, 1 Nov 2026, PR #176). */
+export const CI_STAGING_MIN_KEEP_NEWEST = 5;
+export const CI_STAGING_MIN_KEEP_DAYS = 1;
 export const DEFAULT_STAGING_DATABASE_NAME = "freedomtimes-emdash-staging";
 
 export function isGithubActions(env = process.env) {
@@ -176,16 +176,16 @@ export function defaultRules({
 }
 
 /**
- * Rules for --ci-staging-only: staging-rollback-<stamp> only, newest 10 always kept (no maximum
- * age), delete only when older than 7 days. Nothing else is ever in scope.
+ * Rules for --ci-staging-only: staging-rollback-<stamp> only, newest 5 always kept (no maximum
+ * age), delete only when older than 1 day. Nothing else is ever in scope.
  * @returns {RetentionRule[]}
  */
 export function ciStagingOnlyRules({ stagingKeepNewest = CI_STAGING_MIN_KEEP_NEWEST, stagingKeepDays = CI_STAGING_MIN_KEEP_DAYS } = {}) {
 	if (!Number.isInteger(stagingKeepNewest) || stagingKeepNewest < CI_STAGING_MIN_KEEP_NEWEST) {
-		throw new Error("--ci-staging-only keeps at least the newest 10 staging-rollback branches.");
+		throw new Error(`--ci-staging-only keeps at least the newest ${CI_STAGING_MIN_KEEP_NEWEST} staging-rollback branches.`);
 	}
 	if (!Number.isInteger(stagingKeepDays) || stagingKeepDays < CI_STAGING_MIN_KEEP_DAYS) {
-		throw new Error(`--ci-staging-only deletes nothing younger than ${CI_STAGING_MIN_KEEP_DAYS} days.`);
+		throw new Error(`--ci-staging-only deletes nothing younger than ${CI_STAGING_MIN_KEEP_DAYS} day(s).`);
 	}
 	return [{
 		prefix: CI_STAGING_PREFIX,
@@ -611,8 +611,8 @@ Dry-run by default: lists CI backup branches with ages and what the policy would
                              (WSL on Windows) and web/node_modules.
   --allow-unverified-staging With --delete: allow staging branches to go when the staging Worker's
                              provenance cannot be read (Auth0 lock). Production has no such switch.
-  --ci-staging-only          Only staging-rollback-<stamp>: keep newest 10, delete only those older than
-                             7 days, no local export. With --delete this is the one mode allowed on
+  --ci-staging-only          Only staging-rollback-<stamp>: keep newest ${CI_STAGING_MIN_KEEP_NEWEST}, delete only those older than
+                             ${CI_STAGING_MIN_KEEP_DAYS} day, no local export. With --delete this is the one mode allowed on
                              GitHub Actions. One run deletes at most --max-delete N (default ${DEFAULT_CI_MAX_DELETE}),
                              oldest first; a failed delete does not stop the others (exit 3).
   --check-limit              Count the organisation's databases; exit 4 at or above --limit-threshold N
