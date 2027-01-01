@@ -35,11 +35,6 @@ export {
   sanitizeReturnToPath,
 } from './auth-return-to';
 
-export const SESSION_COOKIE = 'ft_session';
-export const ACCESS_TOKEN_COOKIE = 'ft_access_token';
-export const CSRF_COOKIE = 'ft_csrf';
-/** HttpOnly refresh token — used for silent re-authentication once SESSION_COOKIE expires. */
-export const REFRESH_TOKEN_COOKIE = 'ft_refresh';
 const STATE_COOKIE = 'ft_state';
 const NATIVE_APP_COOKIE = 'ft_native_app';
 const AUTH_FLOW_COOKIE = 'ft_auth_flow';
@@ -88,6 +83,27 @@ export function readEnv(key: string): string {
 export function readOptionalEnv(key: string): string {
   const runtimeEnv = cfEnv as Record<string, string | undefined>;
   return runtimeEnv[key] ?? viteEnv()[key] ?? '';
+}
+
+/**
+ * Auth cookie names, per environment (#332).
+ *
+ * These cookies are scoped to the parent domain (`COOKIE_BASE_DOMAIN`), so production and
+ * staging share one browser cookie jar, but each has its own Auth0 client and rejects the
+ * other's tokens. With shared names, signing in to (or out of) one site replaced the other's
+ * session. Production keeps the unsuffixed names; locked sites (staging) add `_staging`.
+ */
+export function authCookieNames(): { session: string; access: string; csrf: string; refresh: string } {
+  const suffix = isLockedSiteAccess() ? '_staging' : '';
+  return {
+    session: `ft_session${suffix}`,
+    /** HttpOnly API access token. */
+    access: `ft_access_token${suffix}`,
+    /** JS-readable double-submit token. */
+    csrf: `ft_csrf${suffix}`,
+    /** HttpOnly refresh token: silent re-authentication once the session cookie expires. */
+    refresh: `ft_refresh${suffix}`,
+  };
 }
 
 /** Staging (`SITE_ACCESS_MODE=locked`) — `/` is the login wall; newsroom lives at `/homepage`. */
@@ -338,7 +354,7 @@ export async function tryRefreshAuthCookies(params: {
   logPrefix: string;
   roleCheck: (payload: JWTPayload) => boolean;
 }): Promise<JWTPayload | null> {
-  const refreshToken = params.cookies.get(REFRESH_TOKEN_COOKIE)?.value;
+  const refreshToken = params.cookies.get(authCookieNames().refresh)?.value;
   if (!refreshToken) {
     return null;
   }
@@ -403,7 +419,7 @@ export async function tryRefreshAuthCookies(params: {
       refreshToken: refreshed.refreshToken,
       // Keep the existing double-submit token so a silent refresh does not
       // invalidate an in-flight admin form. Mint only if none is present.
-      csrfToken: params.cookies.get(CSRF_COOKIE)?.value || makeState(),
+      csrfToken: params.cookies.get(authCookieNames().csrf)?.value || makeState(),
       cookieDomain: getCookieDomainForHost(params.hostname),
     });
 
@@ -440,7 +456,7 @@ export function setAuthCookies(
   const { idToken, accessToken, refreshToken, csrfToken, cookieDomain } = params;
   const domainOption = cookieDomain ? { domain: cookieDomain } : {};
 
-  cookies.set(SESSION_COOKIE, idToken, {
+  cookies.set(authCookieNames().session, idToken, {
     httpOnly: true,
     secure: true,
     sameSite: 'lax',
@@ -449,7 +465,7 @@ export function setAuthCookies(
     ...domainOption,
   });
 
-  cookies.set(ACCESS_TOKEN_COOKIE, accessToken, {
+  cookies.set(authCookieNames().access, accessToken, {
     httpOnly: true,
     secure: true,
     sameSite: 'lax',
@@ -459,7 +475,7 @@ export function setAuthCookies(
   });
 
   if (refreshToken) {
-    cookies.set(REFRESH_TOKEN_COOKIE, refreshToken, {
+    cookies.set(authCookieNames().refresh, refreshToken, {
       httpOnly: true,
       secure: true,
       sameSite: 'lax',
@@ -471,7 +487,7 @@ export function setAuthCookies(
 
   if (csrfToken) {
     // JS-readable by design for double-submit CSRF protection on mutation requests.
-    cookies.set(CSRF_COOKIE, csrfToken, {
+    cookies.set(authCookieNames().csrf, csrfToken, {
       httpOnly: false,
       secure: true,
       sameSite: 'lax',
@@ -493,10 +509,10 @@ export function clearAuthCookies(
   deleteOptionsList: Array<{ path: '/'; domain?: string }>,
 ): void {
   for (const deleteOptions of deleteOptionsList) {
-    cookies.delete(SESSION_COOKIE, deleteOptions);
-    cookies.delete(ACCESS_TOKEN_COOKIE, deleteOptions);
-    cookies.delete(CSRF_COOKIE, deleteOptions);
-    cookies.delete(REFRESH_TOKEN_COOKIE, deleteOptions);
+    cookies.delete(authCookieNames().session, deleteOptions);
+    cookies.delete(authCookieNames().access, deleteOptions);
+    cookies.delete(authCookieNames().csrf, deleteOptions);
+    cookies.delete(authCookieNames().refresh, deleteOptions);
   }
 }
 

@@ -5,7 +5,7 @@ import EmDashContentView from '../components/EmDashContentView.astro';
 import HomepageView from '../components/HomepageView.astro';
 import NotFoundView from '../components/NotFoundView.astro';
 import { applyHomepageDraftCacheHeaders, loadHomepageEntries, type HomepageEntry } from '../lib/content/homepage-entries';
-import { isLockedSiteAccess, readOptionalEnv, REFRESH_TOKEN_COOKIE, SESSION_COOKIE } from '../lib/auth';
+import { isLockedSiteAccess, readOptionalEnv, authCookieNames } from '../lib/auth';
 import {
 	HOMEPAGE_ROOT_REDIRECT_LOCATION,
 	shouldRedirectHomepageToRoot,
@@ -66,8 +66,8 @@ if (isHomepage) {
 	const homepageAction = resolveHomepageGet({
 		siteAccess: isLocked ? 'locked' : 'public',
 		hostname: Astro.url.hostname,
-		sessionCookie: Astro.cookies.get(SESSION_COOKIE)?.value,
-		refreshCookie: Astro.cookies.get(REFRESH_TOKEN_COOKIE)?.value,
+		sessionCookie: Astro.cookies.get(authCookieNames().session)?.value,
+		refreshCookie: Astro.cookies.get(authCookieNames().refresh)?.value,
 	});
 
 	if (homepageAction.kind === 'redirect') {

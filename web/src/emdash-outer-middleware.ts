@@ -19,7 +19,7 @@
 import { defineMiddleware } from 'astro:middleware';
 import { env as cfEnv, waitUntil } from 'cloudflare:workers';
 
-import { SESSION_COOKIE } from './lib/auth';
+import { authCookieNames } from './lib/auth';
 import { shouldTraceFtMwPath } from './lib/ft-mw-trace';
 import { createFtMwLogger } from './lib/ft-mw-log';
 import { defaultPageCache, readPageCacheEpoch } from './lib/page-cache';
@@ -70,7 +70,7 @@ async function tracedNext(
 	if (trace) {
 		log('enter', {
 			hasAstroSession: context.cookies.get(ASTRO_SESSION_COOKIE)?.value ? 'yes' : 'no',
-			hasFtSession: context.cookies.get(SESSION_COOKIE)?.value ? 'yes' : 'no',
+			hasFtSession: context.cookies.get(authCookieNames().session)?.value ? 'yes' : 'no',
 		});
 		log('redirect-check defer', {
 			source: pathname,

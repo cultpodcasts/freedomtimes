@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import {
-  REFRESH_TOKEN_COOKIE,
+  authCookieNames,
   clearAuthCookies,
   getAuthConfig,
   getCookieDeleteOptionsForHost,
@@ -14,7 +14,7 @@ export const GET: APIRoute = async (ctx) => {
 
   // Stop an in-flight or replayed silent refresh in this isolate from re-setting
   // auth cookies after logout (logout does not revoke the refresh token at Auth0).
-  const refreshToken = ctx.cookies.get(REFRESH_TOKEN_COOKIE)?.value;
+  const refreshToken = ctx.cookies.get(authCookieNames().refresh)?.value;
   if (refreshToken) {
     await refreshTokenCoalescer.markLoggedOut(refreshToken);
   }
