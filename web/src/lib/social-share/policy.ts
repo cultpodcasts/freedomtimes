@@ -236,4 +236,17 @@ export interface SharedPost {
 	id: string;
 	/** Public web URL of the new post. */
 	url: string;
+	/** The post went out, but not as previewed (e.g. without its card image). Shown to the admin. */
+	warning?: string;
 }
+
+/**
+ * Time limits for the network calls (#369), so a publish run fits inside the 20 s hook timeout.
+ * The two networks run side by side: Bluesky is the longer one (sign in + 8 s image upload + create
+ * = 16 s), after a card image lookup of at most 2.5 s. The panels use the same clients and limits.
+ */
+export const BLUESKY_SIGN_IN_TIMEOUT_MS = 3_000;
+/** Longer than sign-in: giving up on a token refresh that X went on to rotate loses the new refresh token. */
+export const X_TOKEN_TIMEOUT_MS = 8_000;
+/** Creating the post (X and Bluesky). Giving up here leaves the outcome unknown, so the claim stays. */
+export const SHARE_CREATE_TIMEOUT_MS = 5_000;

@@ -206,7 +206,7 @@ describe('who can switch it', () => {
 			},
 		} as never);
 	};
-	const admin = async () => ({ ft_session: await idToken(['admin']), ft_csrf: 'c1' });
+	const admin = async () => ({ ft_session_staging: await idToken(['admin']), ft_csrf_staging: 'c1' });
 
 	it('a signed-in admin with the CSRF token opens it for 24 hours, and can close it', async () => {
 		const before = Date.now();
@@ -225,7 +225,7 @@ describe('who can switch it', () => {
 		assert.equal((await post({ headers: { authorization: bearer } })).status, 401);
 		assert.equal((await post({ cookies: await admin() })).status, 403);
 		assert.equal((await post({ cookies: await admin(), headers: { 'x-csrf-token': 'other' } })).status, 403);
-		const editor = { ft_session: await idToken(['editor']), ft_csrf: 'c1' };
+		const editor = { ft_session_staging: await idToken(['editor']), ft_csrf_staging: 'c1' };
 		assert.equal((await post({ cookies: editor, headers: { 'x-csrf-token': 'c1' } })).status, 403);
 		assert.equal(kv.size, 0, 'nothing was written');
 	});

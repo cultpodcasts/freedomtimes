@@ -8,7 +8,7 @@ import {
   isLockedSiteAccess,
   isEmDashAdminUiPath,
   getAuthConfig,
-  SESSION_COOKIE,
+  authCookieNames,
   shouldDenyEmDashAdminForSiteSession,
   verifyIdToken,
 } from './lib/auth';
@@ -243,7 +243,7 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
   const env = cfEnv as Record<string, string | undefined>;
 
   if (env.DEBUG_MIDDLEWARE) {
-    console.info('[middleware] onRequest called', { path: context.url.pathname, full: context.url.href });
+    console.info('[middleware] onRequest called', { path: context.url.pathname });
   }
 
   // Production public host: `/homepage` is not a reader URL. 301 to `/` on
@@ -406,8 +406,9 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
     if (shouldRedirect) {
       const redirectUrl = `${url.pathname}${url.search}`;
       console.info('[middleware] normalized emdash oauth authorize params', {
-        originalUrl: context.url.href,
-        redirectUrl,
+        path,
+        addedScope: !scope,
+        addedSlug: !slug,
       });
       return context.redirect(redirectUrl, 302);
     }
@@ -416,11 +417,11 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
   // Always inject a default slug param for /authorize, even if other params are present
   if (path === '/authorize') {
     // Logging for debug
-    console.info('[middleware] /authorize hit', { originalUrl: context.url.href });
+    console.info('[middleware] /authorize hit', { path });
     const url = new URL(context.url.href);
     url.searchParams.set('slug', 'default'); // Change 'default' if a specific slug is required
     const redirectUrl = '/_emdash/oauth/authorize' + url.search;
-    console.info('[middleware] redirecting to', { redirectUrl });
+    console.info('[middleware] redirecting to', { path: '/_emdash/oauth/authorize' });
     return context.redirect(redirectUrl, 302);
   }
 
@@ -437,7 +438,7 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
   // EmDash admin. Staff still use EmDash (including magic link with no ft_session).
   // Do not add this path to AUTH_BYPASS exceptions — EmDash stays on its own auth.
   if (isLockedSiteAccess() && isEmDashAdminUiPath(normalizedPath)) {
-    const token = context.cookies.get(SESSION_COOKIE)?.value;
+    const token = context.cookies.get(authCookieNames().session)?.value;
     if (token) {
       try {
         const payload = await verifyIdToken(token, getAuthConfig());

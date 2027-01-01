@@ -117,6 +117,9 @@ resource "cloudflare_dns_record" "dmarc" {
 # to it then.
 resource "aws_sns_topic" "ses_events" {
   name = "ses-events"
+
+  # Sign messages with SHA-256. The default, 1, is SHA-1.
+  signature_version = 2
 }
 
 data "aws_iam_policy_document" "ses_events_topic" {
@@ -155,6 +158,46 @@ resource "aws_sns_topic_subscription" "email" {
   topic_arn = aws_sns_topic.ses_events.arn
   protocol  = "email"
   endpoint  = var.notification_email
+}
+
+# Bounce and complaint reports to the site (#292). Separate switch: the site refuses every message,
+# the confirmation request included, until the topic ARN is in the newsletter's settings. See README.md.
+resource "aws_sns_topic_subscription" "site" {
+  count = var.subscribe_site ? 1 : 0
+
+  topic_arn = aws_sns_topic.ses_events.arn
+  protocol  = "https"
+  endpoint  = "https://${var.domain}/_emdash/api/plugins/emdash-newsletter/email-events?transport=ses"
+
+  # Raw delivery would strip the signature the site checks.
+  raw_message_delivery = false
+
+  # The site confirms the subscription itself. Terraform waits for that, so an apply that the site
+  # did not answer fails instead of leaving it pending.
+  endpoint_auto_confirms          = true
+  confirmation_timeout_in_minutes = 5
+
+  # The default is 3 retries 20 seconds apart, after which the report is discarded. These 8 take about
+  # 40 minutes (SNS allows up to an hour), to ride out a deploy or a short outage. SNS does not retry a
+  # 4xx answer other than 429.
+  delivery_policy = jsonencode({
+    healthyRetryPolicy = {
+      numRetries         = 8
+      numNoDelayRetries  = 0
+      numMinDelayRetries = 3
+      numMaxDelayRetries = 3
+      minDelayTarget     = 20
+      maxDelayTarget     = 600
+      backoffFunction    = "exponential"
+    }
+  })
+}
+
+# SES's own suppression list, so an address stays protected if a report is lost. This is a setting of
+# the whole AWS account in this region, not of the staging identity alone: production would share it if
+# it used the same account and region. Destroy leaves it on. See README.md.
+resource "aws_sesv2_account_suppression_attributes" "main" {
+  suppressed_reasons = ["BOUNCE", "COMPLAINT"]
 }
 
 resource "aws_sesv2_configuration_set_event_destination" "sns" {

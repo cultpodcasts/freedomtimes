@@ -19,13 +19,14 @@
 import { defineMiddleware } from 'astro:middleware';
 import { env as cfEnv, waitUntil } from 'cloudflare:workers';
 
-import { SESSION_COOKIE } from './lib/auth';
+import { authCookieNames } from './lib/auth';
 import { shouldTraceFtMwPath } from './lib/ft-mw-trace';
 import { createFtMwLogger } from './lib/ft-mw-log';
 import { defaultPageCache, readPageCacheEpoch } from './lib/page-cache';
 import { handlePageCache, type PageCacheDeps } from './lib/page-cache-handler';
 import type { PageCacheEnv } from './lib/page-cache-policy';
 import { recordPageView } from './lib/page-view-analytics';
+import { withOriginOnlyReferrer } from './lib/referrer-policy';
 
 const ASTRO_SESSION_COOKIE = 'astro-session';
 const NEXT_HANG_WARN_MS = 3_000;
@@ -49,12 +50,14 @@ function pageCacheDeps(): PageCacheDeps {
 }
 
 export const onRequest = defineMiddleware(async (context, next) => {
-	return handlePageCache(pageCacheDeps(), {
-		request: context.request,
-		url: context.url,
-		next: () => tracedNext(context, next),
-		hasPendingCookies: () => !context.cookies.headers().next().done,
-	});
+	return withOriginOnlyReferrer(
+		await handlePageCache(pageCacheDeps(), {
+			request: context.request,
+			url: context.url,
+			next: () => tracedNext(context, next),
+			hasPendingCookies: () => !context.cookies.headers().next().done,
+		}),
+	);
 });
 
 async function tracedNext(
@@ -70,7 +73,7 @@ async function tracedNext(
 	if (trace) {
 		log('enter', {
 			hasAstroSession: context.cookies.get(ASTRO_SESSION_COOKIE)?.value ? 'yes' : 'no',
-			hasFtSession: context.cookies.get(SESSION_COOKIE)?.value ? 'yes' : 'no',
+			hasFtSession: context.cookies.get(authCookieNames().session)?.value ? 'yes' : 'no',
 		});
 		log('redirect-check defer', {
 			source: pathname,

@@ -21,9 +21,11 @@
 import { composeSocialText, socialHashtagLine } from './hashtags';
 import type { FetchLike, ShareProvider } from './panel';
 import {
+	BLUESKY_SIGN_IN_TIMEOUT_MS,
 	graphemeLength,
 	isAllowedShareCardImageHost,
 	readSecret,
+	SHARE_CREATE_TIMEOUT_MS,
 	ShareNetworkError,
 	type SharedPost,
 	truncateGraphemes,
@@ -48,13 +50,57 @@ export const BLUESKY_CARD_IMAGE_MEDIA_FILE_PREFIX = '/_emdash/api/media/file/';
 /** Bytes + MIME for a card image already read from local storage (R2). */
 export type BlueskyCardImageBytes = { bytes: Uint8Array; mimeType: string };
 
+/** Why a post that has a card image went out without it. The panel tells the admin (#268). */
+export type BlueskyCardImageLeftOff = 'too-large' | 'missing' | 'not-image' | 'unreadable' | 'upload-failed';
+
+const LEFT_OFF_REASONS: Record<BlueskyCardImageLeftOff, string> = {
+	'too-large': "it is over Bluesky's 1 MB limit",
+	missing: 'the file is missing or empty',
+	'not-image': 'the file is not an image',
+	unreadable: 'it could not be read',
+	'upload-failed': 'the upload to Bluesky failed',
+};
+
+export function blueskyCardImageLeftOffMessage(reason: BlueskyCardImageLeftOff): string {
+	return `The card image was left off the post: ${LEFT_OFF_REASONS[reason]}.`;
+}
+
 /**
  * Read card-image bytes by EmDash media storage key (no HTTP). Wired from the
- * plugin to `env.MEDIA.get`; tests inject a fake.
+ * plugin to `env.MEDIA`; tests inject a fake. `null` means missing.
  */
 export type ReadBlueskyCardImageBytes = (
 	storageKey: string,
-) => Promise<BlueskyCardImageBytes | null>;
+) => Promise<BlueskyCardImageBytes | { leftOff: BlueskyCardImageLeftOff } | null>;
+
+/** The parts of an R2 bucket the card-image read uses. */
+export interface BlueskyCardImageBucket {
+	get(key: string): Promise<{
+		size?: number;
+		httpMetadata?: { contentType?: string };
+		arrayBuffer(): Promise<ArrayBuffer>;
+	} | null>;
+}
+
+/** Read and check a card image in the `MEDIA` bucket. */
+export async function readBlueskyCardImageFromMedia(
+	media: BlueskyCardImageBucket | undefined,
+	storageKey: string,
+): Promise<BlueskyCardImageBytes | { leftOff: BlueskyCardImageLeftOff }> {
+	if (!media || typeof media.get !== 'function') return { leftOff: 'unreadable' };
+	const obj = await media.get(storageKey);
+	if (!obj) return { leftOff: 'missing' };
+	if (typeof obj.size === 'number' && obj.size > BLUESKY_CARD_IMAGE_MAX_BYTES) return { leftOff: 'too-large' };
+	const mimeType =
+		(obj.httpMetadata?.contentType ?? '').split(';')[0]?.trim() ||
+		blueskyCardImageMimeFromStorageKey(storageKey) ||
+		'';
+	if (!mimeType.toLowerCase().startsWith('image/')) return { leftOff: 'not-image' };
+	const bytes = new Uint8Array(await obj.arrayBuffer());
+	if (bytes.byteLength === 0) return { leftOff: 'missing' };
+	if (bytes.byteLength > BLUESKY_CARD_IMAGE_MAX_BYTES) return { leftOff: 'too-large' };
+	return { bytes, mimeType };
+}
 
 /**
  * Storage key for an allowlisted Freedom Times EmDash media file URL, or null.
@@ -251,17 +297,22 @@ function xrpcError(body: Record<string, unknown>, status: number): string {
 export async function readResponseBodyCapped(
 	response: Response,
 	maxBytes: number,
+	onTooLarge?: () => void,
 ): Promise<Uint8Array | null> {
 	const contentLength = response.headers.get('content-length');
 	if (contentLength != null) {
 		const n = Number(contentLength);
-		if (Number.isFinite(n) && n > maxBytes) return null;
+		if (Number.isFinite(n) && n > maxBytes) {
+			onTooLarge?.();
+			return null;
+		}
 	}
 
 	const stream = response.body;
 	if (!stream) {
 		try {
 			const buf = new Uint8Array(await response.arrayBuffer());
+			if (buf.byteLength > maxBytes) onTooLarge?.();
 			if (buf.byteLength === 0 || buf.byteLength > maxBytes) return null;
 			return buf;
 		} catch {
@@ -284,6 +335,7 @@ export async function readResponseBodyCapped(
 				} catch {
 					/* ignore */
 				}
+				onTooLarge?.();
 				return null;
 			}
 			chunks.push(value);
@@ -309,25 +361,27 @@ export async function readResponseBodyCapped(
  * Worker `ctx.http.fetch` of its own `/_emdash/api/media/file/…` hangs until
  * the abort timeout. HTTP+timeout remains only for non-media allowlisted
  * URLs (tests / unexpected hosts) when no local reader is wired.
+ *
+ * `null` only when there is no card image; a failure says why in `leftOff`.
  */
 export async function resolveBlueskyCardImageBytes(
 	cardImageUrl: string | null,
 	fetchLike: FetchLike,
 	readCardImageBytes?: ReadBlueskyCardImageBytes,
-): Promise<BlueskyCardImageBytes | null> {
+): Promise<BlueskyCardImageBytes | { leftOff: BlueskyCardImageLeftOff } | null> {
 	if (!cardImageUrl) return null;
 	const storageKey = blueskyCardImageStorageKey(cardImageUrl);
 	if (storageKey && readCardImageBytes) {
 		try {
 			const local = await readCardImageBytes(storageKey);
-			if (!local) return null;
-			if (!local.mimeType.toLowerCase().startsWith('image/')) return null;
-			if (local.bytes.byteLength === 0 || local.bytes.byteLength > BLUESKY_CARD_IMAGE_MAX_BYTES) {
-				return null;
-			}
+			if (!local) return { leftOff: 'missing' };
+			if ('leftOff' in local) return local;
+			if (!local.mimeType.toLowerCase().startsWith('image/')) return { leftOff: 'not-image' };
+			if (local.bytes.byteLength === 0) return { leftOff: 'missing' };
+			if (local.bytes.byteLength > BLUESKY_CARD_IMAGE_MAX_BYTES) return { leftOff: 'too-large' };
 			return local;
 		} catch {
-			return null;
+			return { leftOff: 'unreadable' };
 		}
 	}
 
@@ -337,29 +391,32 @@ export async function resolveBlueskyCardImageBytes(
 			signal: AbortSignal.timeout(BLUESKY_CARD_IMAGE_FETCH_TIMEOUT_MS),
 		});
 	} catch {
-		return null;
+		return { leftOff: 'unreadable' };
 	}
-	if (!image.ok) return null;
+	if (!image.ok) return { leftOff: image.status === 404 ? 'missing' : 'unreadable' };
 	const mime = (image.headers.get('content-type') ?? '').split(';')[0]?.trim() ?? '';
-	if (!mime.toLowerCase().startsWith('image/')) return null;
-	const bytes = await readResponseBodyCapped(image, BLUESKY_CARD_IMAGE_MAX_BYTES);
-	if (!bytes) return null;
+	if (!mime.toLowerCase().startsWith('image/')) return { leftOff: 'not-image' };
+	let tooLarge = false;
+	const bytes = await readResponseBodyCapped(image, BLUESKY_CARD_IMAGE_MAX_BYTES, () => {
+		tooLarge = true;
+	});
+	if (!bytes) return { leftOff: tooLarge ? 'too-large' : 'unreadable' };
 	return { bytes, mimeType: mime };
 }
 
 /**
  * Read the card image (R2 / local media, else HTTP) and upload it to Bluesky.
- * Returns the blob ref, or null when there is no URL / read / upload fails
- * (post still goes out with a text-only link card).
+ * Returns the blob ref, why the image was left off (the post still goes out
+ * with a text-only link card), or null when there is no card image.
  */
 export async function uploadBlueskyCardThumb(
 	accessJwt: string,
 	cardImageUrl: string | null,
 	fetchLike: FetchLike,
 	readCardImageBytes?: ReadBlueskyCardImageBytes,
-): Promise<unknown | null> {
+): Promise<{ blob: unknown } | { leftOff: BlueskyCardImageLeftOff } | null> {
 	const resolved = await resolveBlueskyCardImageBytes(cardImageUrl, fetchLike, readCardImageBytes);
-	if (!resolved) return null;
+	if (!resolved || 'leftOff' in resolved) return resolved;
 	const { bytes, mimeType: mime } = resolved;
 
 	let uploaded: Response;
@@ -376,11 +433,11 @@ export async function uploadBlueskyCardThumb(
 			signal: AbortSignal.timeout(BLUESKY_CARD_IMAGE_FETCH_TIMEOUT_MS),
 		});
 	} catch {
-		return null;
+		return { leftOff: 'upload-failed' };
 	}
-	if (!uploaded.ok) return null;
+	if (!uploaded.ok) return { leftOff: 'upload-failed' };
 	const body = await readJson(uploaded);
-	return body.blob ?? null;
+	return body.blob == null ? { leftOff: 'upload-failed' } : { blob: body.blob };
 }
 
 /** Sign in with the app password and create the post. Never logs secrets. */
@@ -395,6 +452,7 @@ export async function postToBluesky(
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ identifier: config.handle, password: config.appPassword }),
+			signal: AbortSignal.timeout(BLUESKY_SIGN_IN_TIMEOUT_MS),
 		});
 	} catch {
 		throw new ShareNetworkError('Could not reach Bluesky to sign in.', true);
@@ -409,7 +467,7 @@ export async function postToBluesky(
 		throw new ShareNetworkError('Bluesky sign-in returned no session.', true);
 	}
 
-	const thumb = await uploadBlueskyCardThumb(accessJwt, draft.cardImageUrl, deps.fetch, deps.readCardImageBytes);
+	const image = await uploadBlueskyCardThumb(accessJwt, draft.cardImageUrl, deps.fetch, deps.readCardImageBytes);
 
 	let created: Response;
 	try {
@@ -419,8 +477,9 @@ export async function postToBluesky(
 			body: JSON.stringify({
 				repo: did,
 				collection: 'app.bsky.feed.post',
-				record: buildBlueskyRecord(draft, deps.now(), thumb),
+				record: buildBlueskyRecord(draft, deps.now(), image && 'blob' in image ? image.blob : undefined),
 			}),
+			signal: AbortSignal.timeout(SHARE_CREATE_TIMEOUT_MS),
 		});
 	} catch {
 		// The request may have reached Bluesky: keep the lock so nobody double posts.
@@ -439,6 +498,7 @@ export async function postToBluesky(
 	if (!url) {
 		throw new ShareNetworkError('Bluesky accepted the post but returned no post URI; check the profile.', false);
 	}
+	if (image && 'leftOff' in image) return { id: uri, url, warning: blueskyCardImageLeftOffMessage(image.leftOff) };
 	return { id: uri, url };
 }
 

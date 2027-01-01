@@ -79,7 +79,9 @@ shows the new preview.
   production/staging hosts. Bluesky does not scrape Open Graph for API posts, so the Worker reads that image
   from the `MEDIA` R2 binding by EmDash storage key (not via HTTP to `/_emdash/api/media/file/…` — a Worker
   same-zone fetch hangs), caps at 1 MB, uploads with `com.atproto.repo.uploadBlob` (`image/*`), and sets
-  `external.thumb` to the blob. If the R2 read or upload fails, the text card still posts without a thumb.
+  `external.thumb` to the blob. If the R2 read or upload fails, the text card still posts without a thumb, and the
+  panel says the image was left off and why (too large, missing or empty, not an image, unreadable, or upload
+  failed), in the toast and on the “Shared to Bluesky” panel afterwards.
   (RedditPodcastPoster’s Bluesky path GETs an *external* ThumbUrl from YouTube/Spotify CDNs; FT cannot do
   that for its own media, so R2 is the equivalent.)
 - AT Protocol calls, to `https://bsky.social`:
@@ -128,6 +130,8 @@ real or test post.
 4. If the outcome is unknown (the connection dropped, a 5xx, or a success with no post id), the claim stays,
    because the post may exist. Check the profile. If the post isn't there, press **Release lock**. A claim that
    has been pending for more than 2 minutes counts as interrupted and can be released the same way.
+5. Posting on publish never posts over a `pending` or `uncertain` record, however old. Only **Release lock**
+   clears it.
 
 ## Setting the secrets (Jon)
 

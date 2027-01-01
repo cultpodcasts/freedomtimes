@@ -7,7 +7,7 @@
 import Header from '../../components/Header.astro';
 import Layout from '../../layouts/Layout.astro';
 import { requireAdminPageSession } from '../../lib/admin-session';
-import { hasAdminRole } from '../../lib/auth';
+import { authCookieNames, hasAdminRole } from '../../lib/auth';
 import { getFeatureSwitchDefinition } from '../../lib/feature-switches';
 import { listFeatureSwitchesForAdmin } from '../../lib/feature-switch-admin';
 
@@ -40,6 +40,7 @@ const fmt = (iso: string) => {
 ---
 
 <Layout title="Feature switches" description="Admin-only feature switches." canonicalUrl={null} noindex>
+	<span hidden data-ft-csrf-cookie={authCookieNames().csrf}></span>
 	<Header section="Admin" sectionUrl="/admin" isAdmin={true} isSignedIn={true} isEditor={true} />
 	<article class="switches-page" data-ft-feature-switches>
 		<h1>Feature switches</h1>
@@ -105,7 +106,7 @@ const fmt = (iso: string) => {
 			const status = section?.querySelector<HTMLElement>('[data-ft-feature-switch-status]');
 			if (!status) return;
 			status.textContent = 'Saving…';
-			const csrfToken = readCookie('ft_csrf');
+			const csrfToken = readCookie(document.querySelector<HTMLElement>('[data-ft-csrf-cookie]')?.dataset.ftCsrfCookie ?? 'ft_csrf');
 			try {
 				const response = await fetch('/api/admin/feature-switches', {
 					method: 'POST',

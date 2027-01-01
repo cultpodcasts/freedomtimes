@@ -14,7 +14,8 @@ import org.json.JSONObject;
 /**
  * Capacitor shell. Warm App Links must reach the WebView even when the current
  * document is EmDash login (no Layout.astro bridge). Prefer the JS hook
- * {@code window.__ftHandleAppUrlOpen}; if absent, {@code loadUrl} the HTTPS intent.
+ * {@code window.__ftHandleAppUrlOpen}; if absent, {@code loadUrl} the HTTPS intent. Newsletter email
+ * links are loaded natively ({@link NewsletterPolicy#isEmailLink}).
  */
 public class MainActivity extends BridgeActivity {
 	private static final String TAG = "FTAndroidApp";
@@ -31,18 +32,37 @@ public class MainActivity extends BridgeActivity {
 		config = environment.config;
 		activeEnvironment = environment.active;
 		environmentSwitchable = environment.switchable;
+		// #327: taken out of the intent before the bridge reads it.
+		Intent launch = getIntent();
+		boolean replayed = savedInstanceState != null
+			|| (launch != null && (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0);
+		String emailLink = takeEmailLink(launch);
 		super.onCreate(savedInstanceState);
 		appendUserAgentMarker();
+		// #350: offline page "Try again", and keep the site's own HTTP error pages.
+		getBridge().setWebViewClient(new OfflinePageWebViewClient(getBridge()));
+		// #350: after super.onCreate, so this runs before the App plugin's Back handler.
+		OfflinePageBack.install(this, getBridge().getWebView(), getBridge().getErrorUrl());
 		// #150: native pull-to-refresh around the WebView (reloads the current origin).
 		WebViewPullToRefresh.install(this, getBridge());
 		// #149: native STAGING strip over the WebView whenever staging is on screen.
 		StagingIndicator.install(this, getBridge(), activeEnvironment, environmentSwitchable);
+		// Reopening from recents must not replay the email link.
+		if (emailLink != null && !replayed) {
+			openEmailLink(emailLink);
+		}
 		// Cold-start VIEW intent: JS may not be ready yet → HTTPS loadUrl fallback.
 		deliverViewIntent(getIntent());
 	}
 
 	@Override
 	protected void onNewIntent(Intent intent) {
+		// #327: don't pass a newsletter email link to Capacitor or the page.
+		String emailLink = takeEmailLink(intent);
+		if (emailLink != null) {
+			openEmailLink(emailLink);
+			return;
+		}
 		super.onNewIntent(intent);
 		setIntent(intent);
 		deliverViewIntent(intent);
@@ -55,6 +75,35 @@ public class MainActivity extends BridgeActivity {
 
 	boolean isEnvironmentSwitchable() {
 		return environmentSwitchable;
+	}
+
+	/**
+	 * #327: if the intent is a newsletter email link, clears it from the intent and returns it, so that
+	 * Capacitor and the page don't also handle it (the page drops a second tap of the same address).
+	 */
+	private static String takeEmailLink(Intent intent) {
+		if (intent == null || intent.getData() == null) {
+			return null;
+		}
+		String url = intent.getData().toString();
+		if (!NewsletterPolicy.isEmailLink(url)) {
+			return null;
+		}
+		intent.setData(null);
+		intent.setAction(Intent.ACTION_MAIN);
+		return url;
+	}
+
+	/**
+	 * Loads the link whichever site the app is set to: the bridge is injected on both
+	 * ({@code allowNavigation}), and the site's sign-in returns to the page asked for.
+	 */
+	private void openEmailLink(String link) {
+		if (getBridge() == null || getBridge().getWebView() == null) {
+			Log.w(TAG, "WebView unavailable; cannot open the newsletter link");
+			return;
+		}
+		getBridge().getWebView().loadUrl(NewsletterPolicy.pageUrl(link));
 	}
 
 	private void deliverViewIntent(Intent intent) {
@@ -136,6 +185,11 @@ public class MainActivity extends BridgeActivity {
 						+ ");}catch(e){}";
 				webView.evaluateJavascript(claimJs, ignored -> {
 					Log.i(TAG, "Loading HTTPS App Link in WebView (no JS hook)");
+					// #350: the claim above only counts on the link's own origin.
+					if (!OfflinePagePolicy.claimHolds(webView.getUrl(), url)
+							&& getBridge().getWebViewClient() instanceof OfflinePageWebViewClient) {
+						((OfflinePageWebViewClient) getBridge().getWebViewClient()).leaveToSite(url);
+					}
 					webView.loadUrl(url);
 				});
 			}

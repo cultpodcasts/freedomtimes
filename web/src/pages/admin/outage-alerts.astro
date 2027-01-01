@@ -6,7 +6,7 @@
 import Header from '../../components/Header.astro';
 import Layout from '../../layouts/Layout.astro';
 import { requireAdminPageSession } from '../../lib/admin-session';
-import { hasAdminRole, readOptionalEnv } from '../../lib/auth';
+import { authCookieNames, hasAdminRole, readOptionalEnv } from '../../lib/auth';
 import { resolveDeployEnvironmentName } from '../../lib/deploy-environment';
 import { outageAlertsEnabled, parseEmailRecipients } from '../../lib/outage-alert';
 
@@ -29,6 +29,7 @@ const recipientCount = parseEmailRecipients(readOptionalEnv('OUTAGE_ALERT_EMAIL_
 ---
 
 <Layout title="Outage alerts" description="Admin-only outage alert settings." canonicalUrl={null} noindex>
+	<span hidden data-ft-csrf-cookie={authCookieNames().csrf}></span>
 	<Header section="Admin" sectionUrl="/admin" isAdmin={true} isSignedIn={true} isEditor={true} />
 	<article class="alerts-page" data-ft-outage-alerts>
 		<h1>Outage alerts</h1>
@@ -67,7 +68,7 @@ const recipientCount = parseEmailRecipients(readOptionalEnv('OUTAGE_ALERT_EMAIL_
 		button.disabled = true;
 		statusEl.textContent = 'Sending…';
 		try {
-			const csrfToken = readCookie('ft_csrf');
+			const csrfToken = readCookie(document.querySelector<HTMLElement>('[data-ft-csrf-cookie]')?.dataset.ftCsrfCookie ?? 'ft_csrf');
 			const response = await fetch('/api/admin/outage-alert-test', {
 				method: 'POST',
 				credentials: 'include',

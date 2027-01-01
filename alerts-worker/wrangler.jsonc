@@ -1,0 +1,26 @@
+{
+	// Google Alerts intake. Deployed by hand only (no workflow deploys it): docs/GOOGLE_ALERTS_INTAKE.md.
+	// One Worker, no staging/production split: there is one alerts@ address.
+	"name": "freedomtimes-alerts-intake",
+	"account_id": "bae3f835f19899c6eee1ec48f2d658cf",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-03-29",
+	"workers_dev": true,
+	"preview_urls": false,
+	"observability": {
+		"enabled": true,
+		"head_sampling_rate": 1
+	},
+	"triggers": {
+		"crons": ["17 3 * * *"]
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "freedomtimes-alerts-intake",
+			// Freedom Times' database. In another account, replace it with your own (runbook step 2).
+			"database_id": "349dafa3-f8f2-484f-a4cb-bd6743f09ae0",
+			"migrations_dir": "../infra/alerts-database/migrations"
+		}
+	]
+}

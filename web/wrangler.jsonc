@@ -7,7 +7,10 @@
 	"compatibility_flags": ["nodejs_compat"],
 	"observability": {
 		"enabled": true,
-		"head_sampling_rate": 1
+		"head_sampling_rate": 1,
+		// Keeps query strings (sign-in code, state, return-to) out of request URLs in logs and traces.
+		// Inherited by env.production and env.staging.
+		"redact_query_string": true
 	},
 	"assets": {
 		"directory": "dist/client",

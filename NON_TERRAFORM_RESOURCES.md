@@ -206,3 +206,14 @@ status via the API: [Check placement status](https://developers.cloudflare.com/w
 
 **After any `terraform apply` (staging or production):** see
 [the canonical statement above](#terraform-holding-page-drift) (pre-apply guard, exit 4 / 5, recovery).
+
+---
+
+## Google Alerts intake (`alerts-worker/`)
+
+The Worker `freedomtimes-alerts-intake`, its D1 tables and its two secrets are created by hand with wrangler,
+not by Terraform or a workflow. The D1 database `freedomtimes-alerts-intake` and the `alerts@freedomtimes.news`
+Email Routing rule can be made by hand or with the optional
+[`alerts-intake` Terraform root](infra/terraform/environments/alerts-intake/README.md), which the owner applies
+from a machine; no workflow runs it.
+Steps: [docs/GOOGLE_ALERTS_INTAKE.md](docs/GOOGLE_ALERTS_INTAKE.md).

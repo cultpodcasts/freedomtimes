@@ -33,5 +33,6 @@ output "configuration_set_name" {
 }
 
 output "events_topic_arn" {
-  value = aws_sns_topic.ses_events.arn
+  description = "For the newsletter's \"Amazon SES: SNS topic ARN\" setting."
+  value       = aws_sns_topic.ses_events.arn
 }

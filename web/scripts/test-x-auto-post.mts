@@ -4,12 +4,20 @@
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 
-import type { ShareKv } from '../src/lib/social-share/panel.ts';
+import { blueskyProvider } from '../src/lib/social-share/bluesky.ts';
+import { handleSharePanel, type ShareKv } from '../src/lib/social-share/panel.ts';
 import { X_AUTO_ALLOWED_HOSTS, X_AUTO_CAPABILITIES } from '../src/lib/x-auto/manifest.ts';
 import { effectiveXAutoMode } from '../src/lib/x-auto/mode.ts';
-import { handleXAutoPublish, X_AUTO_STALE_PENDING_MS, type XAutoDeps } from '../src/lib/x-auto/run.ts';
+import {
+	BLUESKY_SIGN_IN_TIMEOUT_MS,
+	SHARE_CREATE_TIMEOUT_MS,
+	X_TOKEN_TIMEOUT_MS,
+} from '../src/lib/social-share/policy.ts';
+import { BLUESKY_CARD_IMAGE_FETCH_TIMEOUT_MS } from '../src/lib/social-share/bluesky.ts';
+import { RENDER_LOOKUP_TIMEOUT_MS } from '../src/lib/content/renderLookup.ts';
+import { handleXAutoPublish, type XAutoDeps } from '../src/lib/x-auto/run.ts';
 
 const ARTICLE = 'https://freedomtimes.news/posts/cult-news-weekly';
 const PROD = {
@@ -90,6 +98,8 @@ function harness(env: Record<string, unknown>) {
 			return networkResponse(url);
 		},
 		log: (level, message) => logs.push(`${level}:${message}`),
+		resolveCardImageUrl: async () => null,
+		readCardImageBytes: async () => null,
 	};
 	return {
 		deps,
@@ -179,19 +189,129 @@ describe('publish hook', () => {
 
 		const lost = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' });
 		lost.deps.fetch = async (url) => {
-			if (url.includes('api.x.com')) throw new Error('socket hang up');
+			if (url.includes('/2/tweets')) throw new Error('socket hang up');
 			return networkResponse(url);
 		};
 		const uncertain = await handleXAutoPublish(post(), 'posts', lost.deps);
 		assert.equal(uncertain.networks[0]?.action, 'failed');
 		assert.equal((lost.kv.data.get('share:x:post-1')?.value as { status: string }).status, 'uncertain');
 		const blocked = await handleXAutoPublish(post(), 'posts', lost.deps);
-		assert.equal(blocked.networks[0]?.reason, 'in-progress');
+		assert.equal(blocked.networks[0]?.reason, 'uncertain');
+	});
 
-		lost.setNow(new Date(Date.parse('2026-11-01T12:44:00.000Z') + X_AUTO_STALE_PENDING_MS + 1000));
-		lost.deps.fetch = async (url) => networkResponse(url);
-		const retried = await handleXAutoPublish(post(), 'posts', lost.deps);
-		assert.equal(retried.networks[0]?.action, 'posted');
+	for (const status of ['pending', 'uncertain'] as const) {
+		it(`a republish never posts over an old ${status} record`, async () => {
+			const { deps, kv, calls, logs, setNow } = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' });
+			const record = { network: 'x', postId: 'post-1', status, text: 't', claimedAt: '2026-11-01T12:44:00.000Z', claimedBy: 'publish' };
+			await kv.set('share:x:post-1', record);
+			setNow(new Date('2026-11-08T12:44:00.000Z'));
+			const result = await handleXAutoPublish(post(), 'posts', deps);
+			assert.equal(result.networks[0]?.action, 'skipped');
+			assert.equal(result.networks[0]?.reason, status);
+			assert.equal(result.networks[1]?.action, 'posted');
+			assert.equal(calls.some((url) => url.includes('api.x.com')), false);
+			assert.deepEqual(kv.data.get('share:x:post-1')?.value, record);
+			assert.match(logs.join('\n'), new RegExp(`warn:x post-1 not posted: an earlier attempt is ${status}`));
+		});
+	}
+
+	it('every network call has a time limit, and the slower network fits inside the hook timeout', async () => {
+		const { deps } = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' });
+		const limits = new Map<AbortSignal, number>();
+		const timeout = AbortSignal.timeout.bind(AbortSignal);
+		const spy = mock.method(AbortSignal, 'timeout', (ms: number) => {
+			const signal = timeout(ms);
+			limits.set(signal, ms);
+			return signal;
+		});
+		const seen: Record<string, number | undefined> = {};
+		deps.resolveCardImageUrl = async () => 'https://freedomtimes.news/_emdash/api/media/file/og.png';
+		deps.readCardImageBytes = async () => ({ bytes: new Uint8Array(4), mimeType: 'image/png' });
+		deps.fetch = async (url, init) => {
+			seen[url.split('/').pop() ?? url] = init?.signal ? limits.get(init.signal) : undefined;
+			if (url.includes('uploadBlob')) return new Response(JSON.stringify({ blob: {} }), { status: 200 });
+			return networkResponse(url);
+		};
+		try {
+			await handleXAutoPublish(post(), 'posts', deps);
+		} finally {
+			spy.mock.restore();
+		}
+		assert.deepEqual(seen, {
+			token: X_TOKEN_TIMEOUT_MS,
+			tweets: SHARE_CREATE_TIMEOUT_MS,
+			'com.atproto.server.createSession': BLUESKY_SIGN_IN_TIMEOUT_MS,
+			'com.atproto.repo.uploadBlob': BLUESKY_CARD_IMAGE_FETCH_TIMEOUT_MS,
+			'com.atproto.repo.createRecord': SHARE_CREATE_TIMEOUT_MS,
+		});
+		const x = X_TOKEN_TIMEOUT_MS + SHARE_CREATE_TIMEOUT_MS;
+		const bluesky = BLUESKY_SIGN_IN_TIMEOUT_MS + BLUESKY_CARD_IMAGE_FETCH_TIMEOUT_MS + SHARE_CREATE_TIMEOUT_MS;
+		const src = readFileSync(new URL('../src/plugins/x-auto-post.ts', import.meta.url), 'utf8');
+		const hook = Number(/timeout: ([\d_]+)/.exec(src)?.[1]?.replaceAll('_', ''));
+		assert.ok(RENDER_LOOKUP_TIMEOUT_MS + Math.max(x, bluesky) < hook);
+	});
+
+	it('a slow X does not hold up Bluesky', async () => {
+		const { deps, calls } = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' });
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		deps.fetch = async (url) => {
+			calls.push(url);
+			if (url.includes('api.x.com')) await held;
+			return networkResponse(url);
+		};
+		const run = handleXAutoPublish(post(), 'posts', deps);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		assert.equal(calls.some((url) => url.includes('createRecord')), true);
+		release();
+		assert.deepEqual((await run).networks.map((n) => n.action), ['posted', 'posted']);
+	});
+
+	it('a KV error on one network waits for the other and reports both', async () => {
+		const { deps, kv, logs } = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' });
+		const read = kv.getVersioned.bind(kv);
+		kv.getVersioned = async <T,>(key: string) => {
+			if (key === 'share:x:post-1') throw new Error('KV down');
+			return read<T>(key);
+		};
+		deps.fetch = async (url) => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			return networkResponse(url);
+		};
+		const result = await handleXAutoPublish(post(), 'posts', deps);
+		assert.deepEqual(result.networks.map((n) => n.action), ['failed', 'posted']);
+		assert.equal((kv.data.get('share:bluesky:post-1')?.value as { status: string }).status, 'posted');
+		assert.match(logs.join('\n'), /error:x auto post failed for post-1: KV down/);
+	});
+
+	it('a 5xx on the token refresh releases the claim and sends no post', async () => {
+		const { deps, kv, calls } = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' });
+		deps.fetch = async (url) => {
+			calls.push(url);
+			return networkResponse(url, url.includes('oauth2/token') ? 503 : 200);
+		};
+		const result = await handleXAutoPublish(post(), 'posts', deps);
+		assert.equal(result.networks[0]?.action, 'failed');
+		assert.equal(kv.data.has('share:x:post-1'), false);
+		assert.equal(calls.some((url) => url.includes('/2/tweets')), false);
+	});
+
+	it('a token refresh that times out releases the claim; a post that times out keeps it', async () => {
+		const token = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' });
+		token.deps.fetch = async (url) => {
+			if (url.includes('oauth2/token')) throw new DOMException('timed out', 'TimeoutError');
+			return networkResponse(url);
+		};
+		await handleXAutoPublish(post(), 'posts', token.deps);
+		assert.equal(token.kv.data.has('share:x:post-1'), false);
+
+		const create = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' });
+		create.deps.fetch = async (url) => {
+			if (url.includes('createRecord')) throw new DOMException('timed out', 'TimeoutError');
+			return networkResponse(url);
+		};
+		await handleXAutoPublish(post(), 'posts', create.deps);
+		assert.equal((create.kv.data.get('share:bluesky:post-1')?.value as { status: string }).status, 'uncertain');
 	});
 
 	it('does not post pages, drafts, or a switched-off Worker', async () => {
@@ -201,6 +321,92 @@ describe('publish hook', () => {
 		const off = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'off' });
 		assert.equal((await handleXAutoPublish(post(), 'posts', off.deps)).reason, 'off');
 		assert.equal(calls.length, 0);
+	});
+});
+
+describe('card image (#285)', () => {
+	const IMAGE_URL = 'https://freedomtimes.news/_emdash/api/media/file/og.png';
+	const BLOB = { $type: 'blob', ref: { $link: 'bafk' }, mimeType: 'image/png', size: 4 };
+
+	function imageHarness(env: Record<string, unknown> = { ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' }) {
+		const h = harness(env);
+		const keys: string[] = [];
+		const records: Array<{ embed: { external: { thumb?: unknown } } }> = [];
+		h.deps.resolveCardImageUrl = async () => IMAGE_URL;
+		h.deps.readCardImageBytes = async (key) => {
+			keys.push(key);
+			return { bytes: new Uint8Array(4), mimeType: 'image/png' };
+		};
+		h.deps.fetch = async (url, init) => {
+			h.calls.push(url);
+			if (url.includes('uploadBlob')) return new Response(JSON.stringify({ blob: BLOB }), { status: 200 });
+			if (url.includes('createRecord')) records.push(JSON.parse(String(init?.body)).record);
+			return networkResponse(url);
+		};
+		return { ...h, keys, records };
+	}
+
+	it('posting on publish uploads the image and sends it as the card thumbnail', async () => {
+		const { deps, calls, keys, records } = imageHarness();
+		const result = await handleXAutoPublish(post(), 'posts', deps);
+		assert.equal(result.networks[1]?.action, 'posted');
+		assert.deepEqual(keys, ['og.png']);
+		assert.equal(calls.filter((url) => url.includes('uploadBlob')).length, 1);
+		assert.deepEqual(records[0]?.embed.external.thumb, BLOB);
+		assert.equal(calls.includes(IMAGE_URL), false);
+	});
+
+	it('an image over the limit is left off, and the record and log say so', async () => {
+		const { deps, kv, calls, logs, records } = imageHarness();
+		deps.readCardImageBytes = async () => ({ leftOff: 'too-large' });
+		const result = await handleXAutoPublish(post(), 'posts', deps);
+		assert.equal(result.networks[1]?.action, 'posted');
+		assert.equal(calls.some((url) => url.includes('uploadBlob')), false);
+		assert.equal(records[0]?.embed.external.thumb, undefined);
+		assert.match((kv.data.get('share:bluesky:post-1')?.value as { warning?: string }).warning ?? '', /1 MB/);
+		assert.match(logs.join('\n'), /warn:bluesky post-1: The card image was left off/);
+	});
+
+	it('a failed image lookup still posts, and the panel says the image was left off', async () => {
+		const { deps, kv, logs, records } = imageHarness();
+		deps.resolveCardImageUrl = async () => {
+			throw new Error('Turso down');
+		};
+		const result = await handleXAutoPublish(post(), 'posts', deps);
+		assert.deepEqual(result.networks.map((n) => n.action), ['posted', 'posted']);
+		assert.equal(records[0]?.embed.external.thumb, undefined);
+		assert.match(logs.join('\n'), /warn:card image lookup failed for post-1/);
+		assert.equal((kv.data.get('share:x:post-1')?.value as { warning?: string }).warning, undefined);
+
+		const panel = await handleSharePanel(
+			{
+				input: { type: 'panel_load' },
+				ui: { surface: 'content-editor-panel', entry: { collection: 'posts', id: 'post-1' } },
+				user: { id: 'admin-1', role: 50 },
+				requestUrl: 'https://freedomtimes.news/_emdash/api/plugins/ft-social-share/bluesky',
+			},
+			{ provider: blueskyProvider, env: deps.env, kv, getPost: async () => null, fetch: deps.fetch, now: deps.now },
+		);
+		const problem = panel.blocks.find((block) => block.title === 'Posted with a problem');
+		assert.equal(problem?.description, 'The card image was left off the post: it could not be read.');
+	});
+
+	it('a dry run looks up and reads no image', async () => {
+		const { deps, keys } = imageHarness({ ...PROD, SITE_ACCESS_MODE: 'locked', X_AUTO_POST_MODE: 'api' });
+		let lookups = 0;
+		deps.resolveCardImageUrl = async () => {
+			lookups += 1;
+			return IMAGE_URL;
+		};
+		await handleXAutoPublish(post(), 'posts', deps);
+		assert.equal(lookups, 0);
+		assert.deepEqual(keys, []);
+	});
+
+	it('the publish plugin wires the same image lookup and reader as the panel', () => {
+		const src = readFileSync(new URL('../src/plugins/x-auto-post.ts', import.meta.url), 'utf8');
+		assert.match(src, /readShareCardImageUrl\(content, PRODUCTION_SITE_ORIGIN\)/);
+		assert.match(src, /readCardImageBytes: readShareCardImageBytes/);
 	});
 });
 

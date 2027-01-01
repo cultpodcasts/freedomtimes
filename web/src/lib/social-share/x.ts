@@ -15,7 +15,14 @@
  */
 import { composeSocialText, socialHashtagLine } from './hashtags';
 import type { FetchLike, ShareKv, ShareProvider } from './panel';
-import { readSecret, ShareNetworkError, type SharedPost, type SocialShareMode } from './policy';
+import {
+	readSecret,
+	SHARE_CREATE_TIMEOUT_MS,
+	ShareNetworkError,
+	type SharedPost,
+	type SocialShareMode,
+	X_TOKEN_TIMEOUT_MS,
+} from './policy';
 
 export const X_NETWORK = 'x';
 export const X_API_ORIGIN = 'https://api.x.com';
@@ -279,14 +286,16 @@ export async function refreshXAccessToken(
 				grant_type: 'refresh_token',
 				refresh_token: refreshToken,
 			}).toString(),
+			signal: AbortSignal.timeout(X_TOKEN_TIMEOUT_MS),
 		});
 	} catch {
-		throw new ShareNetworkError('Lost the connection while refreshing the X access token.', false);
+		// Nothing has been posted yet, so the share claim can be released.
+		throw new ShareNetworkError('Lost the connection while refreshing the X access token.', true);
 	}
 	const body = await readJson(res);
 	if (!res.ok) {
-		const definitelyNotPosted = res.status >= 400 && res.status < 500;
-		throw new ShareNetworkError(`X refused to refresh the access token (${xError(body, res.status)}).`, definitelyNotPosted);
+		// Any status, 5xx included: the post request is only sent after this returns a token.
+		throw new ShareNetworkError(`X refused to refresh the access token (${xError(body, res.status)}).`, true);
 	}
 	const accessToken = typeof body.access_token === 'string' ? body.access_token : '';
 	if (!accessToken) {
@@ -318,6 +327,7 @@ export async function postToX(config: XConfig, draft: XPostDraft, deps: XPublish
 			method: 'POST',
 			headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
 			body: JSON.stringify({ text: draft.text }),
+			signal: AbortSignal.timeout(SHARE_CREATE_TIMEOUT_MS),
 		});
 	} catch {
 		// The request may have reached X: keep the lock so nobody double posts.

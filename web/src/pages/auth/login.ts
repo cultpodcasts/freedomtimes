@@ -11,6 +11,7 @@ import {
   makeState,
   RETURN_TO_COOKIE_MAX_AGE_SECONDS,
   sanitizeReturnToPath,
+  pathWithoutQuery,
 } from '../../lib/auth';
 import { getOptionalEditorialSession } from '../../lib/editorial-session';
 import { resolveAuthLoginGet } from '../../lib/root-route';
@@ -31,7 +32,7 @@ export const GET: APIRoute = async (ctx) => {
   if (loginAction.kind === 'redirect') {
     console.info('[auth.login] already signed in; skipping Auth0 authorize', {
       requestId,
-      returnTo: loginAction.location,
+      returnToPath: pathWithoutQuery(loginAction.location),
     });
     return ctx.redirect(loginAction.location);
   }
@@ -50,7 +51,7 @@ export const GET: APIRoute = async (ctx) => {
     requestId,
     origin: ctx.url.origin,
     domain: config.domain,
-    returnTo,
+    returnToPath: pathWithoutQuery(returnTo),
   });
 
   ctx.cookies.set(getStateCookieName(), state, {

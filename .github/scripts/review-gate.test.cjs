@@ -379,7 +379,7 @@ test('run: setFailed is called when status is failure', async () => {
 
 test('run: synchronize removes the label and fails', async () => {
   const { github, calls } = fakeGithub({ labels: ['review-acceptable'],
-    comments: [{ created_at: '2026-11-21T18:00:00Z', author_association: 'OWNER', body: ok() }] });
+    comments: [{ created_at: '2026-11-21T18:00:00Z', author_association: 'OWNER', body: ok(OLD) }] });
   const r = await g.run({ github, core, context: ctx('pull_request_target', 'synchronize', { pull_request: { number: 1 } }) });
   assert.deepEqual(calls.removed, ['review-acceptable']);
   assert.equal(r.state, 'failure');
@@ -395,7 +395,7 @@ test('run: label already gone (404) on synchronize is fine', async () => {
 
 test('run: 403 on label removal still publishes a non-success status (synchronize)', async () => {
   const { github, calls } = fakeGithub({
-    labels: ['review-acceptable'], comments: [c(ok())], removeStatus: 403,
+    labels: ['review-acceptable'], comments: [c(ok(OLD))], removeStatus: 403,
   });
   const warnings = [];
   const coreWarn = { info() {}, warning(m) { warnings.push(m); } };
@@ -1125,4 +1125,438 @@ test('claude: descriptions fit the 140 char status limit', () => {
   for (const entries of [[at(1, ok()), at(2, STARTED())], [at(1, ok()), at(2, COMPLETE())]]) {
     assert.ok(claudeRun(entries).description.length <= 140);
   }
+});
+
+// ---- Parser and sweep hardening (cultpodcasts/freedomtimes#251) ----
+const FENCE = '```';
+const TICK = '`';
+const WITHDRAW = `Changes requested on head ${SHA}`;
+const afterAccept = (body) => latest([e(visible(), '2026-11-21T18:00:00Z'), e(body, '2026-11-21T19:00:00Z')]);
+const latest = (entries) => g.latestVerdict(entries, SHA).verdict;
+const withdraws = (bodies) => {
+  for (const [name, body] of Object.entries(bodies)) assert.equal(afterAccept(body), 'changes-requested', name);
+};
+const neverAccepts = (bodies) => {
+  for (const [name, body] of Object.entries(bodies)) assert.equal(latest([e(body)]), null, name);
+};
+const accepts = (bodies) => {
+  for (const [name, body] of Object.entries(bodies)) assert.equal(latest([e(body)]), 'acceptable', name);
+};
+
+test('#251 B1: a withdrawal with a backticked sha, bold or split words still counts', () => {
+  withdraws({
+    'backticked sha': `Changes requested on head ${TICK}${SHA}${TICK}`,
+    'bold words': `**Changes requested** on head ${SHA}`,
+    'bold sha': `Changes requested on head **${SHA}**`,
+    'one bold word': `Changes **requested** on head ${SHA}`,
+    'backticked words': `${TICK}Changes requested${TICK} on head ${SHA}`,
+    'html bold': `<b>Changes requested</b> on head ${SHA}`,
+    'soft wrap': `Changes requested on\nhead ${SHA}`,
+    'link': `Changes requested on head [${SHA}](https://x.test/c)`,
+  });
+});
+
+test('#251 B2: backticks do not pair across blank lines, and runs pair by exact length', () => {
+  withdraws({
+    'stray tick': `The ${TICK} character breaks it.\n\n${WITHDRAW}\n\nSee ${TICK}foo${TICK}.`,
+    'stray tick before a list': `The ${TICK} character breaks it.\n- ${WITHDRAW}\n- see ${TICK}foo${TICK}`,
+    'escaped ticks': `\\${TICK}${WITHDRAW}\\${TICK}`,
+    'unequal runs': `a ${TICK} b\n${WITHDRAW}\nc ${TICK}${TICK} d`,
+  });
+});
+
+test('#251 B3: <!-- inside code does not hide what follows', () => {
+  withdraws({
+    'inline code': `The ${TICK}<!--${TICK} marker.\n\n${WITHDRAW}`,
+    'fence': `${FENCE}\n<!--\n${FENCE}\n${WITHDRAW}`,
+    'escaped': `\\<!-- literal\n\n${WITHDRAW}`,
+    'unclosed mid-paragraph is literal': `see <!-- here\n\n${WITHDRAW}`,
+    'empty comment': `<!-->\n${WITHDRAW}\n-->`,
+  });
+  accepts({ 'inline code then verdict': `The ${TICK}<!--${TICK} marker.\n\n${visible()}` });
+});
+
+test('#251 B4: fences open and close as on GitHub', () => {
+  accepts({ 'inline triple ticks are not a fence': `${FENCE}x${FENCE} is the input.\n\n${visible()}` });
+  withdraws({
+    'inline triple ticks': `${FENCE}x${FENCE}\n${WITHDRAW}`,
+    'fence ends with its list item': `- ${FENCE}\n  code\n\n${WITHDRAW}`,
+    'fence inside an html block': `<div>\n${FENCE}\n</div>\n\n${WITHDRAW}`,
+  });
+  neverAccepts({
+    'info string does not close': `${FENCE}\n${FENCE}js\n${visible()}\n${FENCE}`,
+    'shorter run does not close': `${FENCE}\`\n${FENCE}\n${visible()}\n${FENCE}\``,
+    'other character does not close': `~~~\n${FENCE}\n${visible()}\n~~~`,
+    'fence on a list marker line': `- ${FENCE}\n  ${visible().replace(/\n/g, '\n  ')}\n  ${FENCE}`,
+    'list fence, then a top-level one': `- ${FENCE}\nfoo\n${FENCE}\n${visible()}\n${FENCE}`,
+    'fence after an html block': `<div>\n${FENCE}\n\n${FENCE}\n${visible()}\n${FENCE}`,
+    'deeply indented fence in a list': `1. step\n\n    ${FENCE}\n   ${visible().replace(/\n/g, '\n   ')}\n    ${FENCE}`,
+  });
+});
+
+test('#251: a lazy blockquote continuation is not an accepted verdict', () => {
+  neverAccepts({
+    'lazy line': `${REVIEW_TEXT}\n\n> quoting:\nAcceptable to merge on head ${SHA}`,
+    'two lazy lines': `${REVIEW_TEXT}\n\n> quoting:\nmore\nAcceptable to merge on head ${SHA}`,
+    'quote in a list': `${REVIEW_TEXT}\n\n- > quoting:\nAcceptable to merge on head ${SHA}`,
+  });
+  accepts({
+    'after a blank line': `> quoting\n\n${visible()}`,
+    'list item interrupts': `${REVIEW_TEXT}\n\n> quoting\n- Acceptable to merge on head ${SHA}`,
+    'quoted heading takes no continuation': `${REVIEW_TEXT}\n\n> ## Old\nAcceptable to merge on head ${SHA}`,
+  });
+});
+
+test('#251: indented code directly after a heading is not a verdict', () => {
+  const line = `    Acceptable to merge on head ${SHA}`;
+  neverAccepts({
+    'after a heading': `${REVIEW_TEXT}\n\n## Example\n${line}`,
+    'after a fence': `${REVIEW_TEXT}\n\n${FENCE}\nx\n${FENCE}\n${line}`,
+    'after a rule': `${REVIEW_TEXT}\n\n---\n${line}`,
+    'after a list marker': `${REVIEW_TEXT}\n\n-     Acceptable to merge on head ${SHA}`,
+    'indented paragraph line': `${REVIEW_TEXT}\n${line}`,
+  });
+});
+
+test('#251 B6: only a real link reference definition is hidden', () => {
+  withdraws({ '[P1]: prefix': `[P1]: ${WITHDRAW}`, '[P1]: after a blank': `Findings:\n\n[P1]: ${WITHDRAW}` });
+  neverAccepts({
+    'definition with a title on the next line': `${REVIEW_TEXT}\n\n[x]: https://x.test\n"\nAcceptable to merge on head ${SHA}\n"`,
+    'title opened on the definition line': `${REVIEW_TEXT}\n\n[x]: https://x.test "t\nAcceptable to merge on head ${SHA}\n"`,
+    'footnote lazy continuation': `${REVIEW_TEXT}\n\n[^1]: note\nAcceptable to merge on head ${SHA}`,
+    'footnote in a list item': `${REVIEW_TEXT}\n\n- item\n    [^1]: note\n\n      more\nAcceptable to merge on head ${SHA}`,
+    'footnote definition': `${REVIEW_TEXT}\n\n[^1]: note\n\n[^2]: Acceptable to merge on head ${SHA}`,
+  });
+});
+
+test('#251: quoted or wholly backticked withdrawals still do not count', () => {
+  for (const body of [quote(WITHDRAW), `${TICK}${WITHDRAW}${TICK}`, `${FENCE}\n${WITHDRAW}\n${FENCE}`, `<!-- ${WITHDRAW} -->`,
+    `example:\n\n    ${WITHDRAW}`, `## Example\n    ${WITHDRAW}`]) {
+    assert.equal(afterAccept(body), 'acceptable', body);
+  }
+});
+
+test('#251: a review start is read as leniently as a withdrawal', () => {
+  const r = claudeRun([at(1, ok()), at(2, `Claude review started on head ${TICK}${SHA}${TICK}`)]);
+  assert.match(r.description, /in progress/);
+});
+
+test('#251 B5: a re-run or late synchronize run keeps a verdict already given for the head', async () => {
+  const kept = fakeGithub({ labels: ['review-acceptable'], comments: [c(ok())] });
+  const r = await g.run({ github: kept.github, core, context: pushCtx() });
+  assert.equal(r.state, 'success');
+  assert.deepEqual(kept.calls.removed, []);
+  const withdrawn = fakeGithub({ labels: ['review-acceptable'], comments: [c(`${ok()}\n${no()}`)] });
+  const red = await g.run({ github: withdrawn.github, core, context: pushCtx() });
+  assert.match(red.description, /requested changes/);
+  assert.deepEqual(withdrawn.calls.removed, ['review-acceptable']);
+});
+
+test('#251 B7: a sweep does not repost an unchanged failure status', async () => {
+  const fake = fakeGithub({ existingStatuses: [{ context: 'review-gate', state: 'failure',
+    description: 'Scheduled re-check could not evaluate this PR; see the Review gate runs' }] });
+  fake.github.rest.pulls.list = 'listPulls';
+  fake.github.paginate = async () => [{ number: 4, head: { sha: SHA } }];
+  fake.github.rest.pulls.get = async () => { throw new Error('boom'); };
+  const failures = [];
+  await g.sweep({ github: fake.github, core: { info() {}, setFailed: (m) => failures.push(m) },
+    context: { eventName: 'schedule', payload: {}, repo: { owner: 'o', repo: 'r' }, runId: 1 } });
+  assert.equal(fake.calls.statuses.length, 0);
+  assert.equal(failures.length, 1);
+});
+
+// ---- Review of PR 281 ----
+test('PR281: tag and link reductions never swallow a withdrawal', () => {
+  const around = (a, b) => `${a}\n${WITHDRAW}\n${b}`;
+  withdraws({
+    'angle brackets in two spans': around('`i<n`', '`=>`'),
+    'across blank lines': around('`a<b`\n', '\n`x -> y`'),
+    'generic': around('`Map<string`', '`>`'),
+    'image opener and closer in spans': around('`![`', '`](u)`'),
+    'unclosed link in prose': around('[x](\n', '\n)'),
+  });
+});
+
+test('PR281: backticks do not pair inside an HTML block', () => {
+  neverAccepts({
+    'comment opener': `${REVIEW_TEXT}\n\n<div>\n\`<!--\`\n</div>\n\n${PHRASE}`,
+    'in a list item': `${REVIEW_TEXT}\n\n- <div>\n  \`<!--\`\n\n${PHRASE}`,
+    'after a closed comment': `${REVIEW_TEXT}\n\n<!-- a --> \`<!--\`\n\n${PHRASE}`,
+  });
+});
+
+test('PR281: a link or image title cannot carry the verdict', () => {
+  neverAccepts({
+    'paren in title': `${REVIEW_TEXT}\n\n[ok](u ")\n${PHRASE}\n")`,
+    'nested brackets': `${REVIEW_TEXT}\n\n[a [b] c](u "\n${PHRASE}\n")`,
+    'image': `${REVIEW_TEXT}\n\n![ok](u ")\n${PHRASE}\n")`,
+  });
+  accepts({ 'ordinary links': `See [the run](https://x.test/a_(b) "Run") and [#1](https://x.test/1).\n\n${visible()}` });
+  // a complex link alone does not turn a quoted withdrawal into a real one
+  assert.equal(afterAccept(`[a [b]](u)\n\n${quote(WITHDRAW)}`), 'acceptable');
+});
+
+test('PR281: a === line does not end a lazy quote continuation', () => {
+  neverAccepts({ setext: `${REVIEW_TEXT}\n\n> quoted\n===\n${PHRASE}` });
+  withdraws({ 'lone === starts a paragraph': `===\n    ${WITHDRAW}` });
+});
+
+test('PR281: code or an image on the verdict line stops it being a verdict', () => {
+  neverAccepts({
+    'negation in code': `${REVIEW_TEXT}\n\n\`NOT\` ${PHRASE}`,
+    'condition in code': `${REVIEW_TEXT}\n\n${PHRASE} \`once CI is green\``,
+    'negation as image': `${REVIEW_TEXT}\n\n![NOT](x.png) ${PHRASE}`,
+  });
+});
+
+test('PR281: a code span in a table or HTML block does not hide a withdrawal', () => {
+  withdraws({
+    'table rows': `| a |\n|---|\n| \` |\n| ${WITHDRAW} |\n| \` |`,
+    'table cells': `| a | b | c |\n|---|---|---|\n| \` | ${WITHDRAW} | \` |`,
+    'html block': `<div>\n\`${WITHDRAW}\`\n</div>`,
+  });
+});
+
+// ---- Leftovers from PR 281 (#282) ----
+test('#282: an escaped quote or parenthesis cannot put the verdict in a tooltip', () => {
+  neverAccepts({
+    'escaped double quote': `${REVIEW_TEXT}\n\n[ok](u "\\")\n${PHRASE}\n")`,
+    'escaped single quote': `${REVIEW_TEXT}\n\n[ok](u '\\')\n${PHRASE}\n')`,
+    'escaped paren in destination': `${REVIEW_TEXT}\n\n[ok](u\\) "\n${PHRASE}\n")`,
+  });
+});
+
+test('#282: a definition in a list item or with a two-line label hides its title', () => {
+  neverAccepts({
+    'in a list item': `${REVIEW_TEXT}\n\n- [x]: https://x.test "\n${PHRASE}\n"`,
+    'item after a paragraph': `${REVIEW_TEXT}\n- [x]: https://x.test "\n${PHRASE}\n"`,
+    'title on the next line': `${REVIEW_TEXT}\n\n1. [x]: https://x.test\n"\n${PHRASE}\n"`,
+    'deeper in a list': `${REVIEW_TEXT}\n\n- item\n\n    [x]: https://x.test "\n${PHRASE}\n"`,
+    'two-line label': `${REVIEW_TEXT}\n\n[a\nb]: https://x.test "\n${PHRASE}\n"`,
+    'two-line label in a list item': `${REVIEW_TEXT}\n\n- [a\n  b]: https://x.test "\n${PHRASE}\n"`,
+    'escaped bracket in label': `${REVIEW_TEXT}\n\n[a\\]]: https://x.test "\n${PHRASE}\n"`,
+  });
+  accepts({
+    'finding label in a list item': `- [P1]: the walk stops early\n\n${visible()}`,
+    'finding label with quotes and parentheses': `- [P1]: the "walk" stops (early)\n- [P2]: walk (see\n  below)\n\n${visible()}`.replace('walk (see', 'see the walk (see'),
+    'wrapped link': `[the\nrun](https://x.test/1) passed.\n\n${visible()}`,
+  });
+});
+
+test('#282: a list marker that starts no item does not end a code span', () => {
+  const inCode = (marker) => `${REVIEW_TEXT}\n\nshown: \`\n${marker}\n${PHRASE}\n\``;
+  neverAccepts({
+    'html block tag': inCode('2. <p>'),
+    'quote': inCode('2. >'),
+    'fence': inCode('2. ~~~\n~~~'),
+    'comment': inCode('2. <!-- a'),
+    'inside a list item': `${REVIEW_TEXT}\n\n- shown: \`\n  2. <p>\n  ${PHRASE}\n  \``,
+  });
+  accepts({
+    'numbered list items': `1. one\n2. <p>two</p>\n\n${visible()}`,
+    'numbered items with code': `1. run \`a\`\n2. run \`b\`\n\n${visible()}`,
+    'numbered item after an unpaired tick': `1. a \` tick\n2. two\n\n${visible()}`,
+  });
+});
+
+// Regressions found in review of PR 287: each of these reads as it does on main.
+test('#282: an empty definition label does not swallow a fence', () => {
+  const openers = { 'empty label in a list': '- [P1]:', 'open title in a list': '- [x]: https://x.test "t' };
+  for (const [name, opener] of Object.entries(openers)) {
+    for (const fence of [FENCE, '~~~']) {
+      neverAccepts({ [`${name}, ${fence}`]: `${REVIEW_TEXT}\n\n${opener}\n${fence}\nexample output\n\n${PHRASE}\n${fence}` });
+    }
+  }
+  accepts({ 'label, fence, then the verdict': `- [P1]:\n${FENCE}\na\n\nb\n${FENCE}\n\n${visible()}` });
+});
+
+test('#282: dashes under a paragraph end it, so a numbered marker starts a list', () => {
+  for (const dashes of ['-', '--']) {
+    neverAccepts({
+      [`${dashes} then a quote`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n2. > earlier:\n${PHRASE}`,
+      [`${dashes} then a fence`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n2. ~~~\n   ${PHRASE}\n   ~~~`,
+    });
+    withdraws({ [`${dashes} then a closed fence`]: `Findings\n${dashes}\n2. ${FENCE}\n   x\n   ${FENCE}\n\n${WITHDRAW}` });
+  }
+  // lazy in a list item: the dashes are text and the code span runs on
+  neverAccepts({ 'lazy dashes': `${REVIEW_TEXT}\n\n- shown: \`\n--\n${PHRASE}\n\`` });
+});
+
+test('#282: a table needs no pipe, and checking for one stays linear', () => {
+  for (const row of [':-:', ':--', '--:']) {
+    neverAccepts({ [row]: `${REVIEW_TEXT}\n\na\n${row}\n2. > q\n${PHRASE}` });
+  }
+  const started = Date.now();
+  g.renderedText('a\n'.repeat(32000));
+  assert.ok(Date.now() - started < 5000);
+});
+
+test('#282: a linked sha between code spans holding angle brackets still withdraws', () => {
+  withdraws({
+    'linked sha': `\`a<b\` Changes requested on head [${SHA}](https://x.test/c) \`c>d\``,
+    'across lines': `\`Map<string\`\nChanges requested on head [${SHA}](u)\n\`>\``,
+  });
+});
+
+// ---- Block-model gaps (#291) ----
+test('#291: a numbered line mid-paragraph does not hide a visible withdrawal', () => {
+  withdraws({
+    'tilde fence': `Findings:\n2. ~~~\n   ${WITHDRAW}`,
+    'backtick fence': `Findings:\n2. ${FENCE}\n   ${WITHDRAW}`,
+    'inside a list item': `- findings:\n  2. ~~~\n     ${WITHDRAW}`,
+  });
+});
+
+test('#291: a numbered line mid-paragraph that looks like a block opener gives no verdict', () => {
+  neverAccepts({
+    'code span after a tag': `${REVIEW_TEXT}\n2. <p>\n\`\n${PHRASE}\n\``,
+    'fence closed for the script only': `${REVIEW_TEXT}\n2. ~~~\n~~~\n\n${PHRASE}`,
+  });
+  accepts({
+    'a list after a blank line': `Seen:\n\n2. > q\n3. ${FENCE}\n   x\n   ${FENCE}\n\n${visible()}`,
+    'a numbered list with tags': `1. one\n2. <p>two</p>\n\n${visible()}`,
+    'numbered text mid-paragraph': `Seen:\n2. two\n\n${visible()}`,
+  });
+});
+
+test('#291: a short heading underline does not leave a definition readable', () => {
+  for (const dashes of ['-', '--']) {
+    neverAccepts({
+      [`${dashes} then a title`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n[x]: https://x.test "\n${PHRASE}\n"`,
+      [`${dashes} then a two-line label`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n[a\nb]: https://x.test "\n${PHRASE}\n"`,
+    });
+  }
+  accepts({ 'underline then a link': `Notes\n--\n[the run](https://x.test/1) passed.\n\n${visible()}` });
+});
+
+test('#291: an empty item does not end an open code span', () => {
+  for (const marker of ['*', '+', '1.', '2.']) {
+    neverAccepts({ [marker]: `${REVIEW_TEXT}\n\nshown: \`\n${marker}\n${PHRASE}\n\`` });
+  }
+  accepts({ 'empty item with no open span': `Seen \`a\`\n*\n\n${visible()}` });
+});
+
+test('#291: an unfinished title does not swallow a block opener', () => {
+  neverAccepts({
+    'fence': `${REVIEW_TEXT}\n\n[x]: u "t\n${FENCE}\n\n${PHRASE}\n${FENCE}`,
+    'tilde fence after a bare label': `${REVIEW_TEXT}\n\n[P1]:\n~~~\ncode\n\n${PHRASE}\n~~~`,
+    'title on the next line': `${REVIEW_TEXT}\n\n[x]: u\n"t\n~~~\n\n${PHRASE}\n~~~`,
+    'raw html': `${REVIEW_TEXT}\n\n[x]: u "t\n<style>\n\n${PHRASE}\n</style>`,
+  });
+  accepts({ 'destination on the next line': `[x]:\n<https://x.test/1>\n\n${visible()}` });
+});
+
+test('#291: a title ending in a backslash, or a label with an escaped bracket, still hides', () => {
+  neverAccepts({
+    'backslash': `${REVIEW_TEXT}\n\n- [x]: https://x.test "a\\\n${PHRASE}\n"`,
+    'escaped bracket in a two-line label': `${REVIEW_TEXT}\n\n[a\\[\nb]: https://x.test "\n${PHRASE}\n"`,
+  });
+});
+
+// ---- Nested variants and ordinary bodies (#307) ----
+test('#307: nested list markers do not hide a block opener mid-paragraph', () => {
+  neverAccepts({
+    'nested tag': `${REVIEW_TEXT}\n2. - <p>\n\`\n${PHRASE}\n\``,
+    'twice nested': `${REVIEW_TEXT}\n2. - 3. <p>\n\`\n${PHRASE}\n\``,
+    'nested fence': `${REVIEW_TEXT}\n2. - ~~~\n~~~\n\n${PHRASE}`,
+    'details before code': `${REVIEW_TEXT}\n2. <details>\n\`\n${PHRASE}\n\``,
+    'details before a tilde fence': `${REVIEW_TEXT}\n2. <details>\n~~~\n\n${PHRASE}\n~~~`,
+  });
+});
+
+test('#307: a list item with no paragraph does not leave a definition readable', () => {
+  const hides = (before) => `${before}\n[x]: u "t\n${PHRASE}\n"`;
+  const items = ['- - ', '- -', '-', '* ', '+', '1.', '- # h', '- ***', '* ## h', '-      code'];
+  for (const item of items) {
+    neverAccepts({
+      [`${item} after a paragraph`]: hides(`${REVIEW_TEXT}\n\ntext\n\n${item}`),
+      [`${item} after a blank line`]: hides(`${REVIEW_TEXT}\n\n${item}`),
+    });
+  }
+  neverAccepts({ 'indented definition': `${REVIEW_TEXT}\n\n- - \n  [x]: u "t\n${PHRASE}\n"` });
+  accepts({
+    'empty item then a link': `-\n[the run](https://x.test/1) passed.\n\n${visible()}`,
+  });
+});
+
+test('#307: a definition-like line whose title closes early is a paragraph', () => {
+  const line = '[P1]: Missing (null) check is now handled';
+  accepts({
+    'then details': `${line}\n<details>\n<summary>log</summary>\n</details>\n\n${visible()}`,
+    'then a fence': `${line}\n${FENCE}\nx\n${FENCE}\n\n${visible()}`,
+    'quoted words': `[P1]: the "old" check is gone\n${visible()}`,
+  });
+  neverAccepts({
+    'title still open': `${REVIEW_TEXT}\n\n[x]: u "a\\" b c\n${PHRASE}\n"`,
+    'escaped quote': `${REVIEW_TEXT}\n\n[x]: u "a\\" b" c\n${PHRASE}`,
+    'escaped bracket in the label': `${REVIEW_TEXT}\n\n[a\\]: u "t" x]: v "open\n${PHRASE}\n"`,
+    'angle destination with a space': `${REVIEW_TEXT}\n\n[x]: <a "b" c> "title\n${PHRASE}\n"`,
+  });
+});
+
+test('#307: inline code and autolinks after a number mid-paragraph are accepted', () => {
+  accepts({
+    'inline triple backticks': `Seen:\n2. ${FENCE}x${FENCE} renamed\n\n${visible()}`,
+    'autolink': `Seen:\n2. <https://x.test/1> renamed\n\n${visible()}`,
+  });
+});
+
+// ---- Review of PR 339 ----
+const after = (before) => `${REVIEW_TEXT}\n\n${before}\n${PHRASE}\n"`;
+
+test('PR339: a backslash in a title does not make a definition look spoilt', () => {
+  neverAccepts({
+    'double quotes': after('[x]: u "a\\\\" b'),
+    'single quotes': after("[x]: u 'a\\\\' b").replace(/"$/, "'"),
+    'parentheses': after('[x]: u (a\\\\) b').replace(/"$/, ')'),
+  });
+});
+
+test('PR339: a lone CR ends a line', () => {
+  neverAccepts({
+    'two definitions': after('[x]: u "t"\r[y]: v "'),
+    'angle destination with a space': after('[x]: <a b> "open'),
+    'CR blank line': `${REVIEW_TEXT}\n\ntext\r\r[y]: v "open\n${PHRASE}\n"`,
+  });
+  accepts({ 'CR only': visible().replace(/\n/g, '\r') });
+});
+
+test('PR339: a verdict inside a collapsed details block does not count', () => {
+  const inside = (open, close = '') => `${REVIEW_TEXT}\n\n${open}\n\n${PHRASE}\n${close}`;
+  neverAccepts({
+    'after a number': `Seen:\n2. <details> renamed\n\n${visible()}`,
+    'mid-sentence': `Seen: <details> renamed\n\n${visible()}`,
+    'unclosed': inside('<details>'),
+    'closed around the verdict': inside('<details><summary>log</summary>', '\n</details>'),
+    'on the tag line': `${REVIEW_TEXT}\n\n<details>${PHRASE}`,
+    'closed in a table cell': inside('<details>\n\n| a |\n|---|\n| </details> |'),
+    'closed in a raw cell': inside('<details>\n<table><tr><td>\n</details>\n</td></tr></table>'),
+    'closed in code': inside('<details>\n\n`</details>`'),
+    'closed in a quote': inside('<details>\n\n> </details>'),
+    'closed in an attribute': inside('<details>\n<a href="\n</details>">x</a>'),
+    'indented after a definition': inside('[x]: /u\n    text <details>'),
+    'one of two closed': inside('<details>\n<details>\n</details>'),
+    'in a spoilt title': inside('[x]: u "a\\\\" <details>'),
+    'in a title on the next line': inside('[x]: u\n"a" <details>'),
+  });
+  accepts({
+    'closed first': `<details>\n<summary>log</summary>\n\nrows\n\n</details>\n\n${visible()}`,
+    'one-line block': `<details><summary>log</summary>rows</details>\n\n${visible()}`,
+    'summary alone': `<summary>log</summary>\n\n${visible()}`,
+  });
+  assert.equal(g.renderedText(`<details>\n\n${visible()}`).match(g.NO_FINDINGS_RE), null);
+});
+
+test('PR339: a definition after a list item or a table in one does not hide the verdict', () => {
+  const items = ['-\t\tcode', '- <br>', '- <div></div>', '- [y]: v', '- [y]: v "t"', '- | a |\n  |---|',
+    '- | a |\n  |---|\n  row', '- <br>\n  more', '- [y]:\nfoo', '[y]: v "a \\" b"', '[y]: v\n"title"'];
+  for (const item of items) {
+    neverAccepts({ [item]: `${REVIEW_TEXT}\n\n${item}\n[x]: u "t\n${PHRASE}\n"` });
+  }
+  neverAccepts({ 'title on the next line': `${REVIEW_TEXT}\n\n- <br>\n[x]: u\n"t\n${PHRASE}\n"` });
+  accepts({
+    'findings after a list': `- seen\n[P1]: Missing null check\n\n${visible()}`,
+    'findings after a heading item': `- ## Summary\n[P1]: fixed now\n\n${visible()}`,
+    'a definition-like line after plain text': `Seen it\n[P1]: fixed\n\n${visible()}`,
+  });
 });
