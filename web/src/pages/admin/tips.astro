@@ -1,4 +1,5 @@
 ---
+import { authCookieNames } from '../../lib/auth';
 import Header from '../../components/Header.astro';
 import Layout from '../../layouts/Layout.astro';
 import { requireTipsSession } from '../../lib/tips-session';
@@ -22,6 +23,7 @@ if (auth instanceof Response) {
 	description="Review and triage reader story tips."
 	canonicalUrl={Astro.url.href}
 >
+	<span hidden data-ft-csrf-cookie={authCookieNames().csrf}></span>
 	<Header section="Story tips" isAdmin={true} isSignedIn={true} isEditor={true} />
 	<article class="tips-admin">
 		<h1>Story tips desk</h1>
@@ -196,7 +198,7 @@ if (auth instanceof Response) {
 	}
 
 	async function patchTip(id: string, payload: { internalNotes?: string; status?: TipStatus }) {
-		const csrfToken = readCookie('ft_csrf');
+		const csrfToken = readCookie(document.querySelector<HTMLElement>('[data-ft-csrf-cookie]')?.dataset.ftCsrfCookie ?? 'ft_csrf');
 		const response = await fetch(`/api/admin/story-tips/${encodeURIComponent(id)}`, {
 			method: 'PATCH',
 			credentials: 'include',

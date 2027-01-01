@@ -1397,3 +1397,166 @@ test('#282: a linked sha between code spans holding angle brackets still withdra
     'across lines': `\`Map<string\`\nChanges requested on head [${SHA}](u)\n\`>\``,
   });
 });
+
+// ---- Block-model gaps (#291) ----
+test('#291: a numbered line mid-paragraph does not hide a visible withdrawal', () => {
+  withdraws({
+    'tilde fence': `Findings:\n2. ~~~\n   ${WITHDRAW}`,
+    'backtick fence': `Findings:\n2. ${FENCE}\n   ${WITHDRAW}`,
+    'inside a list item': `- findings:\n  2. ~~~\n     ${WITHDRAW}`,
+  });
+});
+
+test('#291: a numbered line mid-paragraph that looks like a block opener gives no verdict', () => {
+  neverAccepts({
+    'code span after a tag': `${REVIEW_TEXT}\n2. <p>\n\`\n${PHRASE}\n\``,
+    'fence closed for the script only': `${REVIEW_TEXT}\n2. ~~~\n~~~\n\n${PHRASE}`,
+  });
+  accepts({
+    'a list after a blank line': `Seen:\n\n2. > q\n3. ${FENCE}\n   x\n   ${FENCE}\n\n${visible()}`,
+    'a numbered list with tags': `1. one\n2. <p>two</p>\n\n${visible()}`,
+    'numbered text mid-paragraph': `Seen:\n2. two\n\n${visible()}`,
+  });
+});
+
+test('#291: a short heading underline does not leave a definition readable', () => {
+  for (const dashes of ['-', '--']) {
+    neverAccepts({
+      [`${dashes} then a title`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n[x]: https://x.test "\n${PHRASE}\n"`,
+      [`${dashes} then a two-line label`]: `${REVIEW_TEXT}\n\nNotes\n${dashes}\n[a\nb]: https://x.test "\n${PHRASE}\n"`,
+    });
+  }
+  accepts({ 'underline then a link': `Notes\n--\n[the run](https://x.test/1) passed.\n\n${visible()}` });
+});
+
+test('#291: an empty item does not end an open code span', () => {
+  for (const marker of ['*', '+', '1.', '2.']) {
+    neverAccepts({ [marker]: `${REVIEW_TEXT}\n\nshown: \`\n${marker}\n${PHRASE}\n\`` });
+  }
+  accepts({ 'empty item with no open span': `Seen \`a\`\n*\n\n${visible()}` });
+});
+
+test('#291: an unfinished title does not swallow a block opener', () => {
+  neverAccepts({
+    'fence': `${REVIEW_TEXT}\n\n[x]: u "t\n${FENCE}\n\n${PHRASE}\n${FENCE}`,
+    'tilde fence after a bare label': `${REVIEW_TEXT}\n\n[P1]:\n~~~\ncode\n\n${PHRASE}\n~~~`,
+    'title on the next line': `${REVIEW_TEXT}\n\n[x]: u\n"t\n~~~\n\n${PHRASE}\n~~~`,
+    'raw html': `${REVIEW_TEXT}\n\n[x]: u "t\n<style>\n\n${PHRASE}\n</style>`,
+  });
+  accepts({ 'destination on the next line': `[x]:\n<https://x.test/1>\n\n${visible()}` });
+});
+
+test('#291: a title ending in a backslash, or a label with an escaped bracket, still hides', () => {
+  neverAccepts({
+    'backslash': `${REVIEW_TEXT}\n\n- [x]: https://x.test "a\\\n${PHRASE}\n"`,
+    'escaped bracket in a two-line label': `${REVIEW_TEXT}\n\n[a\\[\nb]: https://x.test "\n${PHRASE}\n"`,
+  });
+});
+
+// ---- Nested variants and ordinary bodies (#307) ----
+test('#307: nested list markers do not hide a block opener mid-paragraph', () => {
+  neverAccepts({
+    'nested tag': `${REVIEW_TEXT}\n2. - <p>\n\`\n${PHRASE}\n\``,
+    'twice nested': `${REVIEW_TEXT}\n2. - 3. <p>\n\`\n${PHRASE}\n\``,
+    'nested fence': `${REVIEW_TEXT}\n2. - ~~~\n~~~\n\n${PHRASE}`,
+    'details before code': `${REVIEW_TEXT}\n2. <details>\n\`\n${PHRASE}\n\``,
+    'details before a tilde fence': `${REVIEW_TEXT}\n2. <details>\n~~~\n\n${PHRASE}\n~~~`,
+  });
+});
+
+test('#307: a list item with no paragraph does not leave a definition readable', () => {
+  const hides = (before) => `${before}\n[x]: u "t\n${PHRASE}\n"`;
+  const items = ['- - ', '- -', '-', '* ', '+', '1.', '- # h', '- ***', '* ## h', '-      code'];
+  for (const item of items) {
+    neverAccepts({
+      [`${item} after a paragraph`]: hides(`${REVIEW_TEXT}\n\ntext\n\n${item}`),
+      [`${item} after a blank line`]: hides(`${REVIEW_TEXT}\n\n${item}`),
+    });
+  }
+  neverAccepts({ 'indented definition': `${REVIEW_TEXT}\n\n- - \n  [x]: u "t\n${PHRASE}\n"` });
+  accepts({
+    'empty item then a link': `-\n[the run](https://x.test/1) passed.\n\n${visible()}`,
+  });
+});
+
+test('#307: a definition-like line whose title closes early is a paragraph', () => {
+  const line = '[P1]: Missing (null) check is now handled';
+  accepts({
+    'then details': `${line}\n<details>\n<summary>log</summary>\n</details>\n\n${visible()}`,
+    'then a fence': `${line}\n${FENCE}\nx\n${FENCE}\n\n${visible()}`,
+    'quoted words': `[P1]: the "old" check is gone\n${visible()}`,
+  });
+  neverAccepts({
+    'title still open': `${REVIEW_TEXT}\n\n[x]: u "a\\" b c\n${PHRASE}\n"`,
+    'escaped quote': `${REVIEW_TEXT}\n\n[x]: u "a\\" b" c\n${PHRASE}`,
+    'escaped bracket in the label': `${REVIEW_TEXT}\n\n[a\\]: u "t" x]: v "open\n${PHRASE}\n"`,
+    'angle destination with a space': `${REVIEW_TEXT}\n\n[x]: <a "b" c> "title\n${PHRASE}\n"`,
+  });
+});
+
+test('#307: inline code and autolinks after a number mid-paragraph are accepted', () => {
+  accepts({
+    'inline triple backticks': `Seen:\n2. ${FENCE}x${FENCE} renamed\n\n${visible()}`,
+    'autolink': `Seen:\n2. <https://x.test/1> renamed\n\n${visible()}`,
+  });
+});
+
+// ---- Review of PR 339 ----
+const after = (before) => `${REVIEW_TEXT}\n\n${before}\n${PHRASE}\n"`;
+
+test('PR339: a backslash in a title does not make a definition look spoilt', () => {
+  neverAccepts({
+    'double quotes': after('[x]: u "a\\\\" b'),
+    'single quotes': after("[x]: u 'a\\\\' b").replace(/"$/, "'"),
+    'parentheses': after('[x]: u (a\\\\) b').replace(/"$/, ')'),
+  });
+});
+
+test('PR339: a lone CR ends a line', () => {
+  neverAccepts({
+    'two definitions': after('[x]: u "t"\r[y]: v "'),
+    'angle destination with a space': after('[x]: <a b> "open'),
+    'CR blank line': `${REVIEW_TEXT}\n\ntext\r\r[y]: v "open\n${PHRASE}\n"`,
+  });
+  accepts({ 'CR only': visible().replace(/\n/g, '\r') });
+});
+
+test('PR339: a verdict inside a collapsed details block does not count', () => {
+  const inside = (open, close = '') => `${REVIEW_TEXT}\n\n${open}\n\n${PHRASE}\n${close}`;
+  neverAccepts({
+    'after a number': `Seen:\n2. <details> renamed\n\n${visible()}`,
+    'mid-sentence': `Seen: <details> renamed\n\n${visible()}`,
+    'unclosed': inside('<details>'),
+    'closed around the verdict': inside('<details><summary>log</summary>', '\n</details>'),
+    'on the tag line': `${REVIEW_TEXT}\n\n<details>${PHRASE}`,
+    'closed in a table cell': inside('<details>\n\n| a |\n|---|\n| </details> |'),
+    'closed in a raw cell': inside('<details>\n<table><tr><td>\n</details>\n</td></tr></table>'),
+    'closed in code': inside('<details>\n\n`</details>`'),
+    'closed in a quote': inside('<details>\n\n> </details>'),
+    'closed in an attribute': inside('<details>\n<a href="\n</details>">x</a>'),
+    'indented after a definition': inside('[x]: /u\n    text <details>'),
+    'one of two closed': inside('<details>\n<details>\n</details>'),
+    'in a spoilt title': inside('[x]: u "a\\\\" <details>'),
+    'in a title on the next line': inside('[x]: u\n"a" <details>'),
+  });
+  accepts({
+    'closed first': `<details>\n<summary>log</summary>\n\nrows\n\n</details>\n\n${visible()}`,
+    'one-line block': `<details><summary>log</summary>rows</details>\n\n${visible()}`,
+    'summary alone': `<summary>log</summary>\n\n${visible()}`,
+  });
+  assert.equal(g.renderedText(`<details>\n\n${visible()}`).match(g.NO_FINDINGS_RE), null);
+});
+
+test('PR339: a definition after a list item or a table in one does not hide the verdict', () => {
+  const items = ['-\t\tcode', '- <br>', '- <div></div>', '- [y]: v', '- [y]: v "t"', '- | a |\n  |---|',
+    '- | a |\n  |---|\n  row', '- <br>\n  more', '- [y]:\nfoo', '[y]: v "a \\" b"', '[y]: v\n"title"'];
+  for (const item of items) {
+    neverAccepts({ [item]: `${REVIEW_TEXT}\n\n${item}\n[x]: u "t\n${PHRASE}\n"` });
+  }
+  neverAccepts({ 'title on the next line': `${REVIEW_TEXT}\n\n- <br>\n[x]: u\n"t\n${PHRASE}\n"` });
+  accepts({
+    'findings after a list': `- seen\n[P1]: Missing null check\n\n${visible()}`,
+    'findings after a heading item': `- ## Summary\n[P1]: fixed now\n\n${visible()}`,
+    'a definition-like line after plain text': `Seen it\n[P1]: fixed\n\n${visible()}`,
+  });
+});

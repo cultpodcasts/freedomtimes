@@ -2,9 +2,7 @@ import type { AstroCookies } from 'astro';
 import type { JWTPayload } from 'jose';
 
 import {
-	ACCESS_TOKEN_COOKIE,
-	REFRESH_TOKEN_COOKIE,
-	SESSION_COOKIE,
+	authCookieNames,
 	accessTokenNeedsRefresh,
 	clearAuthCookies,
 	getAuthConfig,
@@ -74,7 +72,7 @@ export async function requireEditorialSession(
 	context: EditorialSessionContext,
 ): Promise<EditorialSession | Response> {
 	const requestId = context.request.headers.get('cf-ray') ?? crypto.randomUUID();
-	const token = context.cookies.get(SESSION_COOKIE)?.value;
+	const token = context.cookies.get(authCookieNames().session)?.value;
 	const deleteOptionsList = getCookieDeleteOptionsForHost(context.url.hostname);
 
 	if (token) {
@@ -90,7 +88,7 @@ export async function requireEditorialSession(
 				return context.redirect('/?denied=1');
 			}
 
-			if (accessTokenNeedsRefresh(context.cookies.get(ACCESS_TOKEN_COOKIE)?.value)) {
+			if (accessTokenNeedsRefresh(context.cookies.get(authCookieNames().access)?.value)) {
 				const refreshed = await tryRefreshSession(context, requestId);
 				if (refreshed) {
 					return refreshed;
@@ -117,7 +115,7 @@ export async function requireEditorialSession(
 
 	// Keep cookies when `ft_refresh` was present: a concurrent silent refresh may
 	// already have issued a new token. Clear only when there is no refresh cookie.
-	if (!context.cookies.get(REFRESH_TOKEN_COOKIE)?.value) {
+	if (!context.cookies.get(authCookieNames().refresh)?.value) {
 		clearAuthCookies(context.cookies, deleteOptionsList);
 	}
 	return context.redirect(loginWallRedirect(context));
@@ -132,13 +130,13 @@ export async function getOptionalEditorialSession(
 	context: EditorialSessionContext,
 ): Promise<EditorialSession | null> {
 	const requestId = context.request.headers.get('cf-ray') ?? crypto.randomUUID();
-	const token = context.cookies.get(SESSION_COOKIE)?.value;
+	const token = context.cookies.get(authCookieNames().session)?.value;
 
 	if (token) {
 		try {
 			const payload = await verifyIdToken(token, getAuthConfig());
 			if (hasLockedSiteContentRole(payload)) {
-				if (accessTokenNeedsRefresh(context.cookies.get(ACCESS_TOKEN_COOKIE)?.value)) {
+				if (accessTokenNeedsRefresh(context.cookies.get(authCookieNames().access)?.value)) {
 					return (await tryRefreshSession(context, requestId)) ?? buildSession(payload, requestId);
 				}
 				return buildSession(payload, requestId);
@@ -147,7 +145,7 @@ export async function getOptionalEditorialSession(
 		} catch {
 			// Fall through to silent refresh when the ID token is expired/invalid.
 		}
-	} else if (!context.cookies.get(REFRESH_TOKEN_COOKIE)?.value) {
+	} else if (!context.cookies.get(authCookieNames().refresh)?.value) {
 		return null;
 	}
 
@@ -186,8 +184,8 @@ export async function requireReaderPageSession(
 	// A missing ft_session is not automatically "no session" — a valid ft_refresh cookie can
 	// still silently re-authenticate inside requireEditorialSession, so only short-circuit here
 	// when neither cookie is present.
-	const hasSessionToken = Boolean(context.cookies.get(SESSION_COOKIE)?.value);
-	const hasRefreshToken = Boolean(context.cookies.get(REFRESH_TOKEN_COOKIE)?.value);
+	const hasSessionToken = Boolean(context.cookies.get(authCookieNames().session)?.value);
+	const hasRefreshToken = Boolean(context.cookies.get(authCookieNames().refresh)?.value);
 	if (!hasSessionToken && !hasRefreshToken) {
 		return context.redirect(loginWallRedirect(context));
 	}

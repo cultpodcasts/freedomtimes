@@ -7,11 +7,18 @@
 export const HOUSE_HASHTAG = '#Cult';
 const SEPARATOR = '\n\n';
 
+/** Latin letters that NFKD leaves whole, so the A-Z filter would drop them. */
+const LETTERS: Record<string, string> = {
+	Æ: 'Ae', æ: 'ae', Œ: 'Oe', œ: 'oe', ß: 'ss', ẞ: 'SS', Ø: 'O', ø: 'o', Ł: 'L', ł: 'l',
+	Đ: 'D', đ: 'd', Ð: 'D', ð: 'd', Þ: 'Th', þ: 'th', Ħ: 'H', ħ: 'h', ı: 'i', Ə: 'E', ə: 'e',
+};
+
 /** `#InternationalShekinahGlory` from "International Shekinah Glory". */
 export function hashtagFromName(name: string): string | null {
 	const words = name
 		.normalize('NFKD')
 		.replace(/\p{M}/gu, '')
+		.replace(/[^\x00-\x7F]/g, (letter) => LETTERS[letter] ?? letter)
 		.replace(/['’]/g, '')
 		.replace(/[^A-Za-z0-9]+/g, ' ')
 		.trim()

@@ -40,9 +40,61 @@ From the **repository root**:
 - **Android SDK:** `web/android/local.properties` with `sdk.dir=...` (see [LOCAL_DEV_REQUIREMENTS.md](../../LOCAL_DEV_REQUIREMENTS.md) § Android).
 - **Firebase (push):** optional for building; required for FCM at runtime — `web/android/app/google-services.json` (gitignored).
 
-## Local publish (GH Actions offline)
+## Release bundle for Google Play (#349)
 
-GitHub Actions is not publishing Android APKs right now — build and sideload locally from the repo root:
+`.github/workflows/android-release.yml` (**Android Release Bundle**) builds a signed `app-release.aab` that opens `https://freedomtimes.news`. It runs only when started by hand on `main` (Actions → Android Release Bundle → Run workflow, or `gh workflow run android-release.yml --ref main`). It does **not** upload to Play: download the `freedomtimes-release-aab-<versionCode>` artifact (kept 30 days), unzip it and upload the `.aab` in the Play Console.
+
+**This repository is public:** any signed-in GitHub user can download the artifact, and can read the upload certificate's name inside it.
+
+### One-time setup (repository owner)
+
+Do these in order, in PowerShell. The job fails, naming what is missing, until all five secrets are set.
+
+**1. Create the `play-release` environment, limited to `main`.** Do this before the first run and before any secret: a run that names a missing environment creates it with no branch restriction. The environment's branch policy is what protects the upload key; the `main` check inside the workflow file can be removed by any branch. You can also add yourself as a required reviewer under Settings → Environments, as `production` has.
+
+```powershell
+$repo = "cultpodcasts/freedomtimes"
+'{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' |
+  gh api -X PUT "repos/$repo/environments/play-release" --input -
+gh api -X POST "repos/$repo/environments/play-release/deployment-branch-policies" -f name=main -f type=branch
+gh api "repos/$repo/environments/play-release/deployment-branch-policies" --jq ".branch_policies[].name"   # must print only: main
+```
+
+**2. Create the upload key**, new and for Freedom Times only. Keep the file in a folder outside every git checkout. Use the `-dname` and alias exactly as below: the certificate name is public and must not name a person. It cannot be changed once Play has registered the key, short of a key reset.
+
+```powershell
+$dir = "$HOME\freedomtimes-keys"
+New-Item -ItemType Directory -Force $dir | Out-Null
+& "C:\Program Files\Android\openjdk\jdk-21.0.8\bin\keytool.exe" -genkeypair -v -keystore "$dir\freedomtimes-upload.jks" -alias upload -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Freedom Times, O=Freedom Times"
+```
+
+`keytool` asks for a password. With its default PKCS12 format the key password is the store password. Back up the file and password outside GitHub: secrets cannot be read back. The job refuses a certificate with any other subject.
+
+**3. Set the five secrets** in the environment. `gh` prompts for each typed value: the alias is `upload`, and both password secrets take the same password. Never set these as repository secrets, which any branch's workflow can read.
+
+```powershell
+$repo = "cultpodcasts/freedomtimes"
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\freedomtimes-keys\freedomtimes-upload.jks")) |
+  gh secret set ANDROID_PRODUCTION_SIGNING_KEYSTORE_BASE64 --env play-release --repo $repo
+gh secret set ANDROID_PRODUCTION_SIGNING_STORE_PASSWORD --env play-release --repo $repo
+gh secret set ANDROID_PRODUCTION_SIGNING_KEY_ALIAS --env play-release --repo $repo
+gh secret set ANDROID_PRODUCTION_SIGNING_KEY_PASSWORD --env play-release --repo $repo
+# google-services.json for news.freedomtimes.app (Firebase console):
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\path\to\google-services.json")) |
+  gh secret set PUSH_PRODUCTION_ANDROID_GOOGLE_SERVICES_JSON_BASE64 --env play-release --repo $repo
+```
+
+Until [#356](https://github.com/cultpodcasts/freedomtimes/issues/356) is merged, `scripts/set-github-secrets.ps1 -AllowProduction` still copies these names from `.env.dev` / `.env.production` to **repository** secrets. Do not put real values for them in either file.
+
+### Versions and signing
+
+**versionCode** is the workflow run number plus `VERSION_CODE_OFFSET` (100); `versionName` is still set by hand in `build.gradle`. Renaming the workflow **file** restarts the run number (changing only its `name:` does not), so raise the offset if you do. Re-running a run keeps its number: once Play has that versionCode, start a new run instead.
+
+The job sets `ANDROID_REQUIRE_PRODUCTION_SIGNING=true`, so Gradle fails instead of falling back to another key, and it checks that the bundle's certificate matches the upload keystore. The run summary shows that certificate's SHA-256. Store installs are signed by Play's **app signing key**, not this one (see [Play App Signing caveat](#do-you-need-a-new-sha-in-assetlinksjson)).
+
+## Local publish
+
+To build and sideload locally, from the repo root:
 
 ```powershell
 # EmDash / magic-link tests against production host (recommended for prod Outlook links)
@@ -87,6 +139,26 @@ Editors can point an installed Android app at staging and back without reinstall
 - **Push never crosses environments:** staging and production share one Firebase project, so one FCM token would be valid in both sites' subscription tables. Before a switch the app deletes its FCM token (`FirebaseMessaging.deleteToken`). The old site's row is then dead: FCM answers `UNREGISTERED` and the scheduler deactivates it on its next send. On the new site, if notification permission is granted, the normal page-load registration (`ensureNativePushRegistration`) gets a new token and stores it with that site only. If the token can't be deleted (for example offline), the switch is cancelled and nothing changes. An editor on staging gets only staging notifications, and production notifications come back after switching back.
 - **Tests:** `./gradlew testDebugUnitTest` (`AppEnvironmentPolicyTest`: default, host matching, indicator rule, request gate) and `npx tsx --test scripts/test-android-app-environment.mts` (page view logic, server gate, native wiring, push reset order). Both run in `capacitor-android.yml`.
 
+## Newsletter in the app (#327)
+
+- **Signup link:** it is in the website (the footer of staging builds made with `FT_NEWSLETTER=on`, added by PR #263), so the app shows it like any browser. The STAGING strip has no newsletter link.
+- **Email links (decided 31 Dec 2026: open in the app):** confirm and unsubscribe links (`/newsletter?token=...`, `/newsletter?unsubscribe=...`) load in the app (`MainActivity.openEmailLink`, `NewsletterPolicy`).
+  - **One-click unsubscribe address** (`/_emdash/api/plugins/emdash-newsletter/unsubscribe?token=...`): the app opens the matching `/newsletter?unsubscribe=...` page instead. On locked staging the address answers 401 without a session, with no way to sign in, and a GET of it only redirects to that page.
+  - **Sign-in:** the link loads in the app whichever site the app is set to, because Capacitor injects its bridge on both sites (`server.allowNavigation`). Signed out on staging, the login wall keeps the link and the site returns to it after sign-in (`?next=`, #271).
+  - **A link for the other site:** the STAGING strip follows the page on screen. Production has no newsletter until #232.
+- **iOS:** the iOS app registers no universal links or URL scheme, so email links never open it, and it has no staging strip.
+- **Tests:** `./gradlew testDebugUnitTest` (`NewsletterPolicyTest`).
+
+## Offline page (#350)
+
+When the main page can't load (no network, DNS failure, connection refused), the app shows the bundled `web/cap-web/offline.html` ("You're offline", **Try again**) instead of the WebView's error page.
+
+- **Config:** `server.errorPath` in `web/capacitor.config.ts` (left out of an iOS-only sync). The staging/production copy of the config (#149) keeps it.
+- **Try again:** a plain link to `ft-retry`, which `OfflinePageWebViewClient` accepts only from the offline page's main frame. It loads the Freedom Times page or link that failed, else the chosen site's start page. A link the site opens itself isn't loaded again, so it isn't opened twice: the launch link (`getLaunchUrl()`), and an App Link that arrived while the offline or another site's page was showing (the kept `appUrlOpen` event). Pull-to-refresh on the offline page does the same.
+- **Back:** on the offline page it leaves the app; from a later page it skips over the offline page (`OfflinePageBack`).
+- **HTTP errors** (404, 403, 5xx) are not "offline": the site's own response is shown. Capacitor's default would replace those with the error page too.
+- **Tests:** `./gradlew testDebugUnitTest` (`OfflinePagePolicyTest`). The page itself needs a check on a device or emulator with the network off.
+
 ## Signing notes
 
 - **Debug:** uses **`ANDROID_STAGING_SIGNING_*`** from repo-root `.env.dev` when all four are set; otherwise the default debug keystore (`%USERPROFILE%\.android\debug.keystore`).
@@ -108,23 +180,23 @@ Verified 2026-07-18: operator `.env.dev` has staging signing configured (so loca
 
 `GET https://freedomtimes.news/.well-known/assetlinks.json` (and staging) publishes package `news.freedomtimes.app` with SHA-256 fingerprints for the default debug keystore and the staging signing cert (`ANDROID_STAGING_SIGNING_*` in repo-root `.env.dev`).
 
-**CI / sideload APK (verified):** The Capacitor Android workflow only builds **debug** APKs signed with staging secrets (`ANDROID_STAGING_SIGNING_*`). The last successful artifact before Actions breakage — run [`24776062850`](https://github.com/cultpodcasts/freedomtimes/actions/runs/24776062850), artifact `capacitor-android-debug-apk` (2026-04-22) — fingerprints as:
+**CI / sideload APK (verified):** The Capacitor Android workflow only builds **debug** APKs signed with staging secrets (`ANDROID_STAGING_SIGNING_*`). A checked artifact — run [`24776062850`](https://github.com/cultpodcasts/freedomtimes/actions/runs/24776062850), artifact `capacitor-android-debug-apk` (2026-04-22) — fingerprints as:
 
 | Field | Value |
 |-------|--------|
 | Signer DN | `CN=Freedom Times Staging, OU=Engineering, O=Freedom Times, L=London, ST=London, C=GB` |
 | SHA-256 | `D9:A6:A7:73:0F:F0:6F:ED:F6:B3:41:0C:4A:F0:3A:48:58:71:63:8F:E3:49:C7:28:79:F5:12:98:B4:6F:14:60` |
 
-That matches the staging fingerprint already in `web/src/pages/.well-known/assetlinks.json.ts`. There are **no** GitHub Releases and **no** production-signed APK/AAB artifacts. `ANDROID_PRODUCTION_SIGNING_*` is still placeholders in `.env.dev.example` (not set locally).
+That matches the staging fingerprint already in `web/src/pages/.well-known/assetlinks.json.ts`. Production-signed bundles come from [the release workflow](#release-bundle-for-google-play-349) once its secrets are set.
 
 **When you later add a dedicated production/upload keystore:**
 
-1. Put all four `ANDROID_PRODUCTION_SIGNING_*` values in `.env.dev` (and GitHub secrets if CI signs release APKs).
+1. Create the key and set the secrets as in [One-time setup](#one-time-setup-repository-owner). Do not copy the upload key into `.env.dev`.
 2. Extract SHA-256 (colon-separated, as keytool prints):
 
 ```powershell
-# After materializing the JKS from ANDROID_PRODUCTION_SIGNING_KEYSTORE_BASE64:
-keytool -list -v -keystore <prod.jks> -alias <ANDROID_PRODUCTION_SIGNING_KEY_ALIAS>
+# The release run summary shows it too:
+keytool -list -v -keystore "$HOME\freedomtimes-keys\freedomtimes-upload.jks" -alias upload
 ```
 
 3. Add that fingerprint to `sha256_cert_fingerprints` in `web/src/pages/.well-known/assetlinks.json.ts` and deploy the Worker.

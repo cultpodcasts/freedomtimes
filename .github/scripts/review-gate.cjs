@@ -127,26 +127,52 @@ const HTML_LONE_TAG_RE = /^ {0,3}<\/?[a-z][a-z0-9-]*(?:\s+[^\s"'<>\/=]+(?:\s*=\s
 const LINK_DEFINITION_RE = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/;
 const FOOTNOTE_DEFINITION_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[\^[^\]\n]+\]:/;
 // A definition that is not finished on its line: a title left open, or nothing after the colon.
-const OPEN_DEFINITION_RE = /^ {0,3}\[[^\]\n]+\]:(?:[ \t]*$|[ \t]*\S+[ \t]+["'(])/;
+const OPEN_DEFINITION_RE = /^ {0,3}\[[^\]\n]+\]:(?:[ \t]*$|[ \t]*(?:<[^<>\n]*>|\S+)[ \t]+["'(])/;
+// ...unless the title closes on that line with more text after it, or other text follows the
+// destination: GitHub reads that as a paragraph. A backslash can move where a title or destination
+// ends, and brackets or an angle destination change what is what: those stay doubtful.
+const SPOILT_TITLE_RE = /^ {0,3}\[[^[\]\\\n]+\]:[ \t]*(?!<)\S+[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\))[ \t]*[^ \t\f\v]/;
+const SPOILT_DESTINATION_RE = /^ {0,3}\[[^[\]\\\n]+\]:[ \t]*(?!<)[^ \t\f\v]+[ \t]+[^ \t\f\v"'(]/;
+const isNotDefinition = (line) => !line.includes('\\')
+  && (SPOILT_TITLE_RE.test(line) || SPOILT_DESTINATION_RE.test(line));
+// A line that certainly leaves a paragraph open for the next one.
+const PLAIN_TEXT_RE = /^ {0,3}[A-Za-z]/;
 
-// Two constructs the walk below does not model. Rather than change how it reads them, the strict
+// Constructs the walk below does not model. Rather than change how it reads them, the strict
 // reading marks the whole body as doubtful (no verdict).
 // A definition whose title runs past its line, so hides what follows: in a list item, or with a
 // label over two lines or holding an escaped bracket. Matched against the rest of the paragraph.
-const HIDING_DEFINITION_RE = /^\[(?!\^)(?:[^[\]\\]|\\[\s\S])+\]:\s*(?:<[^<>\n]*>|\S+)\s+(?:"(?:[^"\\\n]|\\.)*\n|'(?:[^'\\\n]|\\.)*\n|\((?:[^()\\\n]|\\.)*\n)/;
+const HIDING_DEFINITION_RE = /^\[(?!\^)(?:[^[\]\\]|\\[\s\S])+\]:\s*(?:<[^<>\n]*>|\S+)\s+(?:"(?:[^"\\\n]|\\.)*\\?\n|'(?:[^'\\\n]|\\.)*\\?\n|\((?:[^()\\\n]|\\.)*\\?\n)/;
 const PLAIN_DEFINITION_START_RE = /^ {0,3}\[[^\]\\\n]+\]:/;
 const LIST_MARKERS_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*/;
+// `-` or `--` under a paragraph makes it a heading, so a definition on the next line hides.
+const SHORT_UNDERLINE_RE = /^[ \t]*--?[ \t]*$/;
+const DEFINITION_START_RE = /^\[(?:\\.|[^\]\\])*(?:\]:|\\?$)/;
+// An empty item cannot interrupt a paragraph, so an open code span runs on past it.
+const EMPTY_ITEM_RE = /^[ \t]*(?:[*+]|\d{1,9}[.)])[ \t]*$/;
+// Lines that end an unfinished definition title and may hide what follows the next blank line.
+const HIDES_PAST_TITLE_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:`{3}|~{3}|<(?![a-z][a-z0-9+.-]{1,31}:)|\[\^)/i;
 
 // The rest of the paragraph from line i (up to a blank line, or a little over a label's 999).
 function paragraphFrom(lines, i, first) {
   let text = first;
   for (let j = i + 1; j < lines.length && lines[j].trim() !== '' && text.length <= 2000; j++) {
     // A second `[` before any `]` means the first one opens no label: stop here (and stay quick).
-    if (!text.includes(']') && text.indexOf('[', 1) !== -1) break;
+    if (!text.includes(']') && /(?<!\\)\[/.test(text.slice(1))) break;
     text += `\n${lines[j]}`;
   }
   return text;
 }
+
+// Whether the text after a number that cannot start a list reads as a block opener, which GitHub
+// shows as plain text. Inline triple backticks and autolinks do not.
+function readsAsOpener(rest) {
+  if (/^(?:>|`{3,}(?=[^`]*$)|~{3})/.test(rest)) return true;
+  AUTOLINK_RE.lastIndex = 0;
+  return rest.startsWith('<') && !AUTOLINK_RE.test(rest);
+}
+
+const DETAILS_RE = /<details/i;
 
 // The length of the backtick run still open after this line (0: none).
 function openBackticks(line, open) {
@@ -163,7 +189,8 @@ const indentOf = (line) => line.match(/^[ \t]*/)[0].replace(/\t/g, '    ').lengt
 // lines, code blocks and definitions. Each is { text, literal }; literal: raw HTML, where
 // backticks and backslashes mean nothing. keepComments: HTML comment blocks are kept verbatim.
 // The strict reading sets .doubtful on the result when it cannot tell what is hidden.
-function blockChunks(body, { strict, keepComments = false }) {
+// proseNumbers: a numbered line that cannot start a list there is plain paragraph text.
+function blockChunks(body, { strict, keepComments = false, proseNumbers = false }) {
   const chunks = [];
   let current = [];
   let html = false;
@@ -181,7 +208,9 @@ function blockChunks(body, { strict, keepComments = false }) {
   let quoteParagraph = false; // a quoted paragraph that an unmarked line would lazily continue
   let definition = false;
   let title = false; // strict: inside a definition's title, up to the next blank line
-  const lines = String(body).split(/\r?\n/);
+  let labelled = false; // an earlier line since the last blank one holds `]:`
+  // A lone CR ends a line too.
+  const lines = String(body).split(/\r\n|\r|\n/);
   for (const [index, line] of lines.entries()) {
     const blank = line.trim() === '';
     const indent = indentOf(line);
@@ -211,9 +240,13 @@ function blockChunks(body, { strict, keepComments = false }) {
       quoteParagraph = false;
       definition = false;
       title = false;
+      labelled = false;
       continue;
     }
-    if (title) continue;
+    if (title) {
+      if (HIDES_PAST_TITLE_RE.test(line) || DETAILS_RE.test(line)) chunks.doubtful = true;
+      continue;
+    }
     if (codeBlock) {
       if (indent >= listColumn + 4) continue;
       codeBlock = false;
@@ -222,14 +255,33 @@ function blockChunks(body, { strict, keepComments = false }) {
     if (!item && !paragraph && indent < listColumn) listColumn = 0;
     if (!html && !paragraph && !quoteParagraph && indent >= listColumn + 4) {
       codeBlock = true;
+      // Straight after a definition GitHub reads an indented line as text, so a tag in it counts.
+      if (definition && DETAILS_RE.test(line)) chunks.doubtful = true;
       flush();
       continue;
     }
+    // A number other than 1 does not interrupt a paragraph, whatever follows it on the line.
+    const prose = paragraph && !html && item && (listColumn === 0 || indent >= listColumn)
+      && /\d/.test(item[2]) && !/^1[.)]$/.test(item[2]);
+    if (proseNumbers && prose) {
+      current.push(line);
+      continue;
+    }
     if (strict) {
-      // A number other than 1 does not interrupt a paragraph, so an open code span runs on.
+      // An open code span runs on past such a line.
       if (ticks && item && indent >= listColumn && /\d/.test(item[2]) && !/^1[.)]$/.test(item[2])) {
         chunks.doubtful = true;
       }
+      // Such a line that reads as a quote, fence, HTML or comment opener is only text on GitHub.
+      const rest = prose ? line.slice(item[0].length).replace(LIST_MARKERS_RE, '') : '';
+      if (readsAsOpener(rest)) chunks.doubtful = true;
+      if (ticks && EMPTY_ITEM_RE.test(line)) chunks.doubtful = true;
+      if (paragraph && SHORT_UNDERLINE_RE.test(line)
+        && DEFINITION_START_RE.test((lines[index + 1] || '').replace(LIST_MARKERS_RE, ''))) chunks.doubtful = true;
+      // An unfinished definition may hide what follows, and GitHub ends a paragraph in more places
+      // than this walk does (list items, their tables and HTML, earlier definitions).
+      if (paragraph && !item && DEFINITION_START_RE.test(line.trimStart()) && !isNotDefinition(line)
+        && (listColumn > 0 || html || labelled || !PLAIN_TEXT_RE.test(lines[index - 1]))) chunks.doubtful = true;
       const bare = line.replace(LIST_MARKERS_RE, '');
       if (bare.startsWith('[') && !PLAIN_DEFINITION_START_RE.test(line)
         && HIDING_DEFINITION_RE.test(paragraphFrom(lines, index, bare))) chunks.doubtful = true;
@@ -298,17 +350,22 @@ function blockChunks(body, { strict, keepComments = false }) {
       definition = true;
       continue;
     }
-    if (strict && !paragraph && OPEN_DEFINITION_RE.test(line)) {
+    if (strict && !paragraph && OPEN_DEFINITION_RE.test(line) && !isNotDefinition(line)) {
       title = true;
+      if (DETAILS_RE.test(line)) chunks.doubtful = true;
       continue;
     }
     if (definition) {
       // A title, or footnote text, can carry on over the following lines.
       if (strict && /^[ \t]*["'(]/.test(line)) {
         title = true;
+        if (DETAILS_RE.test(line)) chunks.doubtful = true;
         continue;
       }
-      if (strict && indent >= 4) continue;
+      if (strict && indent >= 4) {
+        if (DETAILS_RE.test(line)) chunks.doubtful = true;
+        continue;
+      }
       definition = false;
     }
     if (heading || rule) {
@@ -320,6 +377,7 @@ function blockChunks(body, { strict, keepComments = false }) {
     }
     current.push(line);
     ticks = openBackticks(line, ticks);
+    labelled = labelled || line.includes(']:');
     paragraph = true;
   }
   flush();
@@ -411,10 +469,13 @@ function withdrawalText(body) {
     const quotes = !/[\n|]/.test(content) && (inner.match(CHANGES_RE) || LOOSE_CLAUDE_STARTED_RE.test(inner));
     return quotes ? PLACEHOLDER : content;
   };
-  const text = scanInline(blockChunks(body, { strict: false }), { code });
+  // Also read with numbered lines mid-paragraph as text, not as the quote or fence they look like.
+  const texts = new Set([false, true]
+    .map((proseNumbers) => scanInline(blockChunks(body, { strict: false, proseNumbers }), { code })));
   // Read as written, with links reduced, and with tags removed too, so that a reduction which
-  // takes too much cannot lose a line.
-  const readings = [text, reduceLinks(text), reduceLinks(text.replace(/<\/?[a-z][^<>]*>/gi, ''))];
+  // takes too much cannot lose a line. Each block reading is reduced on its own, to stay quick.
+  const readings = [...texts].flatMap((text) => [text, reduceLinks(text),
+    reduceLinks(text.replace(/<\/?[a-z][^<>]*>/gi, ''))]);
   return readings.map(plain).join('\n\n');
 }
 
@@ -429,15 +490,25 @@ const AUTOLINK_RE = /<[a-z][a-z0-9+.-]{1,31}:[^\s<>]*>/iy;
 const TAG_RE = /<(\/?)([a-z][a-z0-9]*)((?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/iy;
 const ATTR_RE = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
 
+// A closing tag is only trusted on a line that starts with a details or summary tag: elsewhere (a
+// table cell, say) GitHub may ignore it.
+const DETAILS_LINE_RE = /^ {0,3}<\/?(?:details|summary)(?![a-z0-9])/i;
+
 // Remove safe tags and autolinks (keeping their text). Returns null when any other tag-like
-// construct appears.
+// construct appears. Every line inside a <details> not certainly closed, a collapsed one, is
+// marked so that it cannot be a gate line.
 function stripSafeHtml(text) {
   let out = '';
   let i = 0;
+  let depth = 0;
+  let table = false; // raw table tags: a closing tag inside a cell closes nothing outside it
+  const keep = (part) => {
+    out += depth ? part.replace(/[\n\u2028\u2029]/g, `$&${PLACEHOLDER}`) : part;
+  };
   while (i < text.length) {
     const lt = text.indexOf('<', i);
-    if (lt === -1) { out += text.slice(i); break; }
-    out += text.slice(i, lt);
+    if (lt === -1) { keep(text.slice(i)); break; }
+    keep(text.slice(i, lt));
     if (!/[a-z\/!?]/i.test(text[lt + 1] || '')) { out += '<'; i = lt + 1; continue; }
     AUTOLINK_RE.lastIndex = lt;
     if (AUTOLINK_RE.test(text)) { i = AUTOLINK_RE.lastIndex; continue; }
@@ -449,6 +520,15 @@ function stripSafeHtml(text) {
     const allowed = SAFE_ATTRS[name] || new Set();
     for (const a of m[3].matchAll(ATTR_RE)) {
       if (m[1] || !allowed.has(a[1].toLowerCase())) return null;
+    }
+    if (['table', 'td', 'th'].includes(name)) table = true;
+    if (name === 'details') {
+      if (!m[1]) {
+        depth++;
+        out += PLACEHOLDER;
+      } else if (depth && !table && DETAILS_LINE_RE.test(text.slice(text.lastIndexOf('\n', lt) + 1, lt + 10))) {
+        depth--;
+      }
     }
     i = TAG_RE.lastIndex;
   }

@@ -8,7 +8,7 @@ import {
   isLockedSiteAccess,
   isEmDashAdminUiPath,
   getAuthConfig,
-  SESSION_COOKIE,
+  authCookieNames,
   shouldDenyEmDashAdminForSiteSession,
   verifyIdToken,
 } from './lib/auth';
@@ -434,7 +434,7 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
   // EmDash admin. Staff still use EmDash (including magic link with no ft_session).
   // Do not add this path to AUTH_BYPASS exceptions — EmDash stays on its own auth.
   if (isLockedSiteAccess() && isEmDashAdminUiPath(normalizedPath)) {
-    const token = context.cookies.get(SESSION_COOKIE)?.value;
+    const token = context.cookies.get(authCookieNames().session)?.value;
     if (token) {
       try {
         const payload = await verifyIdToken(token, getAuthConfig());

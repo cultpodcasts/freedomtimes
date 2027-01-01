@@ -111,6 +111,8 @@ Record a staging log with `node web/scripts/write-emdash-backup-log.mjs` (`envir
 
 Agents and operators should treat **scheduler** and **subscriptions** databases the same way whenever `web/scripts/apply-turso-sql.ts` or direct SQL is used against them.
 
+The newsletter **subscriber** database is the exception: never export it or make backup branches of it. See [SUBSCRIBER_BACKUPS.md](docs/SUBSCRIBER_BACKUPS.md).
+
 ### Verify (after `turso db export`)
 
 **Export is not enough.** Confirm the backup file exists and is a recoverable size **before** any promote or content mutate. Do **not** promote until this verify passes.
@@ -520,5 +522,7 @@ If MCP/Indexing API is unavailable:
 ## Disaster recovery
 
 **Canonical:** sibling **[freedomtimes-agents/docs/DISASTER_RECOVERY.md](../../freedomtimes-agents/docs/DISASTER_RECOVERY.md)** — immediate run plan, Worker-resolve, verify-or-fail, and the retarget script. This runbook stays the promote path (Steps 0–7 above). Do **not** treat this file as a second full DR source of truth.
+
+**Before retargeting or restoring**, if the newsletter is live: stop sending, as in [SUBSCRIBER_BACKUPS.md](docs/SUBSCRIBER_BACKUPS.md#restoring-the-article-database). A restored article database can send a newsletter again.
 
 First minutes (do **not** overwrite named `freedomtimes-emdash-production`): identify last verified `freedomtimes-agents/data/backups/prod-emdash-YYYYMMDD-HHMMSS.json` → `pwsh ./scripts/disaster-recover-production-emdash.ps1 -AllowProduction -FromBranch <destination.tursoBranch>`.

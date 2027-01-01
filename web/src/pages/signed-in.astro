@@ -1,8 +1,7 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import {
-  ACCESS_TOKEN_COOKIE,
-  SESSION_COOKIE,
+  authCookieNames,
   accessTokenNeedsRefresh,
   authLoginPathForNext,
   clearAuthCookies,
@@ -14,7 +13,6 @@ import {
   hasLockedSiteContentRole,
   loginNextPathFromUrl,
   readOptionalEnv,
-  REFRESH_TOKEN_COOKIE,
   tryRefreshAuthCookies,
   verifyIdToken,
 } from '../lib/auth';
@@ -34,8 +32,8 @@ function readCookieValuesFromHeader(cookieHeader: string, name: string): string[
 const requestId = Astro.request.headers.get('cf-ray') ?? crypto.randomUUID();
 const deleteOptionsList = getCookieDeleteOptionsForHost(Astro.url.hostname);
 const rawCookieHeader = Astro.request.headers.get('cookie') ?? '';
-const sessionCookieValues = readCookieValuesFromHeader(rawCookieHeader, SESSION_COOKIE);
-const token = Astro.cookies.get(SESSION_COOKIE)?.value;
+const sessionCookieValues = readCookieValuesFromHeader(rawCookieHeader, authCookieNames().session);
+const token = Astro.cookies.get(authCookieNames().session)?.value;
 
 if (sessionCookieValues.length > 1) {
   const uniqueSessionCookieCount = new Set(sessionCookieValues).size;
@@ -90,7 +88,7 @@ if (!payload) {
   });
 }
 
-if (payload && accessTokenNeedsRefresh(Astro.cookies.get(ACCESS_TOKEN_COOKIE)?.value)) {
+if (payload && accessTokenNeedsRefresh(Astro.cookies.get(authCookieNames().access)?.value)) {
   const refreshed = await tryRefreshAuthCookies({
     cookies: Astro.cookies,
     hostname: Astro.url.hostname,
@@ -107,7 +105,7 @@ if (payload && accessTokenNeedsRefresh(Astro.cookies.get(ACCESS_TOKEN_COOKIE)?.v
 
 if (!payload) {
   // Keep cookies when `ft_refresh` was present — a concurrent refresh may have won.
-  if (!Astro.cookies.get(REFRESH_TOKEN_COOKIE)?.value) {
+  if (!Astro.cookies.get(authCookieNames().refresh)?.value) {
     clearAuthCookies(Astro.cookies, deleteOptionsList);
   }
   return Astro.redirect(token ? authLoginPathForNext(loginNextPathFromUrl(Astro.url, '/signed-in')) : '/');
@@ -116,7 +114,7 @@ if (!payload) {
 const name = getDisplayName(payload);
 console.info('[signed-in] token verified and page render allowed', {
   requestId,
-  sessionCookieLength: (Astro.cookies.get(SESSION_COOKIE)?.value ?? token ?? '').length,
+  sessionCookieLength: (Astro.cookies.get(authCookieNames().session)?.value ?? token ?? '').length,
 });
 const editorialApiBaseUrl = readOptionalEnv('API_BASE_URL');
 // Log AUTH0_DOMAIN at runtime for debugging
@@ -144,7 +142,7 @@ const editorialApiBaseUrl = readOptionalEnv('API_BASE_URL');
     <a class="button" href="/auth/logout">Log out</a>
   </section>
 
-  <script is:inline define:vars={{ editorialApiBaseUrl }}>
+  <script is:inline define:vars={{ editorialApiBaseUrl, csrfCookieName: authCookieNames().csrf }}>
     const baseUrl = editorialApiBaseUrl;
     const endpointInput = document.getElementById('endpoint');
     const testButton = document.getElementById('test-api');
@@ -181,7 +179,7 @@ const editorialApiBaseUrl = readOptionalEnv('API_BASE_URL');
       resultEl.textContent = `Calling ${url}...\nCorrelation ID: ${correlationId}`;
 
       try {
-        const csrfToken = readCookie('ft_csrf');
+        const csrfToken = readCookie(csrfCookieName);
         const headers = {
           'X-Correlation-ID': correlationId,
           ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),

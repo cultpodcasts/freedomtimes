@@ -2,10 +2,7 @@ import type { AstroCookies } from 'astro';
 import type { JWTPayload } from 'jose';
 
 import {
-  ACCESS_TOKEN_COOKIE,
-  CSRF_COOKIE,
-  REFRESH_TOKEN_COOKIE,
-  SESSION_COOKIE,
+  authCookieNames,
   accessTokenNeedsRefresh,
   authLoginPathForNext,
   clearAuthCookies,
@@ -58,14 +55,14 @@ export function jsonAuthError(error: string, status: 401 | 403): Response {
  * web/docs/AUTH.md.
  */
 function clearAuthCookiesIfNoRefresh(cookies: AstroCookies, hostname: string): void {
-  if (cookies.get(REFRESH_TOKEN_COOKIE)?.value) {
+  if (cookies.get(authCookieNames().refresh)?.value) {
     return;
   }
   clearAuthCookies(cookies, getCookieDeleteOptionsForHost(hostname));
 }
 
 export function verifyCsrfToken(cookies: AstroCookies, request: Request): Response | null {
-  const cookieToken = cookies.get(CSRF_COOKIE)?.value?.trim() ?? '';
+  const cookieToken = cookies.get(authCookieNames().csrf)?.value?.trim() ?? '';
   const headerToken = request.headers.get('x-csrf-token')?.trim() ?? '';
 
   if (!cookieToken || !headerToken || cookieToken !== headerToken) {
@@ -90,7 +87,7 @@ export async function verifyAdminSession(params: {
   logPrefix: string;
 }): Promise<VerifyAdminSessionResult> {
   const requestId = params.request.headers.get('cf-ray') ?? crypto.randomUUID();
-  const token = params.cookies.get(SESSION_COOKIE)?.value;
+  const token = params.cookies.get(authCookieNames().session)?.value;
 
   if (token) {
     try {
@@ -103,7 +100,7 @@ export async function verifyAdminSession(params: {
         return { ok: false, reason: 'forbidden', payload };
       }
 
-      if (accessTokenNeedsRefresh(params.cookies.get(ACCESS_TOKEN_COOKIE)?.value)) {
+      if (accessTokenNeedsRefresh(params.cookies.get(authCookieNames().access)?.value)) {
         const refreshed = await tryRefreshAuthCookies({
           cookies: params.cookies,
           hostname: params.url.hostname,

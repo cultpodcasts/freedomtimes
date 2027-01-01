@@ -60,6 +60,8 @@ After login, `admin`, `editor`, and (on locked staging) `staging-reader` users g
 
 All auth cookies share the same `HttpOnly` (except `ft_csrf`), `Secure`, `SameSite=Lax`, `path=/`, and domain policy (`getCookieDomainForHost` — host-only unless `COOKIE_BASE_DOMAIN` matches).
 
+**Names differ per environment (#332).** The parent domain makes production and staging share one browser cookie jar, while each has its own Auth0 client. Production uses `ft_session`, `ft_access_token`, `ft_csrf` and `ft_refresh`; locked sites (staging) add `_staging` to each. Always take the name from `authCookieNames()`. The names elsewhere in this page are the production ones. The APIM cookie policy in `infra/terraform/modules/azure_editorial_api` (module currently commented out) reads the production names only.
+
 **Stale-cookie protections:**
 
 - Callback and logout clear both host-only and domain-scoped auth cookie variants (including `ft_refresh`).
@@ -110,7 +112,7 @@ There is **no tenant-wide Auth0 SSO session management** in this repo (no `auth0
 | Layer | What it controls | Where |
 |---|---|---|
 | ID token `exp` (JWT claim) | `verifyIdToken()` runs on **every** protected page/API request (`editorial-session.ts`, `admin-session.ts`, `signed-in.astro`). Once `exp` has passed, the app tries a silent refresh (below) before redirecting to `/auth/login` | Terraform: `auth0_client.admin_ui.jwt_configuration.lifetime_in_seconds` (`infra/terraform/modules/auth0_app/main.tf`, `var.id_token_lifetime_in_seconds`, default 86,400s / 24h) |
-| `ft_session` / `ft_csrf` / `ft_access_token` / `ft_refresh` cookie `maxAge` | Browser stops sending each cookie once its own `maxAge` elapses | App code: `web/src/lib/auth.ts` (`SESSION_COOKIE` / `CSRF_COOKIE` / `ACCESS_TOKEN_COOKIE` 24h, `REFRESH_TOKEN_COOKIE` matches `refresh_token_idle_lifetime_seconds`, default 14d) |
+| `ft_session` / `ft_csrf` / `ft_access_token` / `ft_refresh` cookie `maxAge` | Browser stops sending each cookie once its own `maxAge` elapses | App code: `web/src/lib/auth.ts` (names from `authCookieNames()`; session, CSRF and access 24h, refresh matches `refresh_token_idle_lifetime_seconds`, default 14d) |
 
 **Before the 8h alignment:** `jwt_configuration.lifetime_in_seconds` was hardcoded to `3600` (1 hour), while the `ft_session` cookie declared an 8-hour `maxAge`. The ID token's own `exp` was the real bottleneck — the cookie's 8-hour window was mostly theoretical because `verifyIdToken()` rejected the token as expired after 1 hour and forced a fresh Auth0 login.
 
@@ -133,7 +135,7 @@ The login app must be **OIDC conformant** (`oidc_conformant = true` on `auth0_cl
 Auth0-side refresh token policy alone does nothing unless the app actually requests, stores, and uses a refresh token. This repo does:
 
 1. **`web/src/pages/auth/login.ts`** requests `scope=openid offline_access` — `offline_access` is what makes Auth0 include a `refresh_token` in the token response.
-2. **`web/src/pages/auth/callback.ts`** stores the returned `refresh_token` in a new `HttpOnly`, `Secure`, `SameSite=Lax` cookie (`ft_refresh`, `REFRESH_TOKEN_COOKIE` in `auth.ts`), `maxAge` matching `refresh_token_idle_lifetime_seconds` (default 14 days), same `path=/` and domain policy as the other auth cookies.
+2. **`web/src/pages/auth/callback.ts`** stores the returned `refresh_token` in a new `HttpOnly`, `Secure`, `SameSite=Lax` cookie (`ft_refresh`, `authCookieNames().refresh` in `auth.ts`), `maxAge` matching `refresh_token_idle_lifetime_seconds` (default 14 days), same `path=/` and domain policy as the other auth cookies.
 3. **`web/src/lib/auth.ts`** (`tryRefreshAuthCookies`) is the shared silent-refresh path. Callers invoke it when `ft_session` is missing or fails `verifyIdToken()`, **or** when `accessTokenNeedsRefresh()` holds (missing / unreadable `ft_access_token`, or Auth0 API JWT `exp` within 60s — cookie `maxAge` is 24h; the JWT inside is often shorter). They read `ft_refresh`, call `exchangeRefreshTokenForTokens()` (grant_type `refresh_token` against `/oauth/token`) through the in-isolate coalescer (in-flight only; no post-completion cache), re-verify the new ID token, run the caller’s role check (`hasEditorialRole` or `hasAdminRole`), and reissue all four auth cookies (Auth0 rotation returns a new `refresh_token` on every use). Used by `editorial-session.ts`, `admin-session.ts` (`/admin`, tips, analytics, push diagnostics), and `/signed-in`. If the refresh exchange/role-check fails, pages redirect to sign-in and `/api/admin/*` returns 401. Cookies are cleared only when the request had no `ft_refresh`; a present refresh cookie is left in place so a concurrent winner is not signed out. Cross-isolate reuse of a just-rotated refresh token still depends on Auth0 `refresh_token.leeway` (Terraform `modules/auth0_app`; default 60s — apply if production is still on the older 10s value).
 
 This is deliberately **not** a separate `/auth/refresh` route: the refresh happens transparently inside the same request that discovered the expired token, so a protected page/API call either succeeds (session silently extended) or falls back to the login redirect in one round trip.
