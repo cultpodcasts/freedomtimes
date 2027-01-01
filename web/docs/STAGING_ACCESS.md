@@ -22,7 +22,7 @@ Historical Worker names (`freedomtimes-holding-staging`, `freedomtimes-holding`)
 
 On locked staging, every HTML page and API route requires an Auth0 session **except**:
 
-- `/_emdash/*` — EmDash CMS, OAuth, MCP (own auth; bypassed in `middleware.ts`), except the content routes below
+- `/_emdash/*` — EmDash CMS, OAuth, MCP (own auth; bypassed in `middleware.ts`), except plugin routes and the content routes (below)
 - `/.well-known/*` — OAuth metadata aliases for MCP clients, plus public Digital Asset Links (`assetlinks.json`)
 - `/auth/*` — login wall must stay reachable
 - `/` — staging login wall (`secureAccessWallResponse`) for anonymous visitors; a live Auth0 session 302s to `/homepage`. `/homepage` without cookies 302s back to `/` (the wall is not compiled onto the newsroom page). Any other gated page 302s to `/?next=<path>`, and the wall's button carries it through sign-in, so the visitor lands on the page they asked for. See [EMDASH_MIDDLEWARE_AND_ROUTING.md](./EMDASH_MIDDLEWARE_AND_ROUTING.md).
@@ -41,6 +41,55 @@ A Freedom Times session (`admin`, `editor`, `staging-reader`) or an EmDash sessi
 Still anonymous on staging, on purpose: sign-in, OAuth and MCP discovery, setup status, `health`, `auth/mode`, toolbar labels, `site/domain-proof` (POST only; answers the token of a domain check in progress), `snapshot` (needs a signed preview header), and `media/file/<key>` (images the site, emails and social previews load; a file needs its exact storage key).
 
 **Never** add staging-only public exceptions. Do not add reader or editorial paths to `AUTH_BYPASS_RULES` in middleware.
+
+## Plugin routes are never anonymous on staging
+
+`/_emdash/*` bypasses the login wall, but EmDash serves any plugin route declared `public: true` (newsletter signup, unsubscribe, provider webhooks) to anyone. On locked staging the middleware refuses anonymous requests to `/_emdash/api/plugins/*` with **401** (`web/src/lib/plugin-route-guard.ts`). Production is unchanged.
+
+Allowed through:
+
+- an EmDash admin session, or an EmDash API / OAuth bearer token
+- a Freedom Times session (`admin`, `editor` or `staging-reader`)
+
+EmDash still applies each route's own permission and CSRF checks afterwards.
+
+### The one exception: Amazon SES reports, only while testing (#295)
+
+Amazon SNS posts bounce and complaint reports without signing in. An admin can let those through for a test:
+
+1. Sign in to staging as an `admin`, open `/admin/feature-switches` and press **Enable** on **Testing: Amazon SES bounce and complaint reports**. The page shows when it closes.
+2. It closes by itself **24 hours** after Enable. Press **Disable** to close it sooner; Enable again restarts the 24 hours.
+
+While it is on, anyone on the internet can make exactly one request without signing in:
+
+`POST https://staging.freedomtimes.news/_emdash/api/plugins/emdash-newsletter/email-events?transport=ses`
+
+Every other plugin route, method, transport and spelling of that address still answers 401. The route itself still refuses a report without a valid SNS signature from the topic ARN in the plugin settings.
+
+- **Off by default.** Only that button turns it on: there is no Worker var for it, and a switch that cannot be read counts as off.
+- **Only a signed-in admin in a browser** can change it (session cookie and CSRF token). API, OAuth and MCP tokens cannot.
+- **A change is not instant everywhere:** KV can take about a minute to reach every location, so Disable may lag by that much. The closing time is checked on every request.
+- **Production** does not have it: the public site does not list or accept the switch, and its plugin routes are not guarded by this rule.
+- **SNS setup needs it on:** the subscription is confirmed by a POST to the same address, so enable it before applying `subscribe_site`. With it off, SNS gets 401 and does not retry; those reports are lost.
+
+So on staging, anything that cannot sign in is refused, including inbox-provider one-click unsubscribe and email-provider delivery, bounce and complaint webhooks (except SES reports while the testing switch below is on). Test those flows from a signed-in browser, or with the temporary smoke test below.
+
+## Newsletter (staging builds only, in testing, #256)
+
+The staging deploy sets `FT_NEWSLETTER=on`, which registers the `emdash-newsletter` plugin and the `/newsletter` page. Production builds have neither. The site footer links to it as **Newsletter signup** in the same builds only (#327), in the browser and in the app; production gets the link with #232. `/newsletter` (signup form, confirmation, unsubscribe and result pages) needs a Freedom Times session.
+
+- Packages are `npm pack` tarballs in `web/vendor/` until the first release. **Replace them with the published packages before this is used in production.**
+- Email goes through Amazon SES. Its region and access keys, and the From address, are entered in the admin at `/_emdash/admin/plugins-manager/emdash-newsletter/settings`. Until they are, signup answers "unavailable" and the Worker log lists what is missing. Sending a test round-up also needs the test address setting; sending to subscribers needs the postal address.
+- Confirmation and unsubscribe links need a session like the rest of `/newsletter`. Opened signed out, they go to the login wall as `/?next=…` with the token, and signing in returns to it.
+- A mail program's one-click unsubscribe posts to the plugin route without a session, so on locked staging it is refused.
+- The admin has **Round-up**, **Subscribers** and **Suppressions** pages under the plugin.
+- `EMDASH_SITE_URL` (staging var) is the address used in emailed links.
+- Signup also needs the `EMDASH_ENCRYPTION_KEY` Worker secret (check `npx wrangler secret list --env staging` first, so an existing key is not replaced). Without it the site builds and runs, and only signup is refused.
+- Plugin tasks do **not** run: the Worker has no `scheduled()` handler or Cron Trigger. So:
+  - an approved round-up goes out only when **Send next batch now** is pressed on the Round-up page (5 emails a press);
+  - the purge of unconfirmed signups runs only as the first signup of each hour (one batch), so the 7-day limit is not guaranteed;
+  - delivery records that an unsubscribe queued for later removal stay.
+- Staging is shared: another PR's staging deploy replaces this build. To put it back, re-run the staging job of this PR's **Deploy Worker** run.
 
 ## Temporary smoke test (staging → public)
 

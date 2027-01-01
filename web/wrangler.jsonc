@@ -175,6 +175,8 @@
 				// Swapped back from D1 fallback on 30 Nov 2026 (Turso quota recovered; D1 EMDASH binding kept unused).
 				"FT_CONTENT_BACKEND": "turso",
 				"SITE_ACCESS_MODE": "locked",
+				// Address used in links EmDash and its plugins email (the newsletter confirmation link, web/docs/STAGING_ACCESS.md).
+				"EMDASH_SITE_URL": "https://staging.freedomtimes.news",
 				// Reader notifications feature switch (web/docs/FEATURE_SWITCHES.md). Re-enabled 30 Nov 2026 with Turso subscriptions. Admins can override at /admin/feature-switches.
 				"NOTIFICATIONS_ENABLED": "on",
 				// 5xx outage alert email (web/docs/OUTAGE_ALERTS.md). Production alerts by default; staging opts in.

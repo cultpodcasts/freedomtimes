@@ -7,9 +7,9 @@
 import type { APIRoute } from 'astro';
 
 import { authorizeAdminApiRequest } from '../../../lib/admin-session';
-import { hasAdminRole } from '../../../lib/auth';
+import { hasAdminRole, isLockedSiteAccess } from '../../../lib/auth';
 import { getEffectiveSwitchState, listFeatureSwitchesForAdmin } from '../../../lib/feature-switch-admin';
-import { getFeatureSwitchDefinition, parseFeatureSwitchAction } from '../../../lib/feature-switches';
+import { getFeatureSwitchDefinition, isFeatureSwitchAvailable, parseFeatureSwitchAction } from '../../../lib/feature-switches';
 import { setFeatureSwitch } from '../../../lib/feature-switches-server';
 
 export const prerender = false;
@@ -46,7 +46,10 @@ export const POST: APIRoute = async ({ cookies, request, url }) => {
 	}
 	const name = typeof body.name === 'string' ? body.name : '';
 	const action = parseFeatureSwitchAction(body.action);
-	if (!getFeatureSwitchDefinition(name)) return json({ error: 'Unknown feature switch.' }, 404);
+	const definition = getFeatureSwitchDefinition(name);
+	if (!definition || !isFeatureSwitchAvailable(definition, isLockedSiteAccess())) {
+		return json({ error: 'Unknown feature switch.' }, 404);
+	}
 	if (!action) return json({ error: "action must be 'enable', 'disable' or 'clear'." }, 400);
 
 	const before = await getEffectiveSwitchState(name);

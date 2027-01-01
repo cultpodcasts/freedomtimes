@@ -12,6 +12,9 @@ import {
   shouldDenyEmDashAdminForSiteSession,
   verifyIdToken,
 } from './lib/auth';
+import { SES_REPORTS_SWITCH } from './lib/feature-switches';
+import { getFeatureSwitchState } from './lib/feature-switches-server';
+import { refuseAnonymousPluginRequest } from './lib/plugin-route-guard';
 import { resolveLoginWallGet } from './lib/root-route';
 import {
   HOMEPAGE_ROOT_REDIRECT_LOCATION,
@@ -23,7 +26,7 @@ import { recordPageView } from './lib/page-view-analytics';
 import { buildRobotsTxt } from './lib/robots-txt';
 import { resolveRemovedRouteResponse } from './lib/removed-routes';
 import { hasActiveEmDashSession, isSitemapXmlPath, refuseAnonymousContentRead } from './lib/content-read-guard';
-import { authorizeEditorialApiRequest } from './lib/editorial-session';
+import { authorizeEditorialApiRequest, authorizeReaderApiRequest } from './lib/editorial-session';
 import { resolveCanonicalRedirect } from './lib/seo/article-seo';
 import {
   defaultSitemapCache,
@@ -447,6 +450,17 @@ async function handleSiteRequest(context: APIContext, next: MiddlewareNext): Pro
       }
     }
   }
+
+  // Locked staging: plugin routes are never anonymous, even ones a plugin declares public (#256).
+  const pluginRefusal = await refuseAnonymousPluginRequest({
+    locked: isLockedSiteAccess(),
+    pathname: path,
+    request: context.request,
+    isSesReportsSwitchOn: async () => (await getFeatureSwitchState(SES_REPORTS_SWITCH)).enabled,
+    hasEmDashUser: Boolean((context.locals as { user?: unknown }).user),
+    authorizeSiteSession: () => authorizeReaderApiRequest(context),
+  });
+  if (pluginRefusal) return pluginRefusal;
 
   // Locked staging: EmDash's public API routes that return content need a sign-in (#264).
   const contentReadRefusal = await refuseAnonymousContentRead({
