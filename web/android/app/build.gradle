@@ -80,7 +80,7 @@ def androidProductionSigningFile = androidProductionSigningConfigured
 
 // A Google Play bundle must never fall back to the staging or debug key (#349). Set by android-release.yml.
 if (System.getenv('ANDROID_REQUIRE_PRODUCTION_SIGNING') == 'true' && !androidProductionSigningConfigured) {
-    throw new GradleException('ANDROID_REQUIRE_PRODUCTION_SIGNING is set but not all four ANDROID_PRODUCTION_SIGNING_* values are')
+    throw new GradleException('ANDROID_REQUIRE_PRODUCTION_SIGNING is set but not all four ANDROID_PRODUCTION_SIGNING_* values are set')
 }
 
 // android-release.yml sets an increasing ANDROID_VERSION_CODE; local builds keep the fixed value.

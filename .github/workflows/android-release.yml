@@ -4,8 +4,9 @@ name: Android Release Bundle
 # download the artifact and upload it in the Play Console.
 # Secrets and versionCode: web/docs/ANDROID_CAPACITOR_BUILD.md § Release bundle for Google Play.
 # Never add a pull_request or push trigger here: this job holds the upload key.
-# Renaming this file or the workflow restarts github.run_number, and Play refuses a versionCode
-# that is not higher than the last upload: raise VERSION_CODE_OFFSET if you do.
+# Renaming this file restarts github.run_number, and Play refuses a versionCode that is not higher
+# than the last upload: raise VERSION_CODE_OFFSET if you do.
+# Actions are pinned to commit SHAs and no third-party action runs here: this job holds the upload key.
 
 on:
   workflow_dispatch:
@@ -19,6 +20,8 @@ concurrency:
 
 env:
   VERSION_CODE_OFFSET: "100"
+  # Organisation-only certificate name: it ships inside the public bundle.
+  UPLOAD_CERT_SUBJECT: "CN=Freedom Times, O=Freedom Times"
 
 jobs:
   bundle:
@@ -40,7 +43,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
 
@@ -70,21 +73,20 @@ jobs:
           fi
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "22.23.5"
 
       - name: Setup Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: 21
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-
+      # The runner image's own SDK: no third-party setup action beside the upload key.
       - name: Install Android SDK Packages
-        run: sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Install Web Dependencies
         run: npm ci
@@ -127,13 +129,19 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_PRODUCTION_SIGNING_KEY_ALIAS }}
         run: |
           set -euo pipefail
-          expected="$(keytool -list -v -keystore generated/signing/android-production-signing.jks \
-            -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" | awk '/SHA256:/ { print $2; exit }')"
-          actual="$(keytool -printcert -jarfile outputs/bundle/release/app-release.aab | awk '/SHA256:/ { print $2; exit }')"
-          rm -rf generated/signing
+          key="$(keytool -list -v -keystore generated/signing/android-production-signing.jks \
+            -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS")"
+          bundle="$(keytool -printcert -jarfile outputs/bundle/release/app-release.aab)"
+          expected="$(awk '/SHA256:/ { print $2; exit }' <<< "$key")"
+          actual="$(awk '/SHA256:/ { print $2; exit }' <<< "$bundle")"
 
           if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
             echo "::error::app-release.aab is not signed with the upload key"
+            exit 1
+          fi
+
+          if ! grep -qxF "Owner: $UPLOAD_CERT_SUBJECT" <<< "$bundle"; then
+            echo "::error::The upload certificate subject is not '$UPLOAD_CERT_SUBJECT'. Nothing was uploaded; see web/docs/ANDROID_CAPACITOR_BUILD.md."
             exit 1
           fi
 
@@ -144,10 +152,15 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload App Bundle
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: freedomtimes-release-aab-${{ env.ANDROID_VERSION_CODE }}
           path: web/android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+      - name: Remove the decoded upload keystore
+        if: always()
+        working-directory: .
+        run: rm -rf web/android/app/build/generated/signing
