@@ -9,6 +9,8 @@ import { env as cfEnv } from 'cloudflare:workers';
 import type { ResolvedPlugin } from 'emdash';
 import { definePlugin } from 'emdash';
 
+import { readShareCardImageBytes, readShareCardImageUrl } from '../lib/social-share/card-image';
+import { PRODUCTION_SITE_ORIGIN } from '../lib/social-share/policy';
 import { X_AUTO_ALLOWED_HOSTS, X_AUTO_CAPABILITIES } from '../lib/x-auto/manifest';
 import { handleXAutoPublish } from '../lib/x-auto/run';
 
@@ -36,6 +38,9 @@ export function createPlugin(): ResolvedPlugin {
 						log: (level, message) => {
 							ctx.log[level](message);
 						},
+						// Only production posts, so the card image is the production one.
+						resolveCardImageUrl: (content) => readShareCardImageUrl(content, PRODUCTION_SITE_ORIGIN),
+						readCardImageBytes: readShareCardImageBytes,
 					});
 				},
 			},

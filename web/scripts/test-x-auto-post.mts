@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
-import type { ShareKv } from '../src/lib/social-share/panel.ts';
+import { blueskyProvider } from '../src/lib/social-share/bluesky.ts';
+import { handleSharePanel, type ShareKv } from '../src/lib/social-share/panel.ts';
 import { X_AUTO_ALLOWED_HOSTS, X_AUTO_CAPABILITIES } from '../src/lib/x-auto/manifest.ts';
 import { effectiveXAutoMode } from '../src/lib/x-auto/mode.ts';
 import { handleXAutoPublish, X_AUTO_STALE_PENDING_MS, type XAutoDeps } from '../src/lib/x-auto/run.ts';
@@ -90,6 +91,8 @@ function harness(env: Record<string, unknown>) {
 			return networkResponse(url);
 		},
 		log: (level, message) => logs.push(`${level}:${message}`),
+		resolveCardImageUrl: async () => null,
+		readCardImageBytes: async () => null,
 	};
 	return {
 		deps,
@@ -201,6 +204,92 @@ describe('publish hook', () => {
 		const off = harness({ ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'off' });
 		assert.equal((await handleXAutoPublish(post(), 'posts', off.deps)).reason, 'off');
 		assert.equal(calls.length, 0);
+	});
+});
+
+describe('card image (#285)', () => {
+	const IMAGE_URL = 'https://freedomtimes.news/_emdash/api/media/file/og.png';
+	const BLOB = { $type: 'blob', ref: { $link: 'bafk' }, mimeType: 'image/png', size: 4 };
+
+	function imageHarness(env: Record<string, unknown> = { ...PROD, ...SECRETS, X_AUTO_POST_MODE: 'api' }) {
+		const h = harness(env);
+		const keys: string[] = [];
+		const records: Array<{ embed: { external: { thumb?: unknown } } }> = [];
+		h.deps.resolveCardImageUrl = async () => IMAGE_URL;
+		h.deps.readCardImageBytes = async (key) => {
+			keys.push(key);
+			return { bytes: new Uint8Array(4), mimeType: 'image/png' };
+		};
+		h.deps.fetch = async (url, init) => {
+			h.calls.push(url);
+			if (url.includes('uploadBlob')) return new Response(JSON.stringify({ blob: BLOB }), { status: 200 });
+			if (url.includes('createRecord')) records.push(JSON.parse(String(init?.body)).record);
+			return networkResponse(url);
+		};
+		return { ...h, keys, records };
+	}
+
+	it('posting on publish uploads the image and sends it as the card thumbnail', async () => {
+		const { deps, calls, keys, records } = imageHarness();
+		const result = await handleXAutoPublish(post(), 'posts', deps);
+		assert.equal(result.networks[1]?.action, 'posted');
+		assert.deepEqual(keys, ['og.png']);
+		assert.equal(calls.filter((url) => url.includes('uploadBlob')).length, 1);
+		assert.deepEqual(records[0]?.embed.external.thumb, BLOB);
+		assert.equal(calls.includes(IMAGE_URL), false);
+	});
+
+	it('an image over the limit is left off, and the record and log say so', async () => {
+		const { deps, kv, calls, logs, records } = imageHarness();
+		deps.readCardImageBytes = async () => ({ leftOff: 'too-large' });
+		const result = await handleXAutoPublish(post(), 'posts', deps);
+		assert.equal(result.networks[1]?.action, 'posted');
+		assert.equal(calls.some((url) => url.includes('uploadBlob')), false);
+		assert.equal(records[0]?.embed.external.thumb, undefined);
+		assert.match((kv.data.get('share:bluesky:post-1')?.value as { warning?: string }).warning ?? '', /1 MB/);
+		assert.match(logs.join('\n'), /warn:bluesky post-1: The card image was left off/);
+	});
+
+	it('a failed image lookup still posts, and the panel says the image was left off', async () => {
+		const { deps, kv, logs, records } = imageHarness();
+		deps.resolveCardImageUrl = async () => {
+			throw new Error('Turso down');
+		};
+		const result = await handleXAutoPublish(post(), 'posts', deps);
+		assert.deepEqual(result.networks.map((n) => n.action), ['posted', 'posted']);
+		assert.equal(records[0]?.embed.external.thumb, undefined);
+		assert.match(logs.join('\n'), /warn:card image lookup failed for post-1/);
+		assert.equal((kv.data.get('share:x:post-1')?.value as { warning?: string }).warning, undefined);
+
+		const panel = await handleSharePanel(
+			{
+				input: { type: 'panel_load' },
+				ui: { surface: 'content-editor-panel', entry: { collection: 'posts', id: 'post-1' } },
+				user: { id: 'admin-1', role: 50 },
+				requestUrl: 'https://freedomtimes.news/_emdash/api/plugins/ft-social-share/bluesky',
+			},
+			{ provider: blueskyProvider, env: deps.env, kv, getPost: async () => null, fetch: deps.fetch, now: deps.now },
+		);
+		const problem = panel.blocks.find((block) => block.title === 'Posted with a problem');
+		assert.equal(problem?.description, 'The card image was left off the post: it could not be read.');
+	});
+
+	it('a dry run looks up and reads no image', async () => {
+		const { deps, keys } = imageHarness({ ...PROD, SITE_ACCESS_MODE: 'locked', X_AUTO_POST_MODE: 'api' });
+		let lookups = 0;
+		deps.resolveCardImageUrl = async () => {
+			lookups += 1;
+			return IMAGE_URL;
+		};
+		await handleXAutoPublish(post(), 'posts', deps);
+		assert.equal(lookups, 0);
+		assert.deepEqual(keys, []);
+	});
+
+	it('the publish plugin wires the same image lookup and reader as the panel', () => {
+		const src = readFileSync(new URL('../src/plugins/x-auto-post.ts', import.meta.url), 'utf8');
+		assert.match(src, /readShareCardImageUrl\(content, PRODUCTION_SITE_ORIGIN\)/);
+		assert.match(src, /readCardImageBytes: readShareCardImageBytes/);
 	});
 });
 

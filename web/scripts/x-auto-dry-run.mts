@@ -47,6 +47,9 @@ const result = await handleXAutoPublish(
 			throw new Error('dry-run script must not call a network');
 		},
 		log: () => {},
+		// A dry run sends nothing, so there is no image to find or read.
+		resolveCardImageUrl: async () => null,
+		readCardImageBytes: async () => null,
 	},
 );
 

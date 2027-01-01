@@ -18,6 +18,7 @@
  * always dry-runs. A dry run builds the exact request, shows it, and sends and
  * records nothing.
  */
+import type { ReadBlueskyCardImageBytes } from './bluesky';
 import {
 	articleUrl,
 	EMDASH_ADMIN_ROLE,
@@ -76,9 +77,7 @@ export interface ShareProvider<TConfig, TDraft extends ShareDraftBase> {
 			kv?: ShareKv;
 			mode?: SocialShareMode;
 			/** Bluesky: read OG bytes from R2 by storage key (avoids Worker→self HTTP hang). */
-			readCardImageBytes?: (
-				storageKey: string,
-			) => Promise<{ bytes: Uint8Array; mimeType: string } | null>;
+			readCardImageBytes?: ReadBlueskyCardImageBytes;
 		},
 	): Promise<SharedPost>;
 	/** The request `publish` would send to create the post, without credentials (dry-run preview). */
@@ -130,6 +129,8 @@ export interface ShareRecord {
 	postedAt?: string;
 	remoteId?: string;
 	remoteUrl?: string;
+	/** Posted, but not as previewed (`SharedPost.warning`). */
+	warning?: string;
 	error?: string;
 }
 
@@ -185,9 +186,7 @@ export interface SharePanelDeps<TConfig, TDraft extends ShareDraftBase> {
 	fetch: FetchLike;
 	now: () => Date;
 	/** Optional: Bluesky thumb from R2 / local media by storage key (no same-origin HTTP). */
-	readCardImageBytes?: (
-		storageKey: string,
-	) => Promise<{ bytes: Uint8Array; mimeType: string } | null>;
+	readCardImageBytes?: ReadBlueskyCardImageBytes;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -363,6 +362,7 @@ async function resolveState<TConfig, TDraft extends ShareDraftBase>(
 				`Posted on ${ukTime(r.postedAt)} by ${r.claimedBy}. A post can only be shared once per network.`,
 			),
 		];
+		if (r.warning) blocks.push(banner('Posted with a problem', r.warning, 'alert'));
 		if (r.remoteUrl) {
 			blocks.push({
 				type: 'actions',
@@ -590,10 +590,12 @@ export async function handleSharePanel<TConfig, TDraft extends ShareDraftBase>(
 			postedAt: deps.now().toISOString(),
 			remoteId: shared.id,
 			remoteUrl: shared.url,
+			...(shared.warning ? { warning: shared.warning } : {}),
 		};
 		const saved = await deps.kv.compareAndSet(state.key, claim.revision, posted);
 		if (!saved.applied) await deps.kv.set(state.key, posted);
-		return render({ message: `Posted to ${where}.`, type: 'success' });
+		const done = `Posted to ${where}.`;
+		return render({ message: shared.warning ? `${done} ${shared.warning}` : done, type: 'success' });
 	} catch (error) {
 		const message = error instanceof Error ? error.message : `Posting to ${provider.label} failed.`;
 		if (error instanceof ShareNetworkError && error.definitelyNotPosted) {
