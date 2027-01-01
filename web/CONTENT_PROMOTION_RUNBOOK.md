@@ -111,6 +111,8 @@ Record a staging log with `node web/scripts/write-emdash-backup-log.mjs` (`envir
 
 Agents and operators should treat **scheduler** and **subscriptions** databases the same way whenever `web/scripts/apply-turso-sql.ts` or direct SQL is used against them.
 
+The newsletter **subscriber** database is the exception: never export it or make backup branches of it. See [SUBSCRIBER_BACKUPS.md](docs/SUBSCRIBER_BACKUPS.md).
+
 ### Verify (after `turso db export`)
 
 **Export is not enough.** Confirm the backup file exists and is a recoverable size **before** any promote or content mutate. Do **not** promote until this verify passes.
