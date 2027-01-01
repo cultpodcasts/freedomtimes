@@ -523,4 +523,6 @@ If MCP/Indexing API is unavailable:
 
 **Canonical:** sibling **[freedomtimes-agents/docs/DISASTER_RECOVERY.md](../../freedomtimes-agents/docs/DISASTER_RECOVERY.md)** — immediate run plan, Worker-resolve, verify-or-fail, and the retarget script. This runbook stays the promote path (Steps 0–7 above). Do **not** treat this file as a second full DR source of truth.
 
+**Before retargeting or restoring**, if the newsletter is live: stop sending, as in [SUBSCRIBER_BACKUPS.md](docs/SUBSCRIBER_BACKUPS.md#restoring-the-article-database). A restored article database can send a newsletter again.
+
 First minutes (do **not** overwrite named `freedomtimes-emdash-production`): identify last verified `freedomtimes-agents/data/backups/prod-emdash-YYYYMMDD-HHMMSS.json` → `pwsh ./scripts/disaster-recover-production-emdash.ps1 -AllowProduction -FromBranch <destination.tursoBranch>`.
