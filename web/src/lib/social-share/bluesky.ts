@@ -21,9 +21,11 @@
 import { composeSocialText, socialHashtagLine } from './hashtags';
 import type { FetchLike, ShareProvider } from './panel';
 import {
+	BLUESKY_SIGN_IN_TIMEOUT_MS,
 	graphemeLength,
 	isAllowedShareCardImageHost,
 	readSecret,
+	SHARE_CREATE_TIMEOUT_MS,
 	ShareNetworkError,
 	type SharedPost,
 	truncateGraphemes,
@@ -450,6 +452,7 @@ export async function postToBluesky(
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ identifier: config.handle, password: config.appPassword }),
+			signal: AbortSignal.timeout(BLUESKY_SIGN_IN_TIMEOUT_MS),
 		});
 	} catch {
 		throw new ShareNetworkError('Could not reach Bluesky to sign in.', true);
@@ -476,6 +479,7 @@ export async function postToBluesky(
 				collection: 'app.bsky.feed.post',
 				record: buildBlueskyRecord(draft, deps.now(), image && 'blob' in image ? image.blob : undefined),
 			}),
+			signal: AbortSignal.timeout(SHARE_CREATE_TIMEOUT_MS),
 		});
 	} catch {
 		// The request may have reached Bluesky: keep the lock so nobody double posts.
