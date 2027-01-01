@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
-import type { ShareKv } from '../src/lib/social-share/panel.ts';
+import { blueskyProvider } from '../src/lib/social-share/bluesky.ts';
+import { handleSharePanel, type ShareKv } from '../src/lib/social-share/panel.ts';
 import { X_AUTO_ALLOWED_HOSTS, X_AUTO_CAPABILITIES } from '../src/lib/x-auto/manifest.ts';
 import { effectiveXAutoMode } from '../src/lib/x-auto/mode.ts';
 import { handleXAutoPublish, X_AUTO_STALE_PENDING_MS, type XAutoDeps } from '../src/lib/x-auto/run.ts';
@@ -249,8 +250,8 @@ describe('card image (#285)', () => {
 		assert.match(logs.join('\n'), /warn:bluesky post-1: The card image was left off/);
 	});
 
-	it('a failed image lookup still posts', async () => {
-		const { deps, logs, records } = imageHarness();
+	it('a failed image lookup still posts, and the panel says the image was left off', async () => {
+		const { deps, kv, logs, records } = imageHarness();
 		deps.resolveCardImageUrl = async () => {
 			throw new Error('Turso down');
 		};
@@ -258,6 +259,19 @@ describe('card image (#285)', () => {
 		assert.deepEqual(result.networks.map((n) => n.action), ['posted', 'posted']);
 		assert.equal(records[0]?.embed.external.thumb, undefined);
 		assert.match(logs.join('\n'), /warn:card image lookup failed for post-1/);
+		assert.equal((kv.data.get('share:x:post-1')?.value as { warning?: string }).warning, undefined);
+
+		const panel = await handleSharePanel(
+			{
+				input: { type: 'panel_load' },
+				ui: { surface: 'content-editor-panel', entry: { collection: 'posts', id: 'post-1' } },
+				user: { id: 'admin-1', role: 50 },
+				requestUrl: 'https://freedomtimes.news/_emdash/api/plugins/ft-social-share/bluesky',
+			},
+			{ provider: blueskyProvider, env: deps.env, kv, getPost: async () => null, fetch: deps.fetch, now: deps.now },
+		);
+		const problem = panel.blocks.find((block) => block.title === 'Posted with a problem');
+		assert.equal(problem?.description, 'The card image was left off the post: it could not be read.');
 	});
 
 	it('a dry run looks up and reads no image', async () => {

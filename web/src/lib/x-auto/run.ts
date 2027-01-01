@@ -9,7 +9,7 @@
  * links and send nothing. A posted network is recorded on the same KV key as
  * the panel, so a republish does not post again.
  */
-import { blueskyProvider, type ReadBlueskyCardImageBytes } from '../social-share/bluesky.ts';
+import { blueskyCardImageLeftOffMessage, blueskyProvider, type ReadBlueskyCardImageBytes } from '../social-share/bluesky.ts';
 import type { FetchLike, ShareDraftBase, ShareKv, ShareProvider, ShareRecord } from '../social-share/panel.ts';
 import { readShareConfig } from '../social-share/panel.ts';
 import { articleUrl, graphemeLength, ShareNetworkError, shareRecordKey, snapshotFromContentItem } from '../social-share/policy.ts';
@@ -95,10 +95,12 @@ export async function handleXAutoPublish(
 
 	// A dry run sends nothing, so it needs no image (#285).
 	let cardImageUrl: string | null = null;
+	let cardImageLookupFailed = false;
 	if (mode === 'api') {
 		try {
 			cardImageUrl = await deps.resolveCardImageUrl({ id, slug, data, seo });
 		} catch (error) {
+			cardImageLookupFailed = true;
 			const message = error instanceof Error ? error.message : String(error);
 			deps.log('warn', `card image lookup failed for ${id}; posting without it: ${message}`);
 		}
@@ -113,7 +115,15 @@ export async function handleXAutoPublish(
 	};
 	const networks = [
 		await runNetwork(xProvider, id, input, mode, deps),
-		await runNetwork(blueskyProvider, id, input, mode, deps),
+		// X reads the card image from the page; only Bluesky is sent it.
+		await runNetwork(
+			blueskyProvider,
+			id,
+			input,
+			mode,
+			deps,
+			cardImageLookupFailed ? blueskyCardImageLeftOffMessage('unreadable') : undefined,
+		),
 	];
 
 	return { action: mode === 'dry-run' ? 'dry-run' : 'api', networks };
@@ -125,6 +135,8 @@ async function runNetwork<TConfig, TDraft extends ShareDraftBase>(
 	post: Parameters<ShareProvider<TConfig, TDraft>['buildDraft']>[0],
 	mode: 'dry-run' | 'api',
 	deps: XAutoDeps,
+	/** Already known before posting; recorded for the panel like a warning from `publish`. */
+	priorWarning?: string,
 ): Promise<SocialAutoNetworkResult> {
 	const draft = provider.buildDraft(post);
 	if (mode === 'dry-run') {
@@ -132,7 +144,7 @@ async function runNetwork<TConfig, TDraft extends ShareDraftBase>(
 		deps.log('info', `dry-run ${provider.network} ${postId} (${lengthLabel(provider.network, draft)}) ${intentUrl}`);
 		return { network: provider.network, action: 'dry-run', text: draft.text, intentUrl };
 	}
-	return postNetwork(provider, postId, draft, deps);
+	return postNetwork(provider, postId, draft, deps, priorWarning);
 }
 
 async function postNetwork<TConfig, TDraft extends ShareDraftBase>(
@@ -140,6 +152,7 @@ async function postNetwork<TConfig, TDraft extends ShareDraftBase>(
 	postId: string,
 	draft: TDraft,
 	deps: XAutoDeps,
+	priorWarning?: string,
 ): Promise<SocialAutoNetworkResult> {
 	const config = readShareConfig(provider, deps.env, 'production');
 	if (!config) {
@@ -185,18 +198,19 @@ async function postNetwork<TConfig, TDraft extends ShareDraftBase>(
 			mode: 'production',
 			readCardImageBytes: deps.readCardImageBytes,
 		});
+		const warning = shared.warning ?? priorWarning;
 		const posted: ShareRecord = {
 			...pending,
 			status: 'posted',
 			postedAt: deps.now().toISOString(),
 			remoteId: shared.id,
 			remoteUrl: shared.url,
-			...(shared.warning ? { warning: shared.warning } : {}),
+			...(warning ? { warning } : {}),
 		};
 		const saved = await deps.kv.compareAndSet(key, claim.revision, posted);
 		if (!saved.applied) await deps.kv.set(key, posted);
 		deps.log('info', `posted ${provider.network} ${postId} ${shared.url}`);
-		if (shared.warning) deps.log('warn', `${provider.network} ${postId}: ${shared.warning}`);
+		if (warning) deps.log('warn', `${provider.network} ${postId}: ${warning}`);
 		return { network: provider.network, action: 'posted', text: draft.text, remoteUrl: shared.url, intentUrl: provider.intentUrl(draft) };
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
