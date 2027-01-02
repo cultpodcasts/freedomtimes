@@ -83,6 +83,7 @@ The staging deploy sets `FT_NEWSLETTER=on`, which registers the `emdash-newslett
 - Confirmation and unsubscribe links need a session like the rest of `/newsletter`. Opened signed out, they go to the login wall as `/?next=…` with the token, and signing in returns to it.
 - A mail program's one-click unsubscribe posts to the plugin route without a session, so on locked staging it is refused.
 - The admin has **Round-up**, **Subscribers** and **Suppressions** pages under the plugin.
+- Round-up pictures are attached to each email. Where they are too large together, smaller copies are made with the `NEWSLETTER_IMAGES` binding (Cloudflare Images, billed per unique transformation; 5,000 a month free, #384).
 - `EMDASH_SITE_URL` (staging var) is the address used in emailed links.
 - Signup also needs the `EMDASH_ENCRYPTION_KEY` Worker secret (check `npx wrangler secret list --env staging` first, so an existing key is not replaced). Without it the site builds and runs, and only signup is refused.
 - Plugin tasks do **not** run: the Worker has no `scheduled()` handler or Cron Trigger. So:

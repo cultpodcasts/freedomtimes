@@ -34,6 +34,13 @@ describe('newsletter wiring', () => {
 		assert.match(read('../src/newsletter/plugin.ts'), /transports: \[sesTransport\(\)\]/);
 	});
 
+	it('resizes pictures with its own Images binding, leaving IMAGES unbound (#384)', () => {
+		assert.match(read('../src/newsletter/plugin.ts'), /resizePicture: cloudflareImagesResizer\(images\)/);
+		const wrangler = read('../wrangler.jsonc');
+		assert.equal(wrangler.match(/"images": \{\s+"binding": "NEWSLETTER_IMAGES"\s+\}/g)?.length, 2, 'production and staging');
+		assert.doesNotMatch(wrangler, /"binding": "IMAGES"/);
+	});
+
 	it('only the staging deploy build switches it on', () => {
 		const deploy = read('../../scripts/Deploy-EnvironmentCommon.ps1');
 		assert.match(deploy, /\$env:FT_NEWSLETTER = if \(\$script:DeployEnvironment -eq "staging"\) \{ "on" \} else \{ "off" \}/);

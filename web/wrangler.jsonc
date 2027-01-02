@@ -77,6 +77,11 @@
 					"bucket_name": "freedomtimes-media-production"
 				}
 			],
+			// Smaller copies of newsletter pictures only (#384, billed per unique transformation).
+			// Not named IMAGES, which would also switch on public /_image transforms.
+			"images": {
+				"binding": "NEWSLETTER_IMAGES"
+			},
 			// Temporary D1 content backend (23 Nov 2026 Turso sync-quota outage). Binding name EMDASH
 			// must match d1({ binding: "EMDASH" }) in astro.config.ts when FT_CONTENT_BACKEND=d1.
 			// Swap back to Turso: set FT_CONTENT_BACKEND=turso, rebuild + deploy (or wrangler rollback
@@ -151,6 +156,11 @@
 					"bucket_name": "freedomtimes-media-staging"
 				}
 			],
+			// Smaller copies of newsletter pictures only (#384, billed per unique transformation).
+			// Not named IMAGES, which would also switch on public /_image transforms.
+			"images": {
+				"binding": "NEWSLETTER_IMAGES"
+			},
 			// Temporary D1 content backend (23 Nov 2026 Turso sync-quota outage). Binding name EMDASH
 			// must match d1({ binding: "EMDASH" }) in astro.config.ts when FT_CONTENT_BACKEND=d1.
 			// Swap back to Turso: set FT_CONTENT_BACKEND=turso, rebuild + deploy (or wrangler rollback
