@@ -8,7 +8,7 @@ import Layout from '../../layouts/Layout.astro';
 import { requireAdminPageSession } from '../../lib/admin-session';
 import { authCookieNames, hasAdminRole } from '../../lib/auth';
 import { listStaffInvites, type StaffInvite } from '../../lib/staff-invites';
-import { staffInviteKv } from '../../lib/staff-invites-server';
+import { isRefusedSignInDeletionOn, staffInviteKv } from '../../lib/staff-invites-server';
 
 export const prerender = false;
 
@@ -30,6 +30,7 @@ try {
 	console.error('[admin-staff-invites-page] list failed', { error: error instanceof Error ? error.name : 'error' });
 }
 const day = (iso: string) => iso.slice(0, 10);
+const deletionOn = isRefusedSignInDeletionOn();
 ---
 
 <Layout title="Staff invites" description="Admin-only staff invite list." canonicalUrl={null} noindex>
@@ -39,8 +40,14 @@ const day = (iso: string) => iso.slice(0, 10);
 		<h1>Staff invites</h1>
 		<p>
 			Add a new editor or admin here <strong>before</strong> they first sign in, then give them their role in Auth0.
-			A Google sign-in with no role and no invitation has its account record deleted. Allow a minute for a change to
-			reach every server. Remove the address once the role is given.
+			Allow a minute for a change to reach every server. Remove the address once the role is given.
+		</p>
+		<p>
+			{deletionOn ? (
+				'A Google sign-in with no role and no invitation has its account record deleted. A deletion that fails is not retried until that person signs in again.'
+			) : (
+				<strong>Deletion is off on this site: the Auth0 management secrets are not set, so refused sign-ins keep their account record.</strong>
+			)}
 		</p>
 
 		<form data-ft-staff-invite-add>

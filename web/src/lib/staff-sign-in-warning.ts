@@ -22,7 +22,7 @@ export function renderStaffSignInWarningHtml(input: { next?: string | null; nati
 	if (input.native) query.set('native', '1');
 	if (next) query.set('next', next);
 	// Going back to a staff-only page would only ask for sign-in again.
-	const back = next && !/^\/(admin|_emdash)(?=$|[/?#])/.test(next) ? next : '/';
+	const back = next && !/^\/(admin|_emdash|signed-in)(?=$|[/?#])/.test(next) ? next : '/';
 
 	return `<!doctype html>
 <html lang="en">

@@ -23,7 +23,7 @@ Auth0 creates an account record as soon as a Google sign-in completes, even when
 
 1. `/auth/login` first shows that sign-in is for site staff only, with a way back. Only its "continue" link (`?staff=1`) goes to Auth0.
 2. Invite a new editor or admin at `/admin/staff-invites` (admin role) before their first sign-in, then give them the role in Auth0. The list is in the Worker's KV `SESSION` namespace, one key per address. It is personal data: never copy it into this repository or Terraform.
-3. A refused sign-in has its Auth0 record deleted at once when it is a Google account with **no role at all** (read from the Management API, so `staging-reader` is kept) and its verified email is not on the list. Any error keeps the record. Logs record the outcome only.
+3. A refused sign-in has its Auth0 record deleted at once when it is a Google account with **no role at all** (read from the Management API, so `staging-reader` is kept) and its verified email is not on the list. Any error keeps the record; it is logged as a warning and not retried until that person signs in again. Logs record the outcome only. `/admin/staff-invites` says whether deletion is on.
 
 Deletion is **off** until these Worker secrets are set (an Auth0 machine-to-machine application with `read:users`, `read:roles`, `delete:users`):
 

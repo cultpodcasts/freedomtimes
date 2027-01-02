@@ -146,6 +146,7 @@ describe('staff-only warning (#373)', () => {
 		assert.match(article, /class="back" href="\/posts\/a"/);
 		assert.match(article, /native-shell-bridge\.js/);
 		assert.match(renderStaffSignInWarningHtml({ next: '/admin/tips' }), /class="back" href="\/"/);
+		assert.match(renderStaffSignInWarningHtml({ next: '/signed-in' }), /class="back" href="\/"/);
 		assert.match(renderStaffSignInWarningHtml({ next: 'https://evil.example' }), /class="back" href="\/"/);
 	});
 });

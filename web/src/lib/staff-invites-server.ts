@@ -22,11 +22,18 @@ function managementCredential(): ManagementCredential | null {
 	return clientId && clientSecret && domain ? { domain, clientId, clientSecret } : null;
 }
 
+/** Whether refused sign-ins are being deleted at all: the credential is set. */
+export function isRefusedSignInDeletionOn(): boolean {
+	return managementCredential() !== null;
+}
+
 export async function removeRefusedSignInRecord(subject: string | undefined, requestId: string): Promise<void> {
 	const result = await removeRefusedSignIn({
 		subject,
 		credential: managementCredential(),
 		isInvited: (email) => isEmailInvited(staffInviteKv(), email),
 	});
-	console.info('[auth.callback] refused sign-in account record', { requestId, ...result });
+	// A failed deletion (e.g. an expired secret) is not retried until that person signs in again.
+	const log = result.outcome === 'kept-error' ? console.warn : console.info;
+	log('[auth.callback] refused sign-in account record', { requestId, ...result });
 }
