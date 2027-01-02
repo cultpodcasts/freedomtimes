@@ -95,6 +95,15 @@ describe('emdash schema fields deploy step (#392)', () => {
 		await assert.rejects(run({ env, dir, log }), /collection "nope" does not exist/);
 	});
 
+	it('adds nothing when a later field has a bad slug or an unsupported key', async () => {
+		const first = { slug: 'first_ok', label: 'F', type: 'string' };
+		for (const bad of [{ slug: 'Bad-Slug' }, { slug: 'status' }, { slug: 'a'.repeat(64) }, { indexed: true }]) {
+			const dir = schemaDir({ 'a.json': file([first, { ...explicit, slug: 'second', ...bad }]) });
+			await assert.rejects(run({ env, dir, log }), /slug|unsupported key/);
+		}
+		assert.ok(!(await columns()).includes('first_ok'));
+	});
+
 	it('pins the target like emdash migrate', async () => {
 		const production = { TURSO_DATABASE_URL: 'libsql://x-emdash-production-y.turso.io', TURSO_AUTH_TOKEN: 't' };
 		await assert.rejects(resolveTarget(production), /without EMDASH_TARGET_FINGERPRINT/);

@@ -57,9 +57,12 @@
 A deploy adds EmDash collection fields that are declared in source and missing from the content database: `web/scripts/emdash-schema-fields.mjs`, run by `deploy-staging-local.ps1` and `deploy-production-local.ps1` (so by both `deploy-worker.yml` jobs) after the backup and `emdash migrate`, before `wrangler deploy`.
 
 - **Opt in per file:** only `web/.emdash/schema-migrations/*.json` with `"applyOnDeploy": true`. Other files are named in the log and left alone. Merging an opted-in file adds its fields to production.
-- **Add-only:** a field with the same type is skipped; a different type, a missing collection or an unsupported key fails the deploy before anything is added. Nothing is updated, renamed or removed, and no collection is created. `reference` fields are not supported. Changing a label or validation in the file does nothing to an existing field; use EmDash MCP.
+- **Add-only:** a field with the same type is skipped; a different type, a missing collection, a bad or reserved slug or an unsupported key fails the deploy before anything is added. Nothing is updated, renamed or removed, and no collection is created. `reference`, `blocks` and indexed fields are not supported. Changing a label or validation in the file does nothing to an existing field; use EmDash MCP.
+- **A PR push changes shared staging:** its opted-in fields are added to the staging database before review, and closing the PR or changing the type later does not undo that. A changed type then fails staging deploys until the field is fixed through EmDash MCP.
+- **Removed fields come back:** a field deleted through MCP is added again by the next deploy while its file still says `applyOnDeploy: true`. Remove the opt-in first.
+- **Full local deploys:** a conflict is found after the Terraform apply, while Terraform's upload is live ([#116](https://github.com/cultpodcasts/freedomtimes/issues/116)). Fix it and finish with `-WorkerOnly`.
 - **Same writes as MCP:** EmDash's `SchemaRegistry.createField` (field metadata and column). No hand-written SQL.
-- **Same target protection as `emdash migrate`:** `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN`, and in CI or for production-looking hosts `EMDASH_TARGET_FINGERPRINT` must match that URL. No new secrets.
+- **Same target protection as `emdash migrate`:** `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN`, and in CI or for production-looking hosts `EMDASH_TARGET_FINGERPRINT` must match that URL. No new secrets. In deploys the pin comes from the same URL, so it does not prove which database that is: CI production relies on the backup-host and live provenance checks, which local production deploys do not run.
 - **Skipped (with a WARNING) when the run takes no backup:** `-SkipTursoBackup`, the d1 content backend or `FT_SKIP_TURSO=1`. Deploying code that needs the field then needs a later normal deploy.
 - **Rollback:** a Worker rollback leaves the added field in place; older code ignores it.
 

@@ -8,7 +8,9 @@
  *   - present with the same type   -> skipped;
  *   - present with another type    -> the deploy fails.
  * Nothing is ever updated, renamed or removed, and no collection is created. Every opted-in file is
- * checked before the first write, so a conflict or a typo adds nothing.
+ * checked before the first write (slugs, keys, types, collections, type conflicts), so those
+ * refusals add nothing. A database error during a write can leave earlier fields added; a re-run
+ * skips them.
  *
  * Target protection matches scripts/emdash-core-migrate.mjs: TURSO_DATABASE_URL +
  * TURSO_AUTH_TOKEN, no build placeholder, and in CI / for production-looking hosts a pinned
@@ -20,13 +22,15 @@ import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { FIELD_TYPE_TO_COLUMN, SchemaRegistry } from "emdash";
+import { FIELD_TYPE_TO_COLUMN, RESERVED_FIELD_SLUGS, SchemaRegistry } from "emdash";
 import { createDialect } from "emdash/db/libsql";
 import { createMigrationExecutor } from "emdash/internal/db/libsql-migrations";
 import { Kysely } from "kysely";
 
 const PLACEHOLDER_HOST = "unused-at-build.invalid";
 const FINGERPRINT_RE = /^[0-9a-f]{64}$/;
+// EmDash's field slug rule (its schema/slug.ts, not exported): checked here so nothing is added first.
+const SLUG_RE = /^[a-z][a-z0-9_]{0,62}$/;
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_SCHEMA_DIR = join(webRoot, ".emdash/schema-migrations");
 
@@ -42,7 +46,6 @@ const FIELD_KEYS = new Set([
 	"widget",
 	"options",
 	"searchable",
-	"indexed",
 	"translatable",
 ]);
 
@@ -81,12 +84,15 @@ export function loadSchemaDeclarations(dir) {
 					throw new Error(`${where}: missing "${key}".`);
 				}
 			}
+			if (!SLUG_RE.test(field.slug) || RESERVED_FIELD_SLUGS.includes(field.slug)) {
+				throw new Error(`${where}: invalid or reserved field slug.`);
+			}
 			const unknown = Object.keys(field).filter((key) => !FIELD_KEYS.has(key));
 			if (unknown.length > 0) {
 				throw new Error(`${where}: unsupported key(s) ${unknown.join(", ")}.`);
 			}
-			// A reference field also needs a relation definition; that stays manual.
-			if (!Object.hasOwn(FIELD_TYPE_TO_COLUMN, field.type) || field.type === "reference") {
+			// reference and blocks fields need relation / block type definitions; those stay manual.
+			if (!Object.hasOwn(FIELD_TYPE_TO_COLUMN, field.type) || ["reference", "blocks"].includes(field.type)) {
 				throw new Error(`${where}: unsupported field type "${field.type}".`);
 			}
 			const id = `${file.collection}.${field.slug}`;
