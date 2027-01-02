@@ -14,7 +14,7 @@ param(
 
 .DESCRIPTION
   Full deploy (default): Turso rollback checkpoint, build, Terraform apply, Auth0
-  .env.dev sync, secret sync, emdash migrate, wrangler deploy,
+  .env.dev sync, secret sync, emdash migrate, add-only schema fields, wrangler deploy,
   emdash migrate --check, post-deploy secret verify.
 
   -WorkerOnly: skip Terraform; still backup + migrate + deploy the web worker
@@ -153,6 +153,8 @@ try {
         Assert-DeployMigrateTargetMatchesBackupHost
     }
     Invoke-DeployEmdashCoreMigrate
+    # #392: add-only collection fields from source, after the backup and before the new Worker.
+    Invoke-DeployEmdashSchemaFields
     Invoke-DeployWorkerDeploy
     if ($UseFreshTursoCheckpoint) {
         # #142: the NEW Worker version must read the same DB that was backed up and migrated.

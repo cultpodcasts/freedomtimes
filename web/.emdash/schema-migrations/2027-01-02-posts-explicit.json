@@ -1,8 +1,9 @@
 {
   "id": "2027-01-02-posts-explicit",
   "collection": "posts",
-  "description": "Explicit-content flag (#371), set when publishing. The store app hides flagged posts until the reader opts in as 18 or over. Without the field nothing is flagged. NOT applied automatically: apply via EmDash MCP schema_create_field (AGENTS.md §3), staging first, after a Turso backup (§2).",
-  "target": "staging",
+  "description": "Explicit-content flag (#371), set when publishing. The store app hides flagged posts until the reader opts in as 18 or over. Without the field nothing is flagged. Applied by the deploy step (web/scripts/emdash-schema-fields.mjs, web/docs/DEPLOY.md § Schema fields from source): added when missing, after the backup; never changed or removed.",
+  "target": "staging, production",
+  "applyOnDeploy": true,
   "fields": [
     {
       "slug": "explicit",
