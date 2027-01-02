@@ -70,6 +70,8 @@ resource "cloudflare_workers_script" "holding_page" {
     # web/wrangler.jsonc). Keeping the type here means a Terraform apply never strips it. The D1
     # databases themselves are Terraform resources in environments/<env>/d1.tf.
     "d1",
+    # #384: Wrangler-owned Cloudflare Images binding (newsletter picture resizing).
+    "images",
     "kv_namespace",
     "plain_text",
     "r2_bucket",

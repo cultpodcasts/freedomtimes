@@ -8,6 +8,7 @@ import Header from '../../components/Header.astro';
 import Layout from '../../layouts/Layout.astro';
 import { requireAdminPageSession } from '../../lib/admin-session';
 import { authCookieNames, hasAdminRole } from '../../lib/auth';
+import { getFeatureSwitchDefinition } from '../../lib/feature-switches';
 import { listFeatureSwitchesForAdmin } from '../../lib/feature-switch-admin';
 
 export const prerender = false;
@@ -57,7 +58,15 @@ const fmt = (iso: string) => {
 				<p class="description">{description}</p>
 				<dl>
 					<dt>Why</dt><dd data-ft-feature-switch-reason>{sourceLabel[state.source]}: {state.reason}</dd>
-					<dt>Worker config</dt><dd><code>{state.envVar}</code> = {state.configured === undefined ? 'unset' : state.configured ? 'on' : 'off'}</dd>
+					{getFeatureSwitchDefinition(state.name)?.expiresAfterMs === undefined ? (
+						<>
+							<dt>Worker config</dt><dd><code>{state.envVar}</code> = {state.configured === undefined ? 'unset' : state.configured ? 'on' : 'off'}</dd>
+						</>
+					) : (
+						<>
+							<dt>Closes</dt><dd data-ft-feature-switch-closes>{state.enabled && state.override?.expiresAt ? `${fmt(state.override.expiresAt)} (UK time)` : 'not open'}</dd>
+						</>
+					)}
 					<dt>Override</dt><dd>{state.override ? `${state.override.enabled ? 'on' : 'off'} (by ${state.override.by}, ${fmt(state.override.at)})` : 'none'}</dd>
 				</dl>
 				<p class="actions">

@@ -40,7 +40,8 @@ function definitionOrThrow(name: string) {
 }
 
 async function readOverride(name: string): Promise<FeatureSwitchOverride | null> {
-	const cached = overrideCache.get(name);
+	// Expiring (testing) switches are not cached: turning one off should reach every isolate at once.
+	const cached = getFeatureSwitchDefinition(name)?.expiresAfterMs === undefined ? overrideCache.get(name) : undefined;
 	if (cached && Date.now() - cached.at < FEATURE_SWITCH_CACHE_MS) return cached.value;
 	let value: FeatureSwitchOverride | null = null;
 	try {
@@ -90,10 +91,19 @@ export async function setFeatureSwitch(params: {
 	definitionOrThrow(params.name);
 	const store = kv();
 	if (!store) throw new Error('KV binding SESSION is missing; feature switches cannot be changed.');
-	const at = new Date().toISOString();
+	const now = Date.now();
+	const at = new Date(now).toISOString();
+	const { expiresAfterMs } = definitionOrThrow(params.name);
 	const key = featureSwitchOverrideKey(params.name);
 	if (params.action === 'clear') await store.delete(key);
-	else await store.put(key, JSON.stringify({ enabled: params.action === 'enable', by: params.by, at } satisfies FeatureSwitchOverride));
+	else {
+		const enabled = params.action === 'enable';
+		const expiresAt = enabled && expiresAfterMs ? new Date(now + expiresAfterMs).toISOString() : undefined;
+		await store.put(
+			key,
+			JSON.stringify({ enabled, by: params.by, at, ...(expiresAt ? { expiresAt } : {}) } satisfies FeatureSwitchOverride),
+		);
+	}
 	const entry: FeatureSwitchAuditEntry = {
 		action: params.action,
 		by: params.by,

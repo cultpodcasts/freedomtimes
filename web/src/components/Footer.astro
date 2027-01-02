@@ -1,5 +1,8 @@
 ---
 import { SITE_DISPLAY_NAME } from '../lib/site-brand';
+
+// Set by astro.config.ts: true only in builds that have the /newsletter page (#327).
+const newsletterEnabled = Boolean(import.meta.env.FT_NEWSLETTER_ENABLED);
 ---
 
 <footer class="site-footer">
@@ -8,6 +11,7 @@ import { SITE_DISPLAY_NAME } from '../lib/site-brand';
 			<a href="/about-us">About Us</a>
 			<a href="/contact-us">Contact Us</a>
 			<a href="/submit-a-tip">Submit a tip</a>
+			{newsletterEnabled && <a href="/newsletter">Newsletter signup</a>}
 			<a href="/editorial-standards">Editorial standards</a>
 			<a href="/privacy-policy">Privacy Policy</a>
 		</div>
@@ -33,7 +37,8 @@ import { SITE_DISPLAY_NAME } from '../lib/site-brand';
 
 	.footer-nav {
 		display: flex;
-		gap: 2rem;
+		flex-wrap: wrap;
+		gap: 1rem 2rem;
 		font-family: 'Inter', sans-serif;
 		font-weight: 600;
 		font-size: 0.85rem;
@@ -61,6 +66,7 @@ import { SITE_DISPLAY_NAME } from '../lib/site-brand';
 	@media (max-width: 768px) {
 		.footer-nav {
 			flex-direction: column;
+			flex-wrap: nowrap;
 			gap: 1rem;
 		}
 	}
