@@ -31,6 +31,7 @@ import { getDb } from 'emdash/runtime';
 import { sql } from 'kysely';
 
 import { rethrowLookupFailure } from '../content-store-guard';
+import { isHiddenEntry, NOTHING_HIDDEN, type HiddenPosts } from '../explicit-content';
 import { assertContentStoreReady } from '../content-store-guard-db';
 import {
   applyHomepageDraftCacheHeaders as applyHomepageDraftCacheHeadersForMode,
@@ -109,9 +110,14 @@ async function loadHomepageDraftCollection(limit: number): Promise<HomepageEntry
  *
  * When EmDash Edit mode is on, unpublished drafts are prepended (newest
  * effective updated time first) so an editor can preview a new weekly in the lead slot.
+ *
+ * `hidden` leaves out explicit posts for the store app (#371).
  */
-export async function loadHomepageEntries(limit = HOMEPAGE_POST_LIMIT): Promise<HomepageEntry[]> {
-  return loadHomepageEntriesCore(limit, {
+export async function loadHomepageEntries(
+  hidden: HiddenPosts = NOTHING_HIDDEN,
+  limit = HOMEPAGE_POST_LIMIT,
+): Promise<HomepageEntry[]> {
+  const entries = await loadHomepageEntriesCore(limit, {
     getContext: () => getRequestContext(),
     loadPublishedLight: async (n) => queryHomepagePublishedRows(await homepageSql(), n),
     loadDraftsLight: async (n) => queryHomepageDraftRows(await homepageSql(), n),
@@ -123,4 +129,5 @@ export async function loadHomepageEntries(limit = HOMEPAGE_POST_LIMIT): Promise<
     assertReady: (options) => assertContentStoreReady(options),
     rethrowLookupFailure: (error) => rethrowLookupFailure(error, assertContentStoreReady),
   });
+  return entries.filter((entry) => !isHiddenEntry(hidden, entry));
 }

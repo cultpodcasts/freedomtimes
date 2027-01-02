@@ -111,6 +111,7 @@ These paths are anonymous on production only. They are listed in `PUBLIC_READER_
 |------|---------|
 | `/submit-a-tip` | Story tip form |
 | `/tip-source` | Handler source verification page |
+| `/explicit-content` | Store app: choose to see explicit content (#371) |
 | `/api/story-tips` | Tip submission API |
 | `/api/tip-source.json` | Provenance JSON |
 | `/api/version.json` | Deploy version JSON |

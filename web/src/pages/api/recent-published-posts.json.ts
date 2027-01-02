@@ -4,6 +4,8 @@ import { getEmDashCollection, type ContentEntry } from 'emdash';
 import { readArticleNotificationImagePath } from '../../lib/content/contentEntry';
 import { createRenderLookupBudget } from '../../lib/content/renderLookup';
 import { readEmDashPublishedAt } from '../../lib/content/emdashTimestamps';
+import { hidesExplicit, isHiddenEntry } from '../../lib/explicit-content';
+import { loadExplicitPosts } from '../../lib/explicit-content-db';
 import { authorizeReaderApiRequest } from '../../lib/editorial-session';
 
 export const prerender = false;
@@ -56,8 +58,13 @@ export const GET: APIRoute = async ({ cookies, request, url }) => {
   // moment (≤ 25 timeouts, ~one timeout of wall time); every later lookup is skipped (hero
   // fallback), never one timeout per lookup per entry.
   const lookupBudget = createRenderLookupBudget();
+  // #371: the app gets no explicit posts; the push scheduler is told which they are.
+  const explicit = await loadExplicitPosts();
+  const listed = hidesExplicit(request.headers)
+    ? postEntries.filter((entry) => !isHiddenEntry(explicit, entry))
+    : postEntries;
   const posts = await Promise.all(
-    postEntries.map(async (entry) => {
+    listed.map(async (entry) => {
       const data = entry.data;
 
       const title = typeof data.title === 'string' && data.title.length > 0
@@ -94,6 +101,7 @@ export const GET: APIRoute = async ({ cookies, request, url }) => {
         excerpt,
         publishedAt: publishedAtStr,
         image,
+        explicit: isHiddenEntry(explicit, entry),
       };
     }),
   );
