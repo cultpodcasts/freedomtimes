@@ -65,8 +65,8 @@
  *
  * --ci-staging-only (#limit, 31 Oct 2026): the one mode allowed to delete on GitHub Actions. It only
  * ever considers staging-rollback-YYYYMMDD-HHMMSS branches (never prod-*, ci-*, staging-backup-*,
- * named or unstamped DBs), keeps the newest 10 whatever their age, deletes only branches older than
- * 7 days, skips the MSI export (staging copies are disposable; the repo is public, so CI never
+ * named or unstamped DBs), keeps three of them (the first and the last of the current UTC day, and
+ * the latest from before today) and deletes the rest (#377), skips the MSI export (staging copies are disposable; the repo is public, so CI never
  * writes a .db). One run deletes at most --max-delete (default 20) branches, oldest first; the rest
  * wait for later runs. A failed delete does not stop the others, and the run then exits 3. It deletes
  * nothing while a set TURSO_*_URL matches no database (that database could not be protected).
@@ -106,11 +106,6 @@ export const DEFAULT_DATABASE_LIMIT_THRESHOLD = 95;
 /** --ci-staging-only: most branches one CI run deletes (the oldest ones; the rest wait). */
 export const DEFAULT_CI_MAX_DELETE = 20;
 export const CI_STAGING_PREFIX = "staging-rollback-";
-/** --ci-staging-only floors. Newest 10 always stay. Jon, 1 Nov 2026 (PR #176):
- *  do not purge a branch in the middle of later deploys that had no known issue.
- *  The 7-day floor is that rule. Deletes are only the oldest tail past both floors. */
-export const CI_STAGING_MIN_KEEP_NEWEST = 10;
-export const CI_STAGING_MIN_KEEP_DAYS = 7;
 export const DEFAULT_STAGING_DATABASE_NAME = "freedomtimes-emdash-staging";
 
 export function isGithubActions(env = process.env) {
@@ -131,7 +126,7 @@ export function ciStagingTarget({ databases, env = {}, provenanceMatches = [] })
 	return { identified: false, names, note: `staging DB ${configured} not found in the organisation` };
 }
 
-/** @typedef {{ prefix: string, family: string, environment: "staging" | "production", keepNewest: number, keepDays: number, maxAgeDays: number, floorNewest: number, legacyMinuteStamp?: boolean, preSuffix?: boolean }} RetentionRule */
+/** @typedef {{ prefix: string, family: string, environment: "staging" | "production", keepNewest?: number, keepDays?: number, maxAgeDays?: number, floorNewest?: number, firstAndLastOfDay?: boolean, legacyMinuteStamp?: boolean, preSuffix?: boolean }} RetentionRule */
 
 /** @returns {RetentionRule[]} */
 export function defaultRules({
@@ -176,26 +171,37 @@ export function defaultRules({
 }
 
 /**
- * Rules for --ci-staging-only: staging-rollback-<stamp> only, newest 10 always kept (no maximum
- * age), delete only when older than 7 days. Nothing else is ever in scope.
+ * Rules for --ci-staging-only: staging-rollback-<stamp> only. Of those, keep the first and the last
+ * of the current UTC day and the latest from before today; the rest go (#377, the owner's rule: a
+ * break may go unnoticed, so one restore point from an earlier day stays). Nothing else is ever in
+ * scope, and no option changes what is kept.
  * @returns {RetentionRule[]}
  */
-export function ciStagingOnlyRules({ stagingKeepNewest = CI_STAGING_MIN_KEEP_NEWEST, stagingKeepDays = CI_STAGING_MIN_KEEP_DAYS } = {}) {
-	if (!Number.isInteger(stagingKeepNewest) || stagingKeepNewest < CI_STAGING_MIN_KEEP_NEWEST) {
-		throw new Error("--ci-staging-only keeps at least the newest 10 staging-rollback branches.");
-	}
-	if (!Number.isInteger(stagingKeepDays) || stagingKeepDays < CI_STAGING_MIN_KEEP_DAYS) {
-		throw new Error(`--ci-staging-only deletes nothing younger than ${CI_STAGING_MIN_KEEP_DAYS} days.`);
-	}
+export function ciStagingOnlyRules() {
 	return [{
 		prefix: CI_STAGING_PREFIX,
 		family: "staging-rollback-*",
 		environment: "staging",
-		keepNewest: stagingKeepNewest,
-		keepDays: stagingKeepDays,
-		maxAgeDays: Infinity,
-		floorNewest: stagingKeepNewest,
+		firstAndLastOfDay: true,
 	}];
+}
+
+/**
+ * The entries a firstAndLastOfDay rule keeps. A stamp dated after today (clock skew) counts as today.
+ * @param {Array<{ name: string, createdUtc: string | null }>} newestFirst
+ * @returns {Map<string, string>} name -> reason
+ */
+function dailyKeeps(newestFirst, now) {
+	const today = now.toISOString().slice(0, 10);
+	const dated = newestFirst.filter((e) => e.createdUtc);
+	const todays = dated.filter((e) => e.createdUtc.slice(0, 10) >= today);
+	const earlier = dated.find((e) => e.createdUtc.slice(0, 10) < today);
+	const keeps = new Map();
+	const add = (e, reason) => e && keeps.set(e.name, keeps.has(e.name) ? `${keeps.get(e.name)}; ${reason}` : reason);
+	add(todays.at(-1), "first of today (UTC)");
+	add(todays[0], "last of today (UTC)");
+	add(earlier, "latest from before today (UTC)");
+	return keeps;
 }
 
 const STAMP_RE = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/;
@@ -380,9 +386,18 @@ export function planRetention({ databases, rules, now, protect = new Map() }) {
 		const group = entries
 			.filter((e) => prefixes.has(e.prefix))
 			.sort((a, b) => (b.createdUtc ?? "9").localeCompare(a.createdUtc ?? "9") || b.name.localeCompare(a.name));
+		const daily = rule.firstAndLastOfDay ? dailyKeeps(group, now) : null;
 		group.forEach((e, i) => {
 			if (e.deleteProtection) e.reasons.push("Turso delete protection is on");
 			if (e.ageDays === null) e.reasons.push("age unknown");
+			if (daily) {
+				if (daily.has(e.name)) e.reasons.push(daily.get(e.name));
+				if (e.reasons.length === 0) {
+					e.action = "delete";
+					e.reasons.push("not the first or last of today, nor the latest from before today (UTC)");
+				}
+				return;
+			}
 			if (i < rule.floorNewest) e.reasons.push(`floor: newest ${rule.floorNewest} ${family}`);
 			if (prefixes.has("prod-rollback-") && i === 0) e.reasons.push(`newest ${family} (last deploy rollback target)`);
 			// Count/age keeps below yield to the maximum age; the reasons above (and --protect,
@@ -416,7 +431,7 @@ export function summarisePlan(entries, rules) {
 		return {
 			prefix: rule.prefix,
 			environment: rule.environment,
-			policy: `${rule.family && rule.family !== `${rule.prefix}*` ? `counted with ${rule.family}: ` : ""}keep newest ${rule.keepNewest} and anything younger than ${rule.keepDays}d; nothing older than ${rule.maxAgeDays}d beyond the newest ${rule.floorNewest}`,
+			policy: rule.firstAndLastOfDay ? "keep the first and last of the current UTC day and the latest from before today" : `${rule.family && rule.family !== `${rule.prefix}*` ? `counted with ${rule.family}: ` : ""}keep newest ${rule.keepNewest} and anything younger than ${rule.keepDays}d; nothing older than ${rule.maxAgeDays}d beyond the newest ${rule.floorNewest}`,
 			total: g.length,
 			keep: g.length - del.length,
 			wouldDelete: del.length,
@@ -611,9 +626,9 @@ Dry-run by default: lists CI backup branches with ages and what the policy would
                              (WSL on Windows) and web/node_modules.
   --allow-unverified-staging With --delete: allow staging branches to go when the staging Worker's
                              provenance cannot be read (Auth0 lock). Production has no such switch.
-  --ci-staging-only          Only staging-rollback-<stamp>: keep newest 10, delete only those older than
-                             7 days, no local export. With --delete this is the one mode allowed on
-                             GitHub Actions. One run deletes at most --max-delete N (default ${DEFAULT_CI_MAX_DELETE}),
+  --ci-staging-only          Only staging-rollback-<stamp>: keep the first and last of the current UTC day
+                             and the latest from before today, delete the rest, no local export.
+                             With --delete this is the one mode allowed on GitHub Actions. One run deletes at most --max-delete N (default ${DEFAULT_CI_MAX_DELETE}),
                              oldest first; a failed delete does not stop the others (exit 3).
   --check-limit              Count the organisation's databases; exit 4 at or above --limit-threshold N
                              (default ${DEFAULT_DATABASE_LIMIT_THRESHOLD}). Deletes nothing.`;
@@ -873,10 +888,10 @@ async function main(argv, { env = process.env, loadEnvDev: loadDev = true } = {}
 		(r.ok ? io.out : io.err)(r.message);
 		return r.ok ? 0 : 4;
 	}
-	if (opts.ciStagingOnly && Object.keys(opts.rules).some((k) => !["stagingKeepNewest", "stagingKeepDays"].includes(k))) {
-		throw new Error("--ci-staging-only takes only --staging-keep-newest / --staging-keep-days rule options.");
+	if (opts.ciStagingOnly && Object.keys(opts.rules).length > 0) {
+		throw new Error("--ci-staging-only takes no rule options: what it keeps is fixed.");
 	}
-	const rules = opts.ciStagingOnly ? ciStagingOnlyRules(opts.rules) : defaultRules(opts.rules);
+	const rules = opts.ciStagingOnly ? ciStagingOnlyRules() : defaultRules(opts.rules);
 	if (!token) throw new Error("No Turso Platform API token (TURSO_PLATFORM_API_TOKEN / TURSO_API_TOKEN / TF_VAR_turso_api_token).");
 	if (!org) throw new Error("No Turso organisation (TURSO_ORGANIZATION / TF_VAR_TURSO_ORGANIZATION).");
 

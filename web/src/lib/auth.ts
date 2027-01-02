@@ -137,6 +137,7 @@ export function isLockedSiteAccess(): boolean {
 export const PUBLIC_READER_PATHS = [
   '/submit-a-tip',
   '/tip-source',
+  '/explicit-content',
   '/api/story-tips',
   '/api/tip-source.json',
   '/api/version.json',

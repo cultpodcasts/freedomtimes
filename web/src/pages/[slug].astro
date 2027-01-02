@@ -1,5 +1,8 @@
 ---
 import { getEmDashEntry } from 'emdash';
+import ExplicitGateView from '../components/ExplicitGateView.astro';
+import { isHiddenEntry } from '../lib/explicit-content';
+import { hiddenPostsFor } from '../lib/explicit-content-db';
 
 import EmDashContentView from '../components/EmDashContentView.astro';
 import HomepageView from '../components/HomepageView.astro';
@@ -155,12 +158,17 @@ if (!isHomepage) {
 }
 
 // Before rendering starts, so a database failure is a 500 page, not a cut-off 200 (#123).
-const homepageEntries: HomepageEntry[] = isHomepage ? await loadHomepageEntries() : [];
+const hidden = await hiddenPostsFor(Astro.request);
+const homepageEntries: HomepageEntry[] = isHomepage ? await loadHomepageEntries(hidden) : [];
+const gated = !notFound && resolvedCollectionKey === 'posts' && isHiddenEntry(hidden, resolvedEntry!);
+if (gated) Astro.response.headers.set('Cache-Control', 'no-store, private');
 if (isHomepage) applyHomepageDraftCacheHeaders(Astro.response.headers);
 ---
 
 {notFound ? (
 	<NotFoundView />
+) : gated ? (
+	<ExplicitGateView isAdmin={isAdmin} isSignedIn={isSignedIn} isEditor={isEditor} />
 ) : isHomepage ? (
 	<HomepageView entries={homepageEntries} isAdmin={isAdmin} isSignedIn={isSignedIn} isEditor={isEditor} />
 ) : (

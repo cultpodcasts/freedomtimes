@@ -36,7 +36,7 @@ describe('homepage light query', () => {
 
 	it('the homepage uses loadHomepageEntries (100 posts), not a full collection load', () => {
 		assert.match(homepageEntries, /export const HOMEPAGE_POST_LIMIT = 100;/);
-		assert.match(homepageEntries, /loadHomepageEntries\(limit = HOMEPAGE_POST_LIMIT\)/);
+		assert.match(homepageEntries, /loadHomepageEntries\([^)]*limit = HOMEPAGE_POST_LIMIT,?\s*\)/);
 		assert.doesNotMatch(homepageView, /getEmDashCollection\(/);
 	});
 });
@@ -53,7 +53,7 @@ describe('homepage: posts load in the page frontmatter, before rendering starts 
 		it(`src/pages/${page} awaits loadHomepageEntries() and passes it to HomepageView`, () => {
 			const src = readFileSync(fileURLToPath(new URL(`../src/pages/${page}`, import.meta.url)), 'utf8');
 			const [, frontmatter = '', template = ''] = src.split(/^---$/m);
-			assert.match(frontmatter, /await loadHomepageEntries\(\)/);
+			assert.match(frontmatter, /await loadHomepageEntries\(/);
 			assert.match(template, /<HomepageView entries=\{/);
 		});
 	}
@@ -81,6 +81,7 @@ describe('component frontmatter database calls degrade, never throw mid-stream (
 		'src/components/EmDashContentView.astro': [
 			{ call: 'enrichHeroImageAlt', why: 'never rejects: empty hero alt falls back to media.alt, else keeps the generic (#133, test-hero-image-alt.mts)' },
 			{ call: 'resolveSocialImage', why: 'never rejects: client creation and every lookup are caught, then fall back to the hero image (#125, #132, test-social-image.mts)' },
+			{ call: 'hiddenPostsFor', why: 'inside the same try/catch as the weekly prev/next lookup (#371)' },
 			{ call: 'getWeeklySummaries', why: 'weekly prev/next is wrapped in try/catch' },
 			{ call: 'notificationsEnabled', why: 'never rejects: config + KV override only (no Turso on render); any failure hides the callout (PR #198, test-feature-switches.mts)' },
 		],

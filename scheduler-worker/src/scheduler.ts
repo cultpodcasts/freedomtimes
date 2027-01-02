@@ -180,6 +180,7 @@ async function queueNotifications(
   jobId: string,
   payload: PushNotificationPayload,
   env: Env,
+  explicit = false,
 ): Promise<number> {
   const subscriptionsDatabaseUrl = env.TURSO_SUBSCRIPTIONS_DATABASE_URL?.trim();
   const subscriptionsAuthToken = env.TURSO_SUBSCRIPTIONS_AUTH_TOKEN?.trim();
@@ -215,9 +216,14 @@ async function queueNotifications(
         break;
       }
 
+      // #371: the server cannot see the app's opt-in, so the app gets no push for explicit posts.
+      const recipients = explicit
+        ? subscriptions.filter((stored) => !isStoreAppSubscription(stored.subscription_json))
+        : subscriptions;
+
       const queueBatchSize = 100;
-      for (let i = 0; i < subscriptions.length; i += queueBatchSize) {
-        const chunk = subscriptions.slice(i, i + queueBatchSize);
+      for (let i = 0; i < recipients.length; i += queueBatchSize) {
+        const chunk = recipients.slice(i, i + queueBatchSize);
         await pushQueue.sendBatch(chunk.map((stored) => ({
           body: {
             jobId,
@@ -237,6 +243,12 @@ async function queueNotifications(
   } finally {
     subscriptionsClient.close();
   }
+}
+
+/** Native (FCM / APNs) subscriptions are made only by the store apps. */
+function isStoreAppSubscription(subscriptionJson: string): boolean {
+  const platform = parseStoredTarget(subscriptionJson)?.platform;
+  return platform === 'android' || platform === 'ios';
 }
 
 async function processQueueBatch(batch: MessageBatch<QueuePushMessage>, env: Env): Promise<void> {
@@ -411,7 +423,7 @@ async function processArticleNotifications(jobId: string, env: Env): Promise<voi
       const payload = buildArticlePushPayload(siteOrigin, post);
 
       console.log(`[scheduler] ${jobId}: sending notifications for article ${post.id}`);
-      const queuedCount = await queueNotifications(jobId, payload, env);
+      const queuedCount = await queueNotifications(jobId, payload, env, post.explicit === true);
       console.log(`[scheduler] ${jobId}: finished queuing for article ${post.id} (queued=${queuedCount})`);
       scan.articlesQueued++;
 

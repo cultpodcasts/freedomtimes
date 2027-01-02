@@ -1,0 +1,81 @@
+---
+/**
+ * /explicit-content (#371): the reader's choice to see explicit posts in the store app, kept in a
+ * cookie on the device. Their own statement that they are 18 or over, not proof.
+ * Astro's origin check rejects cross-site form posts.
+ */
+import ExplicitOptInForm from '../components/ExplicitOptInForm.astro';
+import Header from '../components/Header.astro';
+import Layout from '../layouts/Layout.astro';
+import { sanitizeReturnToPath } from '../lib/auth';
+import { getOptionalEditorialSession, requireReaderPageSession } from '../lib/editorial-session';
+import {
+	hasOptedInToExplicit,
+	SHOW_EXPLICIT_COOKIE,
+	SHOW_EXPLICIT_MAX_AGE_SECONDS,
+} from '../lib/explicit-content';
+
+export const prerender = false;
+
+const sessionContext = {
+	cookies: Astro.cookies,
+	url: Astro.url,
+	request: Astro.request,
+	redirect: Astro.redirect,
+};
+const required = await requireReaderPageSession({ ...sessionContext, pathname: Astro.url.pathname });
+if (required instanceof Response) return required;
+// Public production requires no session; still show signed-in staff as signed in.
+const session = required ?? (await getOptionalEditorialSession(sessionContext));
+
+if (Astro.request.method === 'POST') {
+	const form = await Astro.request.formData();
+	if (form.get('show') === '1') {
+		Astro.cookies.set(SHOW_EXPLICIT_COOKIE, '1', {
+			httpOnly: true,
+			secure: true,
+			sameSite: 'lax',
+			path: '/',
+			maxAge: SHOW_EXPLICIT_MAX_AGE_SECONDS,
+		});
+	} else {
+		Astro.cookies.delete(SHOW_EXPLICIT_COOKIE, { path: '/' });
+	}
+	const next = form.get('next');
+	return Astro.redirect(
+		(typeof next === 'string' ? sanitizeReturnToPath(next) : null) ?? '/explicit-content',
+		303,
+	);
+}
+
+Astro.response.headers.set('Cache-Control', 'no-store, private');
+const shown = hasOptedInToExplicit(Astro.request.headers);
+---
+
+<Layout title="Explicit content" description="Choose whether to see explicit content in the app." canonicalUrl={null} noindex>
+	<Header isAdmin={session?.isAdmin} isSignedIn={Boolean(session)} isEditor={session?.isEditor} />
+	<article class="explicit-page">
+		<h1>Explicit content</h1>
+		<p>
+			Some articles are marked explicit. In the app they are hidden unless you say you are 18 or over and choose to see
+			them. The choice is kept on this device only.
+		</p>
+		<p><strong>Explicit content is {shown ? 'shown' : 'hidden'}.</strong></p>
+		<ExplicitOptInForm show={shown} />
+	</article>
+</Layout>
+
+<style>
+	.explicit-page {
+		max-width: var(--max-width-article);
+		margin: 0 auto;
+		padding: 0 var(--page-padding-side) 4rem;
+		font-family: 'Source Serif 4', serif;
+		font-size: 1.1rem;
+	}
+
+	h1 {
+		font-family: 'Playfair Display', serif;
+		line-height: 1.1;
+	}
+</style>
