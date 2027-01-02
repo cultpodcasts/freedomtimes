@@ -194,11 +194,20 @@ module "cloudflare_holding_page" {
   # Worker secrets are secret_text bindings on cloudflare_workers_script (provider v5).
   # EMAIL send_email binding is Terraform-owned (keep wrangler.jsonc in sync).
   page_views_dataset = var.page_views_dataset
-  worker_secrets = {
+  worker_secrets = merge({
     TURNSTILE_SITE_KEY             = cloudflare_turnstile_widget.story_tips.sitekey
     TURNSTILE_SECRET_KEY           = cloudflare_turnstile_widget.story_tips.secret
     CLOUDFLARE_ANALYTICS_API_TOKEN = local.page_views_analytics_api_token
-  }
+    # AUTH0_MGMT_* while deletion is on, nothing otherwise (#373).
+  }, module.auth0_refused_sign_in_cleanup[*].worker_secrets...)
+}
+
+module "auth0_refused_sign_in_cleanup" {
+  source = "../../modules/auth0_refused_sign_in_cleanup"
+  count  = var.enable_refused_sign_in_deletion ? 1 : 0
+
+  app_name     = "freedomtimes-refused-sign-in-cleanup-staging"
+  auth0_domain = var.auth0_domain
 }
 
 module "auth0_app" {
