@@ -8,7 +8,7 @@ import ExplicitOptInForm from '../components/ExplicitOptInForm.astro';
 import Header from '../components/Header.astro';
 import Layout from '../layouts/Layout.astro';
 import { sanitizeReturnToPath } from '../lib/auth';
-import { requireReaderPageSession } from '../lib/editorial-session';
+import { getOptionalEditorialSession, requireReaderPageSession } from '../lib/editorial-session';
 import {
 	hasOptedInToExplicit,
 	SHOW_EXPLICIT_COOKIE,
@@ -17,14 +17,16 @@ import {
 
 export const prerender = false;
 
-const session = await requireReaderPageSession({
+const sessionContext = {
 	cookies: Astro.cookies,
 	url: Astro.url,
 	request: Astro.request,
 	redirect: Astro.redirect,
-	pathname: Astro.url.pathname,
-});
-if (session instanceof Response) return session;
+};
+const required = await requireReaderPageSession({ ...sessionContext, pathname: Astro.url.pathname });
+if (required instanceof Response) return required;
+// Public production requires no session; still show signed-in staff as signed in.
+const session = required ?? (await getOptionalEditorialSession(sessionContext));
 
 if (Astro.request.method === 'POST') {
 	const form = await Astro.request.formData();
