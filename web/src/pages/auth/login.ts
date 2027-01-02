@@ -15,6 +15,7 @@ import {
 } from '../../lib/auth';
 import { getOptionalEditorialSession } from '../../lib/editorial-session';
 import { resolveAuthLoginGet } from '../../lib/root-route';
+import { isStaffSignInConfirmed, staffSignInWarningResponse } from '../../lib/staff-sign-in-warning';
 
 export const GET: APIRoute = async (ctx) => {
   const requestId = ctx.request.headers.get('cf-ray') ?? crypto.randomUUID();
@@ -35,6 +36,14 @@ export const GET: APIRoute = async (ctx) => {
       returnToPath: pathWithoutQuery(loginAction.location),
     });
     return ctx.redirect(loginAction.location);
+  }
+
+  // #373: warn before Auth0 can create an account record.
+  if (!isStaffSignInConfirmed(ctx.url)) {
+    return staffSignInWarningResponse({
+      next: ctx.url.searchParams.get('next'),
+      native: ctx.url.searchParams.get('native') === '1',
+    });
   }
 
   const config = getAuthConfig();

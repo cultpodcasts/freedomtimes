@@ -14,7 +14,8 @@ const APP_SCHEME = 'news.freedomtimes.app';
 const APP_CALLBACK_HOST = 'auth';
 const APP_CALLBACK_PATH = '/callback';
 const LOGIN_PATH = '/auth/login';
-const NATIVE_LOGIN_PATH = '/auth/login?native=1';
+// `staff=1`: the visitor has passed the staff-only warning (#373, staff-sign-in-warning.ts).
+const NATIVE_LOGIN_PATH = '/auth/login?native=1&staff=1';
 
 /** Hosts registered for HTTPS App Links (AndroidManifest + assetlinks.json). */
 const APP_LINK_HOSTS = new Set(['freedomtimes.news', 'staging.freedomtimes.news']);
@@ -119,7 +120,8 @@ function installNativeLoginInterceptor(): void {
       return;
     }
 
-    if (!isLoginPath(parsedUrl)) {
+    // Without `staff=1` the link shows the staff-only warning, which stays in the WebView.
+    if (!isLoginPath(parsedUrl) || parsedUrl.searchParams.get('staff') !== '1') {
       return;
     }
 

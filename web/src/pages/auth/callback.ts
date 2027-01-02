@@ -20,6 +20,7 @@ import {
   setAuthCookies,
   verifyIdToken,
 } from '../../lib/auth';
+import { removeRefusedSignInRecord } from '../../lib/staff-invites-server';
 
 export const GET: APIRoute = async (ctx) => {
   const requestId = ctx.request.headers.get('cf-ray') ?? crypto.randomUUID();
@@ -70,6 +71,8 @@ export const GET: APIRoute = async (ctx) => {
         roleDebug: getRoleClaimDebug(payload),
       });
       clearAuthCookies(ctx.cookies, deleteOptionsList);
+      // #373: keeps the record only for a role or an invitation.
+      await removeRefusedSignInRecord(payload.sub, requestId);
       return ctx.redirect('/?denied=1');
     }
 
