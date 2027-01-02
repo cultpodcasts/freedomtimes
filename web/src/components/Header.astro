@@ -67,6 +67,8 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 				class={`nav-home${Astro.url.pathname === '/' || Astro.url.pathname === '/homepage' ? ' active' : ''}`}
 				hidden={!hasNavLinks}
 			>Home</a>
+			{/* #371: store app only (revealed below). */}
+			<a class="nav-explicit-content" href="/explicit-content" hidden>Explicit content</a>
 			{isAdmin && (
 				<a
 					href="/admin"
@@ -386,6 +388,7 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 	const content = document.querySelector('#mobile-nav-content');
 	const signInLink = document.querySelector('.nav-sign-in');
 	const appEnvironmentLink = document.querySelector('.nav-app-environment');
+	const explicitContentLink = document.querySelector('.nav-explicit-content');
 
 	// Browser / PWA: leave Sign in hidden. Capacitor native: show it (same flag Layout uses for data-native-shell).
 	if (signInLink instanceof HTMLAnchorElement && Capacitor.isNativePlatform()) {
@@ -394,6 +397,10 @@ const hasNavLinks = Boolean(isAdmin || isSignedIn);
 		const homeLink = document.querySelector('.nav-home');
 		if (homeLink instanceof HTMLElement) homeLink.hidden = false;
 		document.querySelector('.masthead')?.classList.remove('search-only');
+	}
+
+	if (explicitContentLink instanceof HTMLAnchorElement && Capacitor.isNativePlatform()) {
+		explicitContentLink.hidden = false;
 	}
 
 	if (

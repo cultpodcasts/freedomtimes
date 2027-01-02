@@ -11,6 +11,7 @@ import { InvalidCursorError, SearchUnavailableError, search } from 'emdash';
 import { getDb } from 'emdash/runtime';
 import { sql } from 'kysely';
 
+import { isHiddenPost, NOTHING_HIDDEN, type HiddenPosts } from '../explicit-content';
 import {
 	SEARCH_DISPLAY_COLUMNS,
 	SEARCH_PAGE_SIZE,
@@ -26,7 +27,29 @@ export type PublishedSearchResult = {
 	invalidCursor?: boolean;
 };
 
-export async function searchPublishedPosts(query: string, cursor?: string): Promise<PublishedSearchResult> {
+/** Most result pages read to fill one page when posts are hidden (#371). */
+const MAX_PAGES_PER_REQUEST = 5;
+
+/**
+ * One page of results without the `hidden` posts. A short page is topped up from the following
+ * ones (whole pages, so the cursor skips nothing).
+ */
+export async function searchPublishedPosts(
+	query: string,
+	cursor?: string,
+	hidden: HiddenPosts = NOTHING_HIDDEN,
+): Promise<PublishedSearchResult> {
+	let page = await searchPage(query, cursor, hidden);
+	for (let read = 1; read < MAX_PAGES_PER_REQUEST && page.nextCursor && page.hits.length < SEARCH_PAGE_SIZE; read++) {
+		if (hidden.ids.size === 0 && hidden.slugs.size === 0) break;
+		const next = await searchPage(query, page.nextCursor, hidden);
+		if (next.unavailable || next.invalidCursor) break;
+		page = { hits: [...page.hits, ...next.hits], nextCursor: next.nextCursor };
+	}
+	return page;
+}
+
+async function searchPage(query: string, cursor: string | undefined, hidden: HiddenPosts): Promise<PublishedSearchResult> {
 	let rankedIds: string[];
 	let nextCursor: string | undefined;
 	try {
@@ -41,6 +64,7 @@ export async function searchPublishedPosts(query: string, cursor?: string): Prom
 		for (const item of result.items) {
 			if (item.collection !== 'posts' || !item.id || seen.has(item.id)) continue;
 			seen.add(item.id);
+			if (isHiddenPost(hidden, { id: item.id })) continue;
 			rankedIds.push(item.id);
 		}
 		nextCursor = result.nextCursor;

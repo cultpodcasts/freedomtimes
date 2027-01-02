@@ -6,6 +6,7 @@ import { readOptionalEnv } from '../lib/auth';
 import { rethrowLookupFailure } from '../lib/content-store-guard';
 import { assertContentStoreReady } from '../lib/content-store-guard-db';
 import { getOptionalEditorialSession, requireEditorialSession } from '../lib/editorial-session';
+import { hiddenPostsFor } from '../lib/explicit-content-db';
 import { searchPublishedPosts } from '../lib/search/post-search';
 import { isSafeSearchCursor, normalizeSearchQuery, SEARCH_QUERY_MAX_LENGTH } from '../lib/search/query';
 
@@ -51,7 +52,7 @@ let invalidCursor = cursorRejected;
 
 if (normalized.ok && !cursorRejected) {
 	try {
-		const result = await searchPublishedPosts(normalized.query, cursor);
+		const result = await searchPublishedPosts(normalized.query, cursor, await hiddenPostsFor(Astro.request));
 		hits = result.hits;
 		nextCursor = result.nextCursor;
 		unavailable = Boolean(result.unavailable);

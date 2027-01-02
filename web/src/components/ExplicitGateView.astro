@@ -1,0 +1,39 @@
+---
+/** Shown in the store app instead of an explicit post until the reader opts in (#371). */
+import Header from './Header.astro';
+import Layout from '../layouts/Layout.astro';
+import ExplicitOptInForm from './ExplicitOptInForm.astro';
+
+interface Props {
+	isAdmin?: boolean;
+	isSignedIn?: boolean;
+	isEditor?: boolean;
+}
+
+const { isAdmin, isSignedIn, isEditor } = Astro.props;
+---
+
+<Layout title="Explicit content" description="This article is marked explicit." canonicalUrl={null} noindex>
+	<Header isAdmin={isAdmin} isSignedIn={isSignedIn} isEditor={isEditor} />
+	<article class="explicit-gate">
+		<h1>This article is marked explicit</h1>
+		<p>It is hidden in the app unless you choose to see explicit content.</p>
+		<ExplicitOptInForm show={false} next={Astro.url.pathname} />
+		<p><a href="/">Back to the front page</a></p>
+	</article>
+</Layout>
+
+<style>
+	.explicit-gate {
+		max-width: var(--max-width-article);
+		margin: 0 auto;
+		padding: 0 var(--page-padding-side) 4rem;
+		font-family: 'Source Serif 4', serif;
+		font-size: 1.1rem;
+	}
+
+	h1 {
+		font-family: 'Playfair Display', serif;
+		line-height: 1.1;
+	}
+</style>

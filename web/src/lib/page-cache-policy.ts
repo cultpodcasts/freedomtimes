@@ -6,6 +6,8 @@
  * disabled whenever SITE_ACCESS_MODE is locked, regardless of the flag.
  */
 
+import { isStoreAppUserAgent } from './explicit-content';
+
 export const PAGE_CACHE_DEFAULT_TTL_SECONDS = 120;
 export const PAGE_CACHE_MAX_TTL_SECONDS = 600;
 export const PAGE_CACHE_EPOCH_KV_KEY = 'ft:page-cache:epoch';
@@ -35,6 +37,8 @@ export const DENY_TOP_LEVEL: ReadonlySet<string> = new Set([
   'admin',
   // #149: editor-only, session-gated Android environment switcher.
   'app-environment',
+  // #371: the reader's per-device choice.
+  'explicit-content',
   'api',
   'auth',
   'authorize',
@@ -127,9 +131,10 @@ export type PageCacheRequestInfo = {
   search: string;
   cookie: string | null;
   authorization: string | null;
+  userAgent?: string | null;
 };
 
-export type PageCacheBypassReason = 'disabled' | 'method' | 'authorization' | 'cookie' | 'path' | 'query';
+export type PageCacheBypassReason = 'disabled' | 'method' | 'authorization' | 'cookie' | 'path' | 'query' | 'app';
 
 export type PageCacheDecision =
   | { cacheable: true; keyPath: string }
@@ -149,6 +154,8 @@ export function decidePageCacheRequest(env: PageCacheEnv, req: PageCacheRequestI
   if (req.authorization) return { cacheable: false, reason: 'authorization' };
   if (!hasOnlyNonSessionCookies(req.cookie)) return { cacheable: false, reason: 'cookie' };
   if (!isCacheablePath(req.pathname)) return { cacheable: false, reason: 'path' };
+  // #371: the store app gets lists without explicit posts, even before it has any cookie.
+  if (isStoreAppUserAgent(req.userAgent)) return { cacheable: false, reason: 'app' };
   // Fail closed on ANY query string (including utm_*): Layout.astro (canonical /
   // og:url fallback) and Header.astro (`next=`) render the query into the HTML,
   // so a query-bearing response must never be shared under the bare path.
