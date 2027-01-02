@@ -20,6 +20,9 @@ name: Deploy Worker
 # Secrets are scoped to the steps that use them; installs and npm ci run with none.
 # No Terraform apply here: Terraform stays plan-only in terraform-*.yml (holding_page guard there).
 # The local deploy scripts stay as the fallback.
+# Schema fields (#392): after the backup and `emdash migrate`, the deploy scripts add collection
+# fields that web/.emdash/schema-migrations/*.json opts in (applyOnDeploy) and the DB lacks
+# (web/scripts/emdash-schema-fields.mjs). Add-only, both jobs, no extra secrets.
 # Version (#168): each build is stamped at deploy time by scripts/build-provenance-env.ps1 from the
 # web/package.json base + github.run_number (production) or + run number and PR (staging). It is
 # served at /api/version.json and written to the job summary. Nothing commits back to main.

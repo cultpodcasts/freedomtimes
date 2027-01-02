@@ -12,6 +12,7 @@
 # | Build version (#168)         | Stamped, never committed   | Stamped, never committed      | Same as full deploy                 | Same as full deploy                 |
 # | Turso build creds            | Terraform outputs          | Terraform outputs             | resolve-turso-build-credentials     | .env.dev / resolve-turso            |
 # | EmDash core migrate          | After backup + build       | After backup + build          | After backup + build                | After backup + build                |
+# | EmDash schema fields (#392)  | After core migrate         | After core migrate            | After core migrate                  | After core migrate                  |
 # | wrangler deploy              | --env staging              | --env production              | Web only                            | Web (+ staging vars) + scheduler    |
 # | EmDash migrate --check       | After wrangler             | After wrangler                | After wrangler                      | After wrangler                      |
 # | Post-deploy secret verify    | Yes (web worker)           | Yes (web worker; also -DryRun)| Yes                                 | No                                  |
@@ -68,6 +69,8 @@ function Initialize-DeployEnvironment {
     Initialize-LinuxNvmNodePath
     $script:DeployTerraformLockfileWasClean = $null
     $script:DeploySkipTursoMutate = $false
+    # #392: schema fields are only added when this run took (or verified) a backup.
+    $script:DeploySkipSchemaFields = $false
     # Set by Assert-DeployFreshEmDashTursoBackup (-UseFreshTursoCheckpoint).
     $script:DeployFreshBackupMetadata = $null
     # Set by deploy-staging-local.ps1 -TursoBranchBackup (deploy-worker.yml: no .db export in CI).
@@ -90,6 +93,8 @@ function Set-DeploySkipTursoMutate {
     # or run emdash migrate. Full deploy still migrates after skipping backup.
     # PR #198: a Turso bypass (d1 backend / FT_SKIP_TURSO=1) never mutates Turso, full deploy included.
     $script:DeploySkipTursoMutate = [bool]($script:DeployTursoBypass -or ($SkipTursoBackup -and ($WorkerOnly -or $WorkersOnly)))
+    # #392: no backup (any deploy shape) means no schema fields.
+    $script:DeploySkipSchemaFields = [bool]($script:DeployTursoBypass -or $SkipTursoBackup)
 }
 # PR #198 (Turso outage, Nov 2026): web/wrangler.jsonc env.<name>.vars.FT_CONTENT_BACKEND is the
 # single source of truth for the content backend. Exports FT_CONTENT_BACKEND for the Astro build and
@@ -1754,6 +1759,43 @@ function Invoke-DeployEmdashCoreMigrate {
         & node (Join-Path "scripts" "emdash-core-migrate.mjs") apply
         if ($LASTEXITCODE -ne 0) {
             throw "EmDash core migrate apply failed (exit $LASTEXITCODE)."
+        }
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+function Invoke-DeployEmdashSchemaFields {
+    <#
+    .SYNOPSIS
+      #392: add opted-in collection fields (web/.emdash/schema-migrations/*.json with
+      applyOnDeploy: true) that the content DB lacks. Add-only; a type mismatch fails the deploy.
+
+    .DESCRIPTION
+      Call after Invoke-DeployEmdashCoreMigrate (it uses the same TURSO_* values, token check and
+      EMDASH_TARGET_FINGERPRINT pin) and before wrangler deploy. Skipped, with a WARNING, whenever
+      this run took no backup. -Apply is for tests.
+    #>
+    param([scriptblock]$Apply)
+
+    if ($script:DeploySkipSchemaFields) {
+        Write-Warning "Skipping EmDash schema fields ($(if ($script:DeployTursoBypass) { "Turso bypass: backend $($script:DeployContentBackend)" } else { "-SkipTursoBackup: no backup in this run" })). Fields declared with applyOnDeploy were NOT added."
+        return
+    }
+
+    Write-DeployStep "Adding missing EmDash collection fields declared in source (add-only)"
+
+    if ($null -ne $Apply) {
+        & $Apply
+        return
+    }
+
+    Push-Location (Join-Path $script:DeployRepoRoot "web")
+    try {
+        & node (Join-Path "scripts" "emdash-schema-fields.mjs")
+        if ($LASTEXITCODE -ne 0) {
+            throw "EmDash schema fields step failed (exit $LASTEXITCODE). The Worker was not deployed."
         }
     }
     finally {

@@ -13,7 +13,7 @@ param(
 
 .DESCRIPTION
   Full deploy (default): Turso EmDash export, build, Terraform apply, Auth0 verify,
-  publish-only collections, secret sync, emdash migrate, wrangler deploy,
+  publish-only collections, secret sync, emdash migrate, add-only schema fields, wrangler deploy,
   emdash migrate --check, post-deploy secret verify.
 
   -WorkerOnly: skip Terraform and infra steps; still backup + migrate + deploy
@@ -116,6 +116,7 @@ try {
         Assert-DeployFreshWebBuild -DistDir $webDistDir -BuildStartedAt $script:DeployWebBuildStartedAt
         $webVarArgs = Get-DeployStagingWebWranglerVarArgs
         Invoke-DeployEmdashCoreMigrate
+        Invoke-DeployEmdashSchemaFields
         Invoke-DeployWorkerDeploy -WranglerVarArgs $webVarArgs
         Invoke-DeployEmdashCoreMigrateCheck
         Invoke-DeploySchedulerWorkerDeploy
@@ -127,6 +128,7 @@ try {
     }
     else {
         Invoke-DeployEmdashCoreMigrate
+        Invoke-DeployEmdashSchemaFields
         Invoke-DeployWorkerDeploy
         Invoke-DeployEmdashCoreMigrateCheck
         Invoke-DeployWorkerSecretVerification

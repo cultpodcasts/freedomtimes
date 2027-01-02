@@ -437,7 +437,26 @@ Write-GuardIncidentalWarnings (Invoke-GuardCapturingWarnings { Initialize-Deploy
 Set-DeploySkipTursoMutate
 Assert-True (-not [bool]$script:DeploySkipTursoMutate) "full deploy without SkipTursoBackup still migrates"
 
+Write-Host "=== #392 add-only schema fields only after a backup ==="
+foreach ($case in @(
+        @{ Name = "full deploy with -SkipTursoBackup"; Skip = $true; Runs = $false },
+        @{ Name = "a normal deploy"; Skip = $false; Runs = $true }
+    )) {
+    Write-GuardIncidentalWarnings (Invoke-GuardCapturingWarnings { Initialize-DeployEnvironment -Environment production }).Warnings
+    Set-DeploySkipTursoMutate -SkipTursoBackup:$case.Skip
+    $script:SchemaFieldsRan = $false
+    Invoke-GuardCapturingWarnings { Invoke-DeployEmdashSchemaFields -Apply { $script:SchemaFieldsRan = $true } } 6>$null | Out-Null
+    Assert-True ($script:SchemaFieldsRan -eq $case.Runs) "#392: $($case.Name) $(if ($case.Runs) { 'adds' } else { 'does not add' }) schema fields"
+}
+foreach ($f in "deploy-staging-local.ps1", "deploy-production-local.ps1") {
+    $t = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot $f)
+    $migrates = ([regex]::Matches($t, '(?m)^\s*Invoke-DeployEmdashCoreMigrate\s*$')).Count
+    $ordered = ([regex]::Matches($t, '(?m)^\s*Invoke-DeployEmdashCoreMigrate\s*\n(\s*#[^\n]*\n)*\s*Invoke-DeployEmdashSchemaFields\s*\n\s*Invoke-DeployWorkerDeploy')).Count
+    Assert-True ($migrates -gt 0 -and $ordered -eq $migrates) "#392: $f adds schema fields between core migrate and wrangler deploy"
+}
+
 Write-Host "=== Test-DeployProductionWorkerSecretOverlayPresent ==="
+
 $overlayTmp = Join-Path ([IO.Path]::GetTempPath()) ("prod-overlay-" + [guid]::NewGuid().ToString("n"))
 New-Item -ItemType Directory -Force -Path $overlayTmp | Out-Null
 try {
