@@ -143,6 +143,7 @@ export async function handlePageCache(deps: PageCacheDeps, call: PageCacheCall):
     search: url.search,
     cookie: request.headers.get('cookie'),
     authorization: request.headers.get('authorization'),
+    userAgent: request.headers.get('user-agent'),
   });
   if (!decision.cacheable) {
     const response = await next();

@@ -28,6 +28,8 @@ export type RecentPostForPush = {
 	publishedAt: string | null;
 	/** Absolute image URL from the site API, or null. */
 	image?: string | null;
+	/** #371: flagged explicit; store-app subscriptions get no push for it. */
+	explicit?: boolean;
 };
 
 export { buildArticlePushPayload } from '../../shared/push/articleNotificationPayload.mjs';

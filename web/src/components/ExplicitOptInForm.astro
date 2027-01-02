@@ -1,0 +1,30 @@
+---
+/** Turns explicit content on or off for this app (#371). Posts to /explicit-content. */
+interface Props {
+	/** Whether explicit content is shown now. */
+	show: boolean;
+	/** Same-site path to return to. */
+	next?: string;
+}
+
+const { show, next } = Astro.props;
+---
+
+<form method="post" action="/explicit-content">
+	{next && <input type="hidden" name="next" value={next} />}
+	<input type="hidden" name="show" value={show ? '0' : '1'} />
+	<button type="submit">{show ? 'Hide explicit content' : 'I am 18 or over: show explicit content'}</button>
+</form>
+
+<style>
+	button {
+		padding: 0.8rem 1.25rem;
+		border: 0;
+		border-radius: 4px;
+		background: #111111;
+		color: #ffffff;
+		font-family: 'Inter', sans-serif;
+		font-weight: 700;
+		cursor: pointer;
+	}
+</style>

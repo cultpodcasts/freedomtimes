@@ -1,5 +1,6 @@
 ---
 import HomepageView from '../components/HomepageView.astro';
+import { hiddenPostsFor } from '../lib/explicit-content-db';
 import { applyHomepageDraftCacheHeaders, loadHomepageEntries } from '../lib/content/homepage-entries';
 import { isLockedSiteAccess, authCookieNames } from '../lib/auth';
 import {
@@ -53,7 +54,7 @@ if (homepageAction.kind === 'require-session') {
 }
 
 // Before rendering starts, so a database failure is a 500 page, not a cut-off 200 (#123).
-const entries = await loadHomepageEntries();
+const entries = await loadHomepageEntries(await hiddenPostsFor(Astro.request));
 applyHomepageDraftCacheHeaders(Astro.response.headers);
 ---
 

@@ -1,6 +1,10 @@
 ---
 import { getEmDashEntry } from 'emdash';
 
+import ExplicitGateView from '../../components/ExplicitGateView.astro';
+import { isHiddenEntry } from '../../lib/explicit-content';
+import { hiddenPostsFor } from '../../lib/explicit-content-db';
+
 import EmDashContentView from '../../components/EmDashContentView.astro';
 import NotFoundView from '../../components/NotFoundView.astro';
 import { readOptionalEnv } from '../../lib/auth';
@@ -97,10 +101,16 @@ if (!slug) {
 		Astro.response.status = 404;
 	}
 }
+
+// #371: a direct or shared link in the store app.
+const gated = Boolean(entry) && isHiddenEntry(await hiddenPostsFor(Astro.request), entry!);
+if (gated) Astro.response.headers.set('Cache-Control', 'no-store, private');
 ---
 
 {notFound || !entry ? (
 	<NotFoundView eyebrow="Post" heading="Post not found" summary="The requested post may have been unpublished, moved, or removed." />
+) : gated ? (
+	<ExplicitGateView isAdmin={isAdmin} isSignedIn={isSignedIn} isEditor={isEditor} />
 ) : (
 	<EmDashContentView
 		entry={entry}

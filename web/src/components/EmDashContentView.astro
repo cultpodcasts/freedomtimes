@@ -29,6 +29,8 @@ import { SITE_DISPLAY_NAME, SITE_PUBLISHER_NAME } from "../lib/site-brand";
 import { authorPathForByline } from "../lib/authors";
 import { notificationsEnabled } from "../lib/notifications-availability-server";
 import { getWeeklySummaries } from "../lib/seo/weekly-list";
+import { isHiddenPost } from "../lib/explicit-content";
+import { hiddenPostsFor } from "../lib/explicit-content-db";
 import {
 	WEEKLY_SUMMARIES_SECTION_TITLE,
 	buildBreadcrumbJsonLd,
@@ -161,7 +163,10 @@ let weeklyPrevious: WeeklyListItem | null = null;
 let weeklyNext: WeeklyListItem | null = null;
 if (isWeekly) {
 	try {
-		const items: WeeklyListItem[] = (await getWeeklySummaries()).map(({ slug, title, sortDate }) => ({ slug, title, sortDate }));
+		const hidden = await hiddenPostsFor(Astro.request);
+		const items: WeeklyListItem[] = (await getWeeklySummaries())
+			.filter((weekly) => !isHiddenPost(hidden, { slug: weekly.slug }))
+			.map(({ slug, title, sortDate }) => ({ slug, title, sortDate }));
 		if (!items.some((item) => item.slug === entrySlug)) {
 			items.push({
 				slug: entrySlug,

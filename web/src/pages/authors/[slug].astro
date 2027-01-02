@@ -12,6 +12,8 @@ import { getOptionalEditorialSession, requireEditorialSession } from '../../lib/
 import { SITE_PUBLISHER_NAME } from '../../lib/site-brand';
 import { AUTHOR_NAME, AUTHOR_SLUG, buildAuthorProfileJsonLd, type AuthorPost } from '../../lib/authors';
 import { loadAuthorPosts } from '../../lib/authors-db';
+import { isHiddenPost } from '../../lib/explicit-content';
+import { hiddenPostsFor } from '../../lib/explicit-content-db';
 
 const isLocked = readOptionalEnv('SITE_ACCESS_MODE').trim().toLowerCase() !== 'public';
 
@@ -46,7 +48,8 @@ const found = slug === AUTHOR_SLUG;
 let posts: AuthorPost[] = [];
 if (found) {
 	try {
-		posts = await loadAuthorPosts();
+		const hidden = await hiddenPostsFor(Astro.request);
+		posts = (await loadAuthorPosts()).filter((post) => !isHiddenPost(hidden, post));
 	} catch (error) {
 		await rethrowLookupFailure(error, assertContentStoreReady);
 	}
