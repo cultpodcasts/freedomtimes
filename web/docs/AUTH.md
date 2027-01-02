@@ -10,12 +10,32 @@ Editorial authentication is **same-origin** on the Cloudflare Worker: Auth0 sess
 | `/homepage` | Protected broadsheet homepage (`admin` or `editor` role) |
 | `/admin` | Protected staff hub (`admin` role only) — public site traffic / page views (Cloudflare aggregates), tips desk, push diagnostics, EmDash CMS link |
 | `/admin/tips` | Protected story tips desk (`admin` role only) — see [STORY_TIPS_OPERATOR.md](./STORY_TIPS_OPERATOR.md) |
-| `/auth/login` | Starts Auth0 Authorization Code flow (`?next=` preserves the original path and query) |
+| `/auth/login` | Shows the staff-only warning; with `?staff=1` starts Auth0 Authorization Code flow (`?next=` preserves the original path and query) |
 | `/auth/callback` | Exchanges code, enforces roles, sets cookies |
 | `/auth/logout` | Clears app session and logs out at Auth0 |
 | `/signed-in` | Protected admin page |
 
 Middleware keeps `/_emdash/*` and OAuth discovery paths outside the outer Auth0 gate so EmDash can complete its own OAuth and MCP flows. EmDash serves RFC 8414 metadata at `/.well-known/oauth-authorization-server/_emdash`. The abandoned `/_emdash/.well-known/oauth-authorization-server` URL 302s to that path; the origin-root well-known 404s (no origin-root issuer). See `docs/CURSOR_EMDASH_MCP.md`.
+
+## Refused sign-ins and the staff invite list (#373)
+
+Auth0 creates an account record as soon as a Google sign-in completes, even when the site then refuses it. So:
+
+1. `/auth/login` first shows that sign-in is for site staff only, with a way back. Only its "continue" link (`?staff=1`) goes to Auth0.
+2. Invite a new editor or admin at `/admin/staff-invites` (admin role) before their first sign-in, then give them the role in Auth0. The list is in the Worker's KV `SESSION` namespace, one key per address. It is personal data: never copy it into this repository or Terraform.
+3. A refused sign-in has its Auth0 record deleted at once when it is a Google account with **no role at all** (read from the Management API, so `staging-reader` is kept) and its verified email is not on the list. Any error keeps the record; it is logged as a warning and not retried until that person signs in again. Logs record the outcome only. `/admin/staff-invites` says whether deletion is on.
+
+Deletion is **off** until these Worker secrets are set (an Auth0 machine-to-machine application with `read:users`, `read:roles`, `delete:users`):
+
+| Secret | Notes |
+|--------|-------|
+| `AUTH0_MGMT_CLIENT_ID` | |
+| `AUTH0_MGMT_CLIENT_SECRET` | |
+| `AUTH0_MGMT_DOMAIN` | Only if `AUTH0_DOMAIN` is a custom domain: the tenant's `*.auth0.com` domain |
+
+A Terraform apply of the Worker replaces `secret_text` bindings with the ones Terraform knows, so set these again after one.
+
+Production and staging share the Auth0 tenant but each has its own list. An existing account with no role is not removed until it next signs in.
 
 ## Environment variables
 
