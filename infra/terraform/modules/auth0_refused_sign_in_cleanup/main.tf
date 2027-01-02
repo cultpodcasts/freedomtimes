@@ -26,4 +26,12 @@ data "auth0_client" "cleanup" {
   client_id = auth0_client.cleanup.client_id
 
   depends_on = [auth0_client_credentials.cleanup]
+
+  lifecycle {
+    # Without read:client_keys the provider returns an empty secret rather than an error.
+    postcondition {
+      condition     = try(length(self.client_secret) > 0, false)
+      error_message = "The Auth0 client secret came back empty. Give the Terraform management application read:client_keys and apply again."
+    }
+  }
 }

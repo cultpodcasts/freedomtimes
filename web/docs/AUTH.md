@@ -27,7 +27,7 @@ Auth0 creates an account record as soon as a Google sign-in completes, even when
 
 Deletion is **off** until Terraform sets the Worker secrets `AUTH0_MGMT_CLIENT_ID`, `AUTH0_MGMT_CLIENT_SECRET` and `AUTH0_MGMT_DOMAIN`. With `enable_refused_sign_in_deletion = true` (off by default, per environment in `infra/terraform/environments/<env>/variables.tf`), an apply creates an Auth0 machine-to-machine application with `read:users`, `read:roles` and `delete:users` only ([module](../../infra/terraform/modules/auth0_refused_sign_in_cleanup/main.tf)) and binds its credential, so later applies keep it. Turn it on only once the privacy text is approved.
 
-To turn it on, change that default to `true` in a pull request, then run the full `scripts/deploy-<env>-local.ps1` from `main` (the CI apply refuses changes to the Worker script). To turn it off, set it back and run the same: the application and the secrets are removed. The client secret is also held in the Terraform Cloud state.
+To turn it on, change that default to `true` in a pull request, then run the full `scripts/deploy-<env>-local.ps1` from `main` (the CI apply refuses changes to the Worker script). To turn it off, set it back and run the same: the application and the secrets are removed. The same happens on a full local deploy from any branch where the default is still `false`, so once it is on, deploy from an up-to-date `main`. The client secret is also held in the Terraform Cloud state.
 
 Production and staging share the Auth0 tenant but each has its own list. An existing account with no role is not removed until it next signs in.
 
