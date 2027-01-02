@@ -374,3 +374,9 @@ variable "manage_emdash_d1_fallback" {
   type        = bool
   default     = false
 }
+
+variable "enable_refused_sign_in_deletion" {
+  description = "Delete the Auth0 record of a refused sign-in (#373): creates the Auth0 cleanup app and its AUTH0_MGMT_* Worker secrets. Keep false until the owner has approved the privacy text (#380). Turn on by changing this default, so that every apply, local or CI, agrees."
+  type        = bool
+  default     = false
+}

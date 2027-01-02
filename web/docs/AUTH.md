@@ -25,15 +25,9 @@ Auth0 creates an account record as soon as a Google sign-in completes, even when
 2. Invite a new editor or admin at `/admin/staff-invites` (admin role) before their first sign-in, then give them the role in Auth0. The list is in the Worker's KV `SESSION` namespace, one key per address. It is personal data: never copy it into this repository or Terraform.
 3. A refused sign-in has its Auth0 record deleted at once when it is a Google account with **no role at all** (read from the Management API, so `staging-reader` is kept) and its verified email is not on the list. Any error keeps the record; it is logged as a warning and not retried until that person signs in again. Logs record the outcome only. `/admin/staff-invites` says whether deletion is on.
 
-Deletion is **off** until these Worker secrets are set (an Auth0 machine-to-machine application with `read:users`, `read:roles`, `delete:users`):
+Deletion is **off** until Terraform sets the Worker secrets `AUTH0_MGMT_CLIENT_ID`, `AUTH0_MGMT_CLIENT_SECRET` and `AUTH0_MGMT_DOMAIN`. With `enable_refused_sign_in_deletion = true` (off by default, per environment in `infra/terraform/environments/<env>/variables.tf`), an apply creates an Auth0 machine-to-machine application with `read:users`, `read:roles` and `delete:users` only ([module](../../infra/terraform/modules/auth0_refused_sign_in_cleanup/main.tf)) and binds its credential, so later applies keep it. Turn it on only once the privacy text is approved.
 
-| Secret | Notes |
-|--------|-------|
-| `AUTH0_MGMT_CLIENT_ID` | |
-| `AUTH0_MGMT_CLIENT_SECRET` | |
-| `AUTH0_MGMT_DOMAIN` | Only if `AUTH0_DOMAIN` is a custom domain: the tenant's `*.auth0.com` domain |
-
-A Terraform apply of the Worker replaces `secret_text` bindings with the ones Terraform knows, so set these again after one.
+To turn it on, change that default to `true` in a pull request, then run the full `scripts/deploy-<env>-local.ps1` from `main` (the CI apply refuses changes to the Worker script). To turn it off, set it back and run the same: the application and the secrets are removed. The client secret is also held in the Terraform Cloud state.
 
 Production and staging share the Auth0 tenant but each has its own list. An existing account with no role is not removed until it next signs in.
 
